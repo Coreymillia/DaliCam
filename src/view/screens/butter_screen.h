@@ -10,6 +10,7 @@
 #include "../../app/model_catalog.h"
 
 #include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <string>
 #include <string_view>
@@ -39,6 +40,7 @@ private:
         OpenAIApiKey,
         OpenAIModel,
         Personality,
+        PreviewRefresh,
     };
 
     void build_content(lv_obj_t* content) override;
@@ -51,6 +53,12 @@ private:
     void refresh_openai_model_display();
     void refresh_status_display();
     void refresh_focus_display();
+    void refresh_preview_refresh_display();
+    void select_previous_preview_refresh();
+    void select_next_preview_refresh();
+    void select_preview_refresh_by_index(std::size_t index);
+    std::uint32_t selected_preview_refresh_interval_ms() const;
+    static std::size_t preview_refresh_index_for(std::uint32_t interval_ms);
     void set_focus(FocusField field);
     void focus_previous();
     void focus_next();
@@ -80,6 +88,7 @@ private:
     static void gemini_model_dropdown_changed_cb(lv_event_t* event);
     static void openai_model_dropdown_changed_cb(lv_event_t* event);
     static void personality_dropdown_changed_cb(lv_event_t* event);
+    static void preview_refresh_dropdown_changed_cb(lv_event_t* event);
     void set_preview_image(const std::filesystem::path& image_path);
     static std::string to_lvgl_path(const std::filesystem::path& path);
 
@@ -91,6 +100,7 @@ private:
     std::size_t selected_gemini_model_index_{0};
     std::size_t selected_openai_model_index_{0};
     std::size_t selected_personality_index_{0};
+    std::size_t selected_preview_refresh_index_{0};
     FocusField focus_{FocusField::Provider};
     lv_obj_t* root_panel_{nullptr};
     lv_obj_t* title_label_{nullptr};
@@ -101,6 +111,7 @@ private:
     lv_obj_t* openai_api_key_card_{nullptr};
     lv_obj_t* openai_model_card_{nullptr};
     lv_obj_t* personality_card_{nullptr};
+    lv_obj_t* preview_refresh_card_{nullptr};
     lv_obj_t* preview_card_{nullptr};
     lv_obj_t* provider_dropdown_{nullptr};
     lv_obj_t* gemini_api_key_textarea_{nullptr};
@@ -108,6 +119,7 @@ private:
     lv_obj_t* openai_api_key_textarea_{nullptr};
     lv_obj_t* openai_model_dropdown_{nullptr};
     lv_obj_t* personality_dropdown_{nullptr};
+    lv_obj_t* preview_refresh_dropdown_{nullptr};
     lv_obj_t* preview_image_{nullptr};
     lv_obj_t* preview_hint_label_{nullptr};
     lv_obj_t* status_label_{nullptr};

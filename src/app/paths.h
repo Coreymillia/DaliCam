@@ -22,6 +22,7 @@ public:
     static constexpr std::string_view kTempDirectory = "temp";
     static constexpr std::string_view kLogsDirectory = "logs";
     static constexpr std::string_view kSettingsFilename = "settings.ini";
+    static constexpr std::string_view kSyncStateFilename = "sync-state.ini";
 
     static std::filesystem::path default_root();
 
@@ -30,6 +31,7 @@ public:
     const std::filesystem::path& root() const noexcept;
 
     std::filesystem::path settings_file() const;
+    std::filesystem::path state_file() const;
     std::filesystem::path input_dir() const;
     std::filesystem::path camera_dir() const;
     std::filesystem::path uploads_dir() const;

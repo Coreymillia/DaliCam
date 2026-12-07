@@ -9,6 +9,7 @@
 #include "base_screen.h"
 
 #include <filesystem>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -16,6 +17,10 @@
 namespace app {
 class Paths;
 class Settings;
+}
+
+namespace platform::camera {
+class PreviewSession;
 }
 
 namespace screen {
@@ -75,13 +80,19 @@ private:
     void show_gallery_mode(GalleryKind kind);
     void close_gallery_mode();
     void refresh_latest_preview_from_storage();
+    void reload_settings_from_disk();
+    void update_preview_refresh_timer_period();
+    void publish_sync_state();
     void refresh_gallery_display();
     void refresh_gallery_preview();
     void refresh_gallery_status();
     void refresh_gallery_buttons();
     bool generate_image(const std::optional<std::filesystem::path>& source_image_path = std::nullopt);
     bool capture_photo();
+    bool capture_live_preview_frame();
+    bool save_preview_frame_to_gallery();
     void set_preview_image(const std::filesystem::path& image_path);
+    void set_live_preview_frame(const std::vector<uint16_t>& frame, int width, int height);
     void set_gallery_preview_image(const std::filesystem::path& image_path);
     void open_settings();
     void open_gallery(GalleryKind kind);
@@ -130,7 +141,10 @@ private:
     std::string preview_lvgl_path_;
     std::string gallery_preview_path_;
     std::vector<uint8_t> preview_canvas_buffer_;
-    std::filesystem::path pending_capture_path_;
+    std::vector<uint16_t> live_preview_frame_;
+    int live_preview_width_{0};
+    int live_preview_height_{0};
+    std::unique_ptr<platform::camera::PreviewSession> preview_session_;
     std::filesystem::path pending_confirm_source_path_;
     std::string action_status_;
     GalleryKind gallery_kind_{GalleryKind::Ai};

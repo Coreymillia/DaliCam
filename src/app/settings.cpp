@@ -10,12 +10,16 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <string>
 
 namespace app {
 namespace {
+
+constexpr std::uint32_t kDefaultPreviewRefreshIntervalMs = 2000u;
 
 std::string trim(std::string value) {
     const auto is_not_space = [](unsigned char character) {
@@ -62,8 +66,17 @@ std::string normalize_personality(std::string value) {
         }
     }
 
+    if (value == "custom") {
+        return value;
+    }
     if (value.find("dali") != std::string::npos) {
         return std::string(default_prompt_preset().id);
+    }
+    if (value.find("escher") != std::string::npos) {
+        const auto* preset = find_prompt_preset("m-c-escher");
+        if (preset) {
+            return std::string(preset->id);
+        }
     }
     if (value.find("vector") != std::string::npos) {
         const auto* preset = find_prompt_preset("vector-sheet");
@@ -75,6 +88,60 @@ std::string normalize_personality(std::string value) {
         return std::string(preset->id);
     }
     return std::string(default_prompt_preset().id);
+}
+
+std::string escape_multiline(std::string value) {
+    std::string escaped;
+    escaped.reserve(value.size());
+    for (const char ch : value) {
+        switch (ch) {
+        case '\\':
+            escaped += "\\\\";
+            break;
+        case '\n':
+            escaped += "\\n";
+            break;
+        case '\r':
+            break;
+        case '\t':
+            escaped += "\\t";
+            break;
+        default:
+            escaped.push_back(ch);
+            break;
+        }
+    }
+    return escaped;
+}
+
+std::string unescape_multiline(std::string value) {
+    std::string output;
+    output.reserve(value.size());
+    for (std::size_t i = 0; i < value.size(); ++i) {
+        if (value[i] == '\\' && i + 1 < value.size()) {
+            const char next = value[++i];
+            switch (next) {
+            case 'n':
+                output.push_back('\n');
+                break;
+            case 'r':
+                output.push_back('\r');
+                break;
+            case 't':
+                output.push_back('\t');
+                break;
+            case '\\':
+                output.push_back('\\');
+                break;
+            default:
+                output.push_back(next);
+                break;
+            }
+            continue;
+        }
+        output.push_back(value[i]);
+    }
+    return output;
 }
 
 bool parse_bool(const std::string& value, bool& result) {
@@ -90,6 +157,33 @@ bool parse_bool(const std::string& value, bool& result) {
     return false;
 }
 
+bool parse_uint32(const std::string& value, std::uint32_t& result) {
+    const auto normalized = trim(value);
+    if (normalized.empty()) {
+        return false;
+    }
+
+    try {
+        std::size_t consumed = 0;
+        const auto parsed = std::stoul(normalized, &consumed, 10);
+        if (consumed != normalized.size()) {
+            return false;
+        }
+        if (parsed == 0) {
+            result = kDefaultPreviewRefreshIntervalMs;
+            return true;
+        }
+        if (parsed > std::numeric_limits<std::uint32_t>::max()) {
+            return false;
+        }
+        result = static_cast<std::uint32_t>(parsed);
+        return true;
+    }
+    catch (...) {
+        return false;
+    }
+}
+
 } // namespace
 
 bool Settings::is_supported_gemini_model(std::string_view model) {
@@ -102,6 +196,10 @@ bool Settings::is_supported_openai_model(std::string_view model) {
     return std::any_of(kOpenAIModelOptions.begin(), kOpenAIModelOptions.end(), [&](const auto& option) {
         return option.id == model;
     });
+}
+
+bool Settings::is_custom_personality(std::string_view personality) {
+    return lowercase(trim(std::string(personality))) == "custom";
 }
 
 GenerationProvider Settings::provider_from_setting(std::string_view provider) {
@@ -167,9 +265,21 @@ bool Settings::load(const std::filesystem::path& path, std::string& error) {
             else if (key == "default_personality") {
                 default_personality = normalize_personality(value);
             }
+            else if (key == "custom_personality_prompt") {
+                custom_personality_prompt = unescape_multiline(value);
+            }
             else if (key == "allow_text_only_generation") {
                 if (!parse_bool(value, allow_text_only_generation)) {
                     error = "invalid allow_text_only_generation value at line " +
+                            std::to_string(line_number);
+                    return false;
+                }
+            }
+        }
+        else if (section == "ui") {
+            if (key == "preview_refresh_interval_ms") {
+                if (!parse_uint32(value, preview_refresh_interval_ms)) {
+                    error = "invalid preview_refresh_interval_ms value at line " +
                             std::to_string(line_number);
                     return false;
                 }
@@ -243,7 +353,13 @@ bool Settings::save(const std::filesystem::path& path, std::string& error) const
     output << "[generation]\n";
     output << "provider=" << normalize_provider(generation_provider) << '\n';
     output << "default_personality=" << normalize_personality(default_personality) << '\n';
+    output << "custom_personality_prompt=" << escape_multiline(custom_personality_prompt) << '\n';
     output << "allow_text_only_generation=" << (allow_text_only_generation ? "yes" : "no")
+           << "\n\n";
+
+    output << "[ui]\n";
+    output << "preview_refresh_interval_ms=" << (preview_refresh_interval_ms == 0 ? kDefaultPreviewRefreshIntervalMs
+                                                                                  : preview_refresh_interval_ms)
            << "\n\n";
 
     output << "[storage]\n";

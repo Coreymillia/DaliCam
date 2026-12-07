@@ -12,7 +12,9 @@
 #include "logger.h"
 #include "openai_client.h"
 #include "paths.h"
+#include "sync_state.h"
 #include "camera_capture.h"
+#include "camera_preview_session.h"
 #include "prompt_presets.h"
 #include "settings.h"
 #include "theme.h"
@@ -206,13 +208,18 @@ AppleScreen::AppleScreen(viewmodel::BaseViewModel& view_model,
     : BaseScreen(view_model, assets),
       settings_(settings),
       paths_(paths),
-      prompt_buffer_() {
+      prompt_buffer_(),
+      preview_session_(std::make_unique<platform::camera::PreviewSession>()) {
     init();
     refresh_latest_preview_from_storage();
-    preview_refresh_timer_ = lv_timer_create(preview_refresh_timer_cb, 2000, this);
+    preview_refresh_timer_ = lv_timer_create(preview_refresh_timer_cb, 50, this);
+    update_preview_refresh_timer_period();
 }
 
 AppleScreen::~AppleScreen() {
+    if (preview_session_) {
+        preview_session_->stop();
+    }
     if (preview_refresh_timer_) {
         lv_timer_delete(preview_refresh_timer_);
         preview_refresh_timer_ = nullptr;
@@ -241,7 +248,7 @@ void AppleScreen::build_content(lv_obj_t* content) {
     lv_obj_set_style_border_opa(preview_card_, LV_OPA_COVER, 0);
 
     preview_hint_label_ = lv_label_create(preview_card_);
-    lv_label_set_text(preview_hint_label_, "Latest photo will appear here.");
+    lv_label_set_text(preview_hint_label_, "Live preview will appear here.");
     lv_obj_set_width(preview_hint_label_, LV_PCT(100));
     lv_label_set_long_mode(preview_hint_label_, LV_LABEL_LONG_WRAP);
     auto* hint_font = assets().load_standard_font(10, app::StandardFontWeight::Regular);
@@ -261,10 +268,10 @@ void AppleScreen::build_content(lv_obj_t* content) {
     lv_obj_add_flag(preview_image_, LV_OBJ_FLAG_HIDDEN);
 
     confirm_label_ = lv_label_create(panel);
-    lv_label_set_text(confirm_label_, "Confirm? Y / N");
+    lv_label_set_text(confirm_label_, "Y = generate\nN = save");
     lv_obj_add_flag(confirm_label_, LV_OBJ_FLAG_FLOATING);
     lv_obj_align(confirm_label_, LV_ALIGN_BOTTOM_LEFT, 6, -6);
-    lv_obj_set_width(confirm_label_, 100);
+    lv_obj_set_width(confirm_label_, 120);
     lv_label_set_long_mode(confirm_label_, LV_LABEL_LONG_WRAP);
     auto* confirm_font = assets().load_standard_font(9, app::StandardFontWeight::Regular);
     lv_obj_set_style_text_font(confirm_label_, confirm_font ? confirm_font : &lv_font_montserrat_10, 0);
@@ -524,17 +531,33 @@ bool AppleScreen::handle_key(uint32_t key, bool long_pressed) {
                     show_prompt_mode();
                     return true;
                 }
+                action_status_ = "Generating... please wait";
+                refresh_status_display();
                 return generate_image(pending_confirm_source_path_);
             }
 
             if (confirm_action_ == ConfirmAction::Capture) {
-                if (pending_capture_path_.empty()) {
+                if (live_preview_frame_.empty() || live_preview_width_ <= 0 || live_preview_height_ <= 0) {
                     action_status_ = "No captured photo available";
                     refresh_status_display();
                     show_prompt_mode();
                     return true;
                 }
-                return generate_image(pending_capture_path_);
+                const auto capture_path = paths_.temp_dir() / "live-preview.jpg";
+                std::string encode_error;
+                if (!platform::camera::save_rgb565_jpeg(capture_path,
+                                                        live_preview_frame_,
+                                                        live_preview_width_,
+                                                        live_preview_height_,
+                                                        encode_error)) {
+                    action_status_ = "Failed to prepare capture: " + encode_error;
+                    refresh_status_display();
+                    show_prompt_mode();
+                    return true;
+                }
+                action_status_ = "Generating... please wait";
+                refresh_status_display();
+                return generate_image(capture_path);
             }
 
             if (confirm_action_ == ConfirmAction::DeleteGalleryImage) {
@@ -566,21 +589,37 @@ bool AppleScreen::handle_key(uint32_t key, bool long_pressed) {
             }
         }
 
-        if (is_no_key(key) || key == LV_KEY_ESC) {
+        if (key == LV_KEY_ESC) {
             const auto action = confirm_action_;
-            if (action == ConfirmAction::Capture && !pending_capture_path_.empty()) {
-                std::error_code delete_error;
-                std::filesystem::remove(pending_capture_path_, delete_error);
-                if (delete_error) {
-                    LOG_WARN("failed to delete cancelled capture {}: {}",
-                             pending_capture_path_.string(),
-                             delete_error.message());
-                }
-                if (!selected_source_path_.empty() && selected_source_path_ == pending_capture_path_) {
-                    selected_source_path_.clear();
-                }
-                pending_capture_path_.clear();
+            pending_confirm_source_path_.clear();
+            confirm_action_ = ConfirmAction::None;
+            action_status_.clear();
+            refresh_status_display();
+            if (action == ConfirmAction::DeleteGalleryImage) {
+                open_gallery(gallery_kind_);
+                return true;
             }
+            show_prompt_mode();
+            return true;
+        }
+
+        if (is_no_key(key)) {
+            const auto action = confirm_action_;
+            if (action == ConfirmAction::Capture) {
+                if (!save_preview_frame_to_gallery()) {
+                    LOG_WARN("failed to save live preview frame to gallery");
+                }
+                pending_confirm_source_path_.clear();
+                confirm_action_ = ConfirmAction::None;
+                action_status_.clear();
+                refresh_status_display();
+                show_preview_mode();
+                if (!capture_live_preview_frame()) {
+                    LOG_WARN("live preview did not restart after saving frame");
+                }
+                return true;
+            }
+
             pending_confirm_source_path_.clear();
             confirm_action_ = ConfirmAction::None;
             action_status_.clear();
@@ -598,19 +637,26 @@ bool AppleScreen::handle_key(uint32_t key, bool long_pressed) {
 
     if (mode_ == ScreenMode::Preview) {
         if (key == LV_KEY_ESC) {
-            clear_prompt();
+            confirm_action_ = ConfirmAction::None;
+            action_status_.clear();
             show_prompt_mode();
             return true;
         }
 
         if (key == LV_KEY_ENTER || key == '\r' || key == '\n') {
-            clear_prompt();
-            show_prompt_mode();
+            if (live_preview_frame_.empty() || live_preview_width_ <= 0 || live_preview_height_ <= 0) {
+                action_status_ = "Preview not ready";
+                refresh_status_display();
+                return true;
+            }
+            confirm_action_ = ConfirmAction::Capture;
+            show_capture_confirm_mode();
             return true;
         }
 
         if (key == LV_KEY_BACKSPACE || key == LV_KEY_DEL || key == 8u || is_printable_key(key)) {
-            clear_prompt();
+            confirm_action_ = ConfirmAction::None;
+            action_status_.clear();
             show_prompt_mode();
             if (is_printable_key(key)) {
                 return handle_key(key, false);
@@ -782,7 +828,12 @@ void AppleScreen::refresh_prompt_display() {
 
 void AppleScreen::refresh_status_display() {
     const std::string compact_meta = "M:" + compact_model_label() + " • P:" + compact_personality_label();
-    view_model().set_header_status(compact_meta.c_str());
+    if (action_status_.empty()) {
+        view_model().set_header_status(compact_meta.c_str());
+    }
+    else {
+        view_model().set_header_status(action_status_.c_str());
+    }
 
     if (!status_label_) {
         return;
@@ -915,6 +966,8 @@ void AppleScreen::clear_prompt() {
 
 void AppleScreen::show_prompt_mode() {
     mode_ = ScreenMode::Prompt;
+    reload_settings_from_disk();
+    update_preview_refresh_timer_period();
     refresh_latest_preview_from_storage();
     if (gallery_card_) {
         lv_obj_add_flag(gallery_card_, LV_OBJ_FLAG_HIDDEN);
@@ -960,17 +1013,52 @@ void AppleScreen::show_prompt_mode() {
     if (confirm_label_) {
         lv_obj_add_flag(confirm_label_, LV_OBJ_FLAG_HIDDEN);
     }
+    if (preview_session_) {
+        preview_session_->stop();
+    }
+    live_preview_frame_.clear();
+    live_preview_width_ = 0;
+    live_preview_height_ = 0;
     focus_ = FocusTarget::Prompt;
     refresh_focus_display();
     refresh_status_display();
+    publish_sync_state();
 }
 
 void AppleScreen::show_preview_mode() {
     mode_ = ScreenMode::Preview;
+    reload_settings_from_disk();
+    update_preview_refresh_timer_period();
+    if (preview_session_) {
+        std::string start_error;
+        if (!preview_session_->running() && !preview_session_->start(start_error)) {
+            action_status_ = start_error.empty() ? "Camera preview failed" : "Camera preview failed: " + start_error;
+            refresh_status_display();
+            show_prompt_mode();
+            return;
+        }
+    }
     if (preview_card_) {
         lv_obj_set_size(preview_card_, LV_PCT(100), kPreviewCanvasHeight);
         lv_obj_clear_flag(preview_card_, LV_OBJ_FLAG_SCROLLABLE);
         lv_obj_remove_flag(preview_card_, LV_OBJ_FLAG_HIDDEN);
+    }
+    if (preview_image_) {
+        if (live_preview_frame_.empty()) {
+            lv_obj_add_flag(preview_image_, LV_OBJ_FLAG_HIDDEN);
+        }
+        else {
+            lv_obj_remove_flag(preview_image_, LV_OBJ_FLAG_HIDDEN);
+        }
+    }
+    if (preview_hint_label_) {
+        if (live_preview_frame_.empty()) {
+            lv_label_set_text(preview_hint_label_, "Starting live preview...");
+            lv_obj_remove_flag(preview_hint_label_, LV_OBJ_FLAG_HIDDEN);
+        }
+        else {
+            lv_obj_add_flag(preview_hint_label_, LV_OBJ_FLAG_HIDDEN);
+        }
     }
     if (prompt_card_) {
         lv_obj_add_flag(prompt_card_, LV_OBJ_FLAG_HIDDEN);
@@ -995,6 +1083,7 @@ void AppleScreen::show_preview_mode() {
     }
     refresh_focus_display();
     refresh_status_display();
+    publish_sync_state();
 }
 
 void AppleScreen::show_capture_confirm_mode() {
@@ -1020,18 +1109,21 @@ void AppleScreen::show_capture_confirm_mode() {
         lv_obj_add_flag(capture_button_, LV_OBJ_FLAG_HIDDEN);
     }
     if (status_label_) {
-        lv_obj_add_flag(status_label_, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_remove_flag(status_label_, LV_OBJ_FLAG_HIDDEN);
     }
     if (confirm_label_) {
         const char* label_text = "Confirm? Y / N";
         if (confirm_action_ == ConfirmAction::GenerateFromSelection) {
             label_text = "Use selected image? Y / N";
+            action_status_ = "Press Y to use this image or N to cancel";
         }
         else if (confirm_action_ == ConfirmAction::Capture) {
-            label_text = "Use captured photo? Y / N";
+            label_text = "Y = generate\nN = save";
+            action_status_ = "Press Y to generate or N to save";
         }
         else if (confirm_action_ == ConfirmAction::DeleteGalleryImage) {
             label_text = "Delete selected image? Y / N";
+            action_status_ = "Press Y to delete or N to cancel";
         }
         lv_label_set_text(confirm_label_, label_text);
         lv_obj_remove_flag(confirm_label_, LV_OBJ_FLAG_HIDDEN);
@@ -1039,6 +1131,7 @@ void AppleScreen::show_capture_confirm_mode() {
     focus_ = FocusTarget::Prompt;
     refresh_focus_display();
     refresh_status_display();
+    publish_sync_state();
 }
 
 bool AppleScreen::generate_image(const std::optional<std::filesystem::path>& source_image_path) {
@@ -1060,12 +1153,9 @@ bool AppleScreen::generate_image(const std::optional<std::filesystem::path>& sou
     }
 
     busy_ = true;
-    const auto* preset = app::find_prompt_preset(settings_.default_personality);
-    const auto& selected_preset = preset ? *preset : app::default_prompt_preset();
-    const std::string prompt = app::build_prompt(selected_preset, prompt_buffer_);
+    const std::string prompt = app::build_prompt_for_settings(settings_, prompt_buffer_);
 
-    action_status_ = source_image_path ? ("Generating from photo with " + provider_name + "...")
-                                       : ("Generating with " + provider_name + "...");
+    action_status_ = "Generating... please wait";
     refresh_status_display();
 
     const auto output_path = paths_.build_output_path(provider == app::GenerationProvider::OpenAI ? "openai-image" : "gemini-image",
@@ -1111,35 +1201,64 @@ bool AppleScreen::generate_image(const std::optional<std::filesystem::path>& sou
     return true;
 }
 
+bool AppleScreen::capture_live_preview_frame() {
+    if (busy_ || !preview_session_) {
+        return false;
+    }
+
+    std::vector<uint16_t> frame;
+    int width = 0;
+    int height = 0;
+    if (!preview_session_->copy_frame_rgb565(frame, width, height)) {
+        return false;
+    }
+
+    set_live_preview_frame(frame, width, height);
+    return true;
+}
+
+bool AppleScreen::save_preview_frame_to_gallery() {
+    if (live_preview_frame_.empty() || live_preview_width_ <= 0 || live_preview_height_ <= 0) {
+        return false;
+    }
+
+    const auto saved_path = paths_.build_capture_path("CAM_", ".jpg");
+    std::string encode_error;
+    if (!platform::camera::save_rgb565_jpeg(saved_path,
+                                            live_preview_frame_,
+                                            live_preview_width_,
+                                            live_preview_height_,
+                                            encode_error)) {
+        LOG_WARN("failed to save preview frame {}: {}", saved_path.string(), encode_error);
+        return false;
+    }
+
+    set_preview_image(saved_path);
+    return true;
+}
+
 bool AppleScreen::capture_photo() {
     if (busy_) {
         return false;
     }
 
-    busy_ = true;
-    action_status_ = "Capturing photo...";
+    pending_confirm_source_path_.clear();
+    confirm_action_ = ConfirmAction::None;
+    action_status_.clear();
     refresh_status_display();
-
-    const auto capture_path = paths_.build_capture_path("capture", ".jpg");
-    const auto result = platform::camera::capture_photo(capture_path);
-    busy_ = false;
-    if (!result.success) {
-        action_status_ = result.error.empty() ? "Photo capture failed" : result.error;
-        pending_confirm_source_path_.clear();
-        confirm_action_ = ConfirmAction::None;
-        refresh_status_display();
-        show_prompt_mode();
-        LOG_WARN("Camera capture failed: {}", result.error);
+    show_preview_mode();
+    if (!preview_session_ || !preview_session_->running()) {
         return false;
     }
 
-    pending_capture_path_ = result.path;
-    pending_confirm_source_path_ = result.path;
-    confirm_action_ = ConfirmAction::Capture;
-    set_preview_image(capture_path);
+    if (!capture_live_preview_frame()) {
+        action_status_ = "Camera warming up...";
+        refresh_status_display();
+        return true;
+    }
+
     action_status_.clear();
-    show_capture_confirm_mode();
-    LOG_INFO("Camera photo captured to {}", result.path);
+    refresh_status_display();
     return true;
 }
 
@@ -1157,6 +1276,9 @@ std::string AppleScreen::compact_model_label() const {
 }
 
 std::string AppleScreen::compact_personality_label() const {
+    if (app::Settings::is_custom_personality(settings_.default_personality) && !settings_.custom_personality_prompt.empty()) {
+        return abbreviate_words("Custom");
+    }
     const auto* preset = app::find_prompt_preset(settings_.default_personality);
     const auto label = preset ? preset->label : settings_.default_personality;
     return abbreviate_words(label);
@@ -1203,6 +1325,7 @@ void AppleScreen::open_gallery(GalleryKind kind) {
     refresh_gallery_display();
     focus_ = FocusTarget::Prompt;
     refresh_focus_display();
+    publish_sync_state();
 }
 
 void AppleScreen::close_gallery_mode() {
@@ -1411,22 +1534,111 @@ void AppleScreen::gallery_item_cb(lv_event_t* event) {
     screen->close_gallery_mode();
 }
 
+void AppleScreen::reload_settings_from_disk() {
+    if (view_model().current_page() != model::AppPage::Apple) {
+        return;
+    }
+
+    app::Settings updated = settings_;
+    std::string error;
+    if (!updated.load(paths_.settings_file(), error)) {
+        return;
+    }
+
+    const auto previous_interval = settings_.preview_refresh_interval_ms;
+    settings_ = std::move(updated);
+    if (settings_.preview_refresh_interval_ms != previous_interval) {
+        update_preview_refresh_timer_period();
+    }
+    refresh_status_display();
+}
+
+void AppleScreen::update_preview_refresh_timer_period() {
+    if (!preview_refresh_timer_) {
+        return;
+    }
+
+    constexpr std::uint32_t kLivePreviewRefreshMs = 50u;
+    constexpr std::uint32_t kPromptRefreshMs       = 2000u;
+    const auto interval_ms = mode_ == ScreenMode::Preview ? kLivePreviewRefreshMs : kPromptRefreshMs;
+    lv_timer_set_period(preview_refresh_timer_, interval_ms);
+}
+
 void AppleScreen::preview_refresh_timer_cb(lv_timer_t* timer) {
     auto* screen = static_cast<AppleScreen*>(lv_timer_get_user_data(timer));
     if (!screen) {
         return;
     }
-    screen->refresh_latest_preview_from_storage();
+
+    if (screen->view_model().current_page() != model::AppPage::Apple) {
+        return;
+    }
+
+    screen->reload_settings_from_disk();
+
+    if (screen->mode_ == ScreenMode::Preview) {
+        screen->capture_live_preview_frame();
+        return;
+    }
+
+    if (screen->mode_ == ScreenMode::Prompt) {
+        screen->refresh_latest_preview_from_storage();
+    }
 }
 
 void AppleScreen::refresh_latest_preview_from_storage() {
-    if (mode_ != ScreenMode::Prompt || !preview_path_.empty()) {
+    if (mode_ != ScreenMode::Prompt) {
         return;
     }
+
+    const auto resolve = [this](std::string_view source_name, std::string_view filename) -> std::optional<std::filesystem::path> {
+        if (source_name.empty() || filename.empty()) {
+            return std::nullopt;
+        }
+
+        std::optional<std::filesystem::path> base;
+        if (source_name == "camera") {
+            base = paths_.camera_dir();
+        }
+        else if (source_name == "generated") {
+            base = paths_.generated_dir();
+        }
+        else if (source_name == "uploads") {
+            base = paths_.uploads_dir();
+        }
+
+        if (!base) {
+            return std::nullopt;
+        }
+
+        const auto candidate = *base / filename;
+        std::error_code exists_error;
+        if (!std::filesystem::exists(candidate, exists_error) || exists_error) {
+            return std::nullopt;
+        }
+        return candidate;
+    };
 
     std::optional<std::filesystem::path> latest_path;
     std::filesystem::file_time_type latest_time{};
     bool have_latest = false;
+
+    app::SyncState state;
+    std::string state_error;
+    if (app::load_sync_state(paths_.state_file(), state, state_error)) {
+        if (const auto selected = resolve(state.selected_source, state.selected_filename)) {
+            if (preview_path_ != selected->string()) {
+                set_preview_image(*selected);
+            }
+            return;
+        }
+        if (const auto latest = resolve(state.latest_source, state.latest_filename)) {
+            if (preview_path_ != latest->string()) {
+                set_preview_image(*latest);
+            }
+            return;
+        }
+    }
 
     const auto consider_directory = [&](const std::filesystem::path& directory) {
         std::error_code directory_error;
@@ -1466,15 +1678,52 @@ void AppleScreen::refresh_latest_preview_from_storage() {
     consider_directory(paths_.uploads_dir());
 
     if (latest_path) {
-        set_preview_image(*latest_path);
+        if (preview_path_ != latest_path->string()) {
+            set_preview_image(*latest_path);
+        }
         return;
     }
 
     if (preview_image_ && preview_hint_label_) {
         preview_path_.clear();
         selected_source_path_.clear();
+        lv_label_set_text(preview_hint_label_, "Latest photo will appear here.");
         lv_obj_add_flag(preview_image_, LV_OBJ_FLAG_HIDDEN);
         lv_obj_remove_flag(preview_hint_label_, LV_OBJ_FLAG_HIDDEN);
+        publish_sync_state();
+    }
+}
+
+void AppleScreen::publish_sync_state() {
+    app::SyncState state;
+    switch (mode_) {
+    case ScreenMode::Prompt:
+        state.mode = "prompt";
+        break;
+    case ScreenMode::Preview:
+        state.mode = "preview";
+        break;
+    case ScreenMode::CaptureConfirm:
+        state.mode = "capture_confirm";
+        break;
+    case ScreenMode::Gallery:
+        state.mode = "gallery";
+        break;
+    }
+
+    const auto current_path = !selected_source_path_.empty() ? selected_source_path_ : preview_path_;
+    if (!current_path.empty()) {
+        const auto source = app::source_key_for_path(paths_, current_path);
+        state.latest_source = source;
+        state.latest_filename = current_path.filename().string();
+        state.selected_source = source;
+        state.selected_filename = current_path.filename().string();
+    }
+
+    state.updated_at_ms = app::current_unix_time_ms();
+    std::string error;
+    if (!app::save_sync_state(paths_.state_file(), state, error)) {
+        LOG_WARN("could not save sync state: {}", error);
     }
 }
 
@@ -1501,9 +1750,58 @@ void AppleScreen::set_preview_image(const std::filesystem::path& image_path) {
         if (preview_hint_label_) {
             lv_obj_remove_flag(preview_hint_label_, LV_OBJ_FLAG_HIDDEN);
         }
+        publish_sync_state();
         return;
     }
 
+    if (preview_card_) {
+        lv_obj_scroll_to_view_recursive(preview_card_, LV_ANIM_OFF);
+    }
+    publish_sync_state();
+}
+
+void AppleScreen::set_live_preview_frame(const std::vector<uint16_t>& frame, int width, int height) {
+    if (!preview_image_ || frame.empty() || width <= 0 || height <= 0) {
+        return;
+    }
+
+    const std::size_t pixel_count = static_cast<std::size_t>(width) * static_cast<std::size_t>(height);
+    if (frame.size() < pixel_count) {
+        LOG_WARN("live preview frame size mismatch: {}x{} ({} pixels)", width, height, frame.size());
+        return;
+    }
+
+    if (preview_canvas_buffer_.size() != kPreviewCanvasBufferSize) {
+        preview_canvas_buffer_.assign(kPreviewCanvasBufferSize, 0);
+    }
+
+    for (int y = 0; y < kPreviewCanvasHeight; ++y) {
+        const int src_y = std::min(height - 1, (y * height) / kPreviewCanvasHeight);
+        for (int x = 0; x < kPreviewCanvasWidth; ++x) {
+            const int src_x = std::min(width - 1, (x * width) / kPreviewCanvasWidth);
+            const uint16_t pixel = frame[static_cast<std::size_t>(src_y) * static_cast<std::size_t>(width) + static_cast<std::size_t>(src_x)];
+            const uint8_t r = static_cast<uint8_t>(((pixel >> 11) & 0x1F) << 3);
+            const uint8_t g = static_cast<uint8_t>(((pixel >> 5) & 0x3F) << 2);
+            const uint8_t b = static_cast<uint8_t>((pixel & 0x1F) << 3);
+            const std::size_t offset = (static_cast<std::size_t>(y) * static_cast<std::size_t>(kPreviewCanvasWidth) + static_cast<std::size_t>(x)) * 4U;
+            preview_canvas_buffer_[offset + 0] = b;
+            preview_canvas_buffer_[offset + 1] = g;
+            preview_canvas_buffer_[offset + 2] = r;
+            preview_canvas_buffer_[offset + 3] = 0xFFu;
+        }
+    }
+
+    live_preview_frame_   = frame;
+    live_preview_width_   = width;
+    live_preview_height_  = height;
+
+    if (preview_hint_label_) {
+        lv_obj_add_flag(preview_hint_label_, LV_OBJ_FLAG_HIDDEN);
+    }
+    if (preview_image_) {
+        lv_obj_remove_flag(preview_image_, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_invalidate(preview_image_);
+    }
     if (preview_card_) {
         lv_obj_scroll_to_view_recursive(preview_card_, LV_ANIM_OFF);
     }

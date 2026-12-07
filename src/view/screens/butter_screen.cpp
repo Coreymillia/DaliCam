@@ -29,7 +29,22 @@ namespace screen {
 namespace {
 
 constexpr std::size_t kMaxApiKeyLength = 128;
+constexpr std::string_view kCustomPersonalityId = "custom";
+constexpr std::string_view kCustomPersonalityLabel = "Custom";
 constexpr std::string_view kProviderDropdownOptions = "Gemini\nOpenAI";
+
+struct PreviewRefreshOption {
+    const char* label;
+    std::uint32_t milliseconds;
+};
+
+constexpr std::array<PreviewRefreshOption, 5> kPreviewRefreshOptions{{
+    {"0.5 s", 500},
+    {"1 s", 1000},
+    {"1.5 s", 1500},
+    {"2 s", 2000},
+    {"3 s", 3000},
+}};
 
 std::string model_dropdown_options(const std::array<app::ModelOption, 3>& models) {
     std::string options;
@@ -53,6 +68,17 @@ std::string model_dropdown_options(const std::array<app::ModelOption, 4>& models
     return options;
 }
 
+std::string preview_refresh_dropdown_options() {
+    std::string options;
+    for (std::size_t index = 0; index < kPreviewRefreshOptions.size(); ++index) {
+        if (index > 0) {
+            options.push_back('\n');
+        }
+        options.append(kPreviewRefreshOptions[index].label);
+    }
+    return options;
+}
+
 std::string personality_dropdown_options() {
     std::string options;
     const auto& presets = app::prompt_presets();
@@ -62,6 +88,10 @@ std::string personality_dropdown_options() {
         }
         options.append(presets[index].label);
     }
+    if (!options.empty()) {
+        options.push_back('\n');
+    }
+    options.append(kCustomPersonalityLabel);
     return options;
 }
 
@@ -83,11 +113,13 @@ ButterScreen::ButterScreen(viewmodel::BaseViewModel& view_model,
       selected_provider_index_(app::provider_from_string(settings.generation_provider) == app::GenerationProvider::OpenAI ? 1U : 0U),
       selected_gemini_model_index_(gemini_model_index_for(settings.gemini_model)),
       selected_openai_model_index_(openai_model_index_for(settings.openai_model)),
-      selected_personality_index_(personality_index_for(settings.default_personality)) {
+      selected_personality_index_(personality_index_for(settings.default_personality)),
+      selected_preview_refresh_index_(preview_refresh_index_for(settings.preview_refresh_interval_ms)) {
     settings_.generation_provider = std::string(app::provider_to_string(selected_provider()));
     settings_.gemini_model = std::string(selected_gemini_model());
     settings_.openai_model = std::string(selected_openai_model());
     settings_.default_personality = std::string(selected_personality_id());
+    settings_.preview_refresh_interval_ms = selected_preview_refresh_interval_ms();
     init();
 }
 
@@ -210,6 +242,17 @@ void ButterScreen::build_content(lv_obj_t* content) {
     lv_obj_add_event_cb(personality_dropdown_, personality_dropdown_changed_cb, LV_EVENT_VALUE_CHANGED, this);
     reactive::bind_theme(personality_dropdown_, view_model().dark_mode_subject(), reactive::ThemeRole::Button);
 
+    make_card("Preview interval", preview_refresh_card_);
+    preview_refresh_dropdown_ = lv_dropdown_create(preview_refresh_card_);
+    lv_obj_set_width(preview_refresh_dropdown_, LV_PCT(100));
+    const auto preview_refresh_options = preview_refresh_dropdown_options();
+    lv_dropdown_set_options(preview_refresh_dropdown_, preview_refresh_options.c_str());
+    lv_dropdown_set_selected(preview_refresh_dropdown_, static_cast<uint16_t>(selected_preview_refresh_index_));
+    lv_obj_add_event_cb(preview_refresh_dropdown_, preview_refresh_dropdown_changed_cb, LV_EVENT_VALUE_CHANGED, this);
+    reactive::bind_theme(preview_refresh_dropdown_, view_model().dark_mode_subject(), reactive::ThemeRole::Button);
+    lv_obj_add_flag(preview_refresh_card_, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(preview_refresh_dropdown_, LV_OBJ_FLAG_HIDDEN);
+
     make_card("Preview", preview_card_);
     preview_hint_label_ = lv_label_create(preview_card_);
     lv_label_set_text(preview_hint_label_, "Generate an image to show the latest preview here.");
@@ -230,6 +273,7 @@ void ButterScreen::build_content(lv_obj_t* content) {
     refresh_gemini_api_key_display();
     refresh_openai_api_key_display();
     refresh_personality_display();
+    refresh_preview_refresh_display();
     refresh_gemini_model_display();
     refresh_openai_model_display();
     refresh_focus_display();
@@ -274,6 +318,9 @@ bool ButterScreen::handle_key(uint32_t key, bool long_pressed) {
             case FocusField::Personality:
                 select_previous_personality();
                 return true;
+            case FocusField::PreviewRefresh:
+                select_previous_preview_refresh();
+                return true;
             case FocusField::GeminiApiKey:
             case FocusField::OpenAIApiKey:
                 return false;
@@ -293,6 +340,9 @@ bool ButterScreen::handle_key(uint32_t key, bool long_pressed) {
                 return true;
             case FocusField::Personality:
                 select_next_personality();
+                return true;
+            case FocusField::PreviewRefresh:
+                select_next_preview_refresh();
                 return true;
             case FocusField::GeminiApiKey:
             case FocusField::OpenAIApiKey:
@@ -404,6 +454,14 @@ void ButterScreen::refresh_personality_display() {
     lv_dropdown_set_selected(personality_dropdown_, static_cast<uint16_t>(selected_personality_index_));
 }
 
+void ButterScreen::refresh_preview_refresh_display() {
+    if (!preview_refresh_dropdown_) {
+        return;
+    }
+
+    lv_dropdown_set_selected(preview_refresh_dropdown_, static_cast<uint16_t>(selected_preview_refresh_index_));
+}
+
 void ButterScreen::refresh_gemini_model_display() {
     if (!gemini_model_dropdown_) {
         return;
@@ -446,6 +504,9 @@ void ButterScreen::refresh_status_display() {
         case FocusField::Personality:
             status.append("Personality");
             break;
+        case FocusField::PreviewRefresh:
+            status.append("Preview interval");
+            break;
     }
     lv_label_set_text(status_label_, status.c_str());
 }
@@ -467,6 +528,7 @@ void ButterScreen::refresh_focus_display() {
     set_card_style(openai_api_key_card_, focus_ == FocusField::OpenAIApiKey);
     set_card_style(openai_model_card_, focus_ == FocusField::OpenAIModel);
     set_card_style(personality_card_, focus_ == FocusField::Personality);
+    set_card_style(preview_refresh_card_, focus_ == FocusField::PreviewRefresh);
     set_card_style(preview_card_, false);
 
     auto* focus_widget = static_cast<lv_obj_t*>(nullptr);
@@ -489,15 +551,19 @@ void ButterScreen::refresh_focus_display() {
         case FocusField::Personality:
             focus_widget = personality_dropdown_;
             break;
+        case FocusField::PreviewRefresh:
+            focus_widget = preview_refresh_dropdown_;
+            break;
     }
 
-    const std::array<lv_obj_t*, 6> widgets = {
+    const std::array<lv_obj_t*, 7> widgets = {
         provider_dropdown_,
         gemini_api_key_textarea_,
         gemini_model_dropdown_,
         openai_api_key_textarea_,
         openai_model_dropdown_,
         personality_dropdown_,
+        preview_refresh_dropdown_,
     };
     for (auto* widget : widgets) {
         if (widget) {
@@ -519,7 +585,7 @@ void ButterScreen::set_focus(FocusField field) {
 void ButterScreen::focus_previous() {
     switch (focus_) {
         case FocusField::Provider:
-            set_focus(FocusField::Personality);
+            set_focus(FocusField::PreviewRefresh);
             break;
         case FocusField::GeminiApiKey:
             set_focus(FocusField::Provider);
@@ -535,6 +601,9 @@ void ButterScreen::focus_previous() {
             break;
         case FocusField::Personality:
             set_focus(FocusField::OpenAIModel);
+            break;
+        case FocusField::PreviewRefresh:
+            set_focus(FocusField::Personality);
             break;
     }
 }
@@ -557,6 +626,9 @@ void ButterScreen::focus_next() {
             set_focus(FocusField::Personality);
             break;
         case FocusField::Personality:
+            set_focus(FocusField::PreviewRefresh);
+            break;
+        case FocusField::PreviewRefresh:
             set_focus(FocusField::Provider);
             break;
     }
@@ -662,11 +734,12 @@ void ButterScreen::select_openai_model_by_index(std::size_t index) {
 
 void ButterScreen::select_previous_personality() {
     const auto& presets = app::prompt_presets();
-    if (presets.empty()) {
+    const std::size_t total = presets.size() + 1;
+    if (total == 0) {
         return;
     }
     if (selected_personality_index_ == 0) {
-        selected_personality_index_ = presets.size() - 1;
+        selected_personality_index_ = total - 1;
     }
     else {
         --selected_personality_index_;
@@ -680,10 +753,11 @@ void ButterScreen::select_previous_personality() {
 
 void ButterScreen::select_next_personality() {
     const auto& presets = app::prompt_presets();
-    if (presets.empty()) {
+    const std::size_t total = presets.size() + 1;
+    if (total == 0) {
         return;
     }
-    selected_personality_index_ = (selected_personality_index_ + 1) % presets.size();
+    selected_personality_index_ = (selected_personality_index_ + 1) % total;
     settings_.default_personality = std::string(selected_personality_id());
     dirty_ = true;
     action_status_.clear();
@@ -693,7 +767,8 @@ void ButterScreen::select_next_personality() {
 
 void ButterScreen::select_personality_by_index(std::size_t index) {
     const auto& presets = app::prompt_presets();
-    if (index >= presets.size()) {
+    const std::size_t total = presets.size() + 1;
+    if (index >= total) {
         return;
     }
 
@@ -705,6 +780,42 @@ void ButterScreen::select_personality_by_index(std::size_t index) {
     refresh_status_display();
 }
 
+void ButterScreen::select_previous_preview_refresh() {
+    if (selected_preview_refresh_index_ == 0) {
+        selected_preview_refresh_index_ = kPreviewRefreshOptions.size() - 1;
+    }
+    else {
+        --selected_preview_refresh_index_;
+    }
+    settings_.preview_refresh_interval_ms = selected_preview_refresh_interval_ms();
+    dirty_ = true;
+    action_status_.clear();
+    refresh_preview_refresh_display();
+    refresh_status_display();
+}
+
+void ButterScreen::select_next_preview_refresh() {
+    selected_preview_refresh_index_ = (selected_preview_refresh_index_ + 1) % kPreviewRefreshOptions.size();
+    settings_.preview_refresh_interval_ms = selected_preview_refresh_interval_ms();
+    dirty_ = true;
+    action_status_.clear();
+    refresh_preview_refresh_display();
+    refresh_status_display();
+}
+
+void ButterScreen::select_preview_refresh_by_index(std::size_t index) {
+    if (index >= kPreviewRefreshOptions.size()) {
+        return;
+    }
+
+    selected_preview_refresh_index_ = index;
+    settings_.preview_refresh_interval_ms = selected_preview_refresh_interval_ms();
+    dirty_ = true;
+    action_status_.clear();
+    refresh_preview_refresh_display();
+    refresh_status_display();
+}
+
 bool ButterScreen::save_settings() {
     settings_.generation_provider = std::string(app::provider_to_string(selected_provider()));
     settings_.gemini_api_key = gemini_api_key_buffer_;
@@ -712,6 +823,7 @@ bool ButterScreen::save_settings() {
     settings_.openai_api_key = openai_api_key_buffer_;
     settings_.openai_model = std::string(selected_openai_model());
     settings_.default_personality = std::string(selected_personality_id());
+    settings_.preview_refresh_interval_ms = selected_preview_refresh_interval_ms();
 
     std::string error;
     if (!settings_.save(paths_.settings_file(), error)) {
@@ -744,7 +856,7 @@ bool ButterScreen::generate_image() {
         return false;
     }
 
-    const std::string prompt = app::build_prompt(selected_prompt_preset(), std::string_view{});
+    const std::string prompt = app::build_prompt_for_settings(settings_, std::string_view{});
     action_status_ = "Generating image...";
     refresh_status_display();
 
@@ -809,6 +921,9 @@ std::size_t ButterScreen::openai_model_index_for(std::string_view model) {
 
 std::size_t ButterScreen::personality_index_for(std::string_view personality_id) {
     const auto& presets = app::prompt_presets();
+    if (app::Settings::is_custom_personality(personality_id)) {
+        return presets.size();
+    }
     const auto it = std::find_if(presets.begin(), presets.end(), [&](const auto& preset) {
         return preset.id == personality_id;
     });
@@ -837,9 +952,26 @@ std::string_view ButterScreen::selected_openai_model() const {
 std::string_view ButterScreen::selected_personality_id() const {
     const auto& presets = app::prompt_presets();
     if (selected_personality_index_ >= presets.size()) {
-        return app::default_prompt_preset().id;
+        return kCustomPersonalityId;
     }
     return presets[selected_personality_index_].id;
+}
+
+std::uint32_t ButterScreen::selected_preview_refresh_interval_ms() const {
+    if (selected_preview_refresh_index_ >= kPreviewRefreshOptions.size()) {
+        return kPreviewRefreshOptions[3].milliseconds;
+    }
+    return kPreviewRefreshOptions[selected_preview_refresh_index_].milliseconds;
+}
+
+std::size_t ButterScreen::preview_refresh_index_for(std::uint32_t interval_ms) {
+    const auto it = std::find_if(kPreviewRefreshOptions.begin(), kPreviewRefreshOptions.end(), [&](const auto& option) {
+        return option.milliseconds == interval_ms;
+    });
+    if (it == kPreviewRefreshOptions.end()) {
+        return 3;
+    }
+    return static_cast<std::size_t>(std::distance(kPreviewRefreshOptions.begin(), it));
 }
 
 app::GenerationProvider ButterScreen::selected_provider() const {
@@ -915,6 +1047,17 @@ void ButterScreen::personality_dropdown_changed_cb(lv_event_t* event) {
     const auto selected = lv_dropdown_get_selected(screen->personality_dropdown_);
     screen->set_focus(FocusField::Personality);
     screen->select_personality_by_index(selected);
+}
+
+void ButterScreen::preview_refresh_dropdown_changed_cb(lv_event_t* event) {
+    auto* screen = static_cast<ButterScreen*>(lv_event_get_user_data(event));
+    if (!screen || !screen->preview_refresh_dropdown_) {
+        return;
+    }
+
+    const auto selected = lv_dropdown_get_selected(screen->preview_refresh_dropdown_);
+    screen->set_focus(FocusField::PreviewRefresh);
+    screen->select_preview_refresh_by_index(selected);
 }
 
 } // namespace screen

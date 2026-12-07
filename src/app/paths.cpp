@@ -50,7 +50,11 @@ std::string unique_suffix() {
 
 std::filesystem::path make_file_name(std::string_view prefix, std::string_view extension) {
     std::ostringstream stream;
-    stream << prefix << '-' << timestamp_string() << '-' << unique_suffix() << extension;
+    stream << prefix;
+    if (prefix.empty() || prefix.back() != '_') {
+        stream << '-';
+    }
+    stream << timestamp_string() << '-' << unique_suffix() << extension;
     return stream.str();
 }
 
@@ -91,11 +95,18 @@ std::filesystem::path Paths::settings_file() const {
     return root_ / kSettingsFilename;
 }
 
+std::filesystem::path Paths::state_file() const {
+    return root_ / kSyncStateFilename;
+}
+
 std::filesystem::path Paths::input_dir() const {
     return root_ / kInputDirectory;
 }
 
 std::filesystem::path Paths::camera_dir() const {
+    if (const char* home = std::getenv("HOME"); home && *home) {
+        return std::filesystem::path(home) / "Pictures" / "DCIM" / "Camera";
+    }
     return input_dir() / kCameraDirectory;
 }
 

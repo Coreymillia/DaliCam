@@ -18,6 +18,7 @@
 
 namespace app {
 class Settings;
+struct SyncState;
 }
 
 namespace platform::webui {
@@ -35,6 +36,7 @@ public:
                       std::filesystem::path generated_dir,
                       std::filesystem::path uploads_dir,
                       std::filesystem::path settings_path,
+                      std::filesystem::path state_path,
                       uint16_t port = 8080);
     ~ImageViewerServer();
 
@@ -113,6 +115,12 @@ private:
     static std::string format_bytes(uintmax_t size);
 
     app::Settings load_settings_snapshot() const;
+    std::optional<LatestImage> current_image_from_state() const;
+    void write_sync_state(const std::optional<LatestImage>& latest,
+                          std::string_view mode) const;
+    std::string build_state_json(const app::SyncState& state,
+                                 const std::optional<LatestImage>& current) const;
+    static std::string source_key(Source source);
     std::string build_settings_page(const app::Settings& settings,
                                     const std::optional<LatestImage>& latest,
                                     std::optional<std::string> message) const;
@@ -124,6 +132,7 @@ private:
     std::filesystem::path generated_dir_;
     std::filesystem::path uploads_dir_;
     std::filesystem::path settings_path_;
+    std::filesystem::path state_path_;
     uint16_t port_;
     int listen_fd_{-1};
     std::atomic_bool running_{false};

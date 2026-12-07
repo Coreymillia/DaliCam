@@ -304,11 +304,12 @@ int Application::run() {
     Settings runtime_settings;
     std::string settings_error;
     if (runtime_settings.load(runtime_paths.settings_file(), settings_error)) {
-        LOG_INFO("loaded settings: provider={}, gemini_model={}, openai_model={}, preset={}, text_only={}, save_inputs={}, save_outputs={}",
+        LOG_INFO("loaded settings: provider={}, gemini_model={}, openai_model={}, preset={}, preview_refresh_ms={}, text_only={}, save_inputs={}, save_outputs={}",
                  runtime_settings.generation_provider,
                  runtime_settings.gemini_model,
                  runtime_settings.openai_model,
                  runtime_settings.default_personality,
+                 runtime_settings.preview_refresh_interval_ms,
                  runtime_settings.allow_text_only_generation ? "yes" : "no",
                  runtime_settings.save_source_images ? "yes" : "no",
                  runtime_settings.save_generated_images ? "yes" : "no");
@@ -384,7 +385,8 @@ int Application::run() {
     platform::webui::ImageViewerServer web_ui_server(runtime_paths.camera_dir(),
                                                      runtime_paths.generated_dir(),
                                                      runtime_paths.uploads_dir(),
-                                                     runtime_paths.settings_file());
+                                                     runtime_paths.settings_file(),
+                                                     runtime_paths.state_file());
     std::string web_ui_error;
     if (web_ui_server.start(web_ui_error)) {
         LOG_INFO("web ui available at http://0.0.0.0:{}", web_ui_server.port());

@@ -17,8 +17,8 @@
             ],
             "cacheVariables": {
                 "CMAKE_TOOLCHAIN_FILE": "${sourceDir}/cmake/toolchains/cp0-aarch64-linux-gnu.cmake",
-                "CM0_SDK_ROOT": "${sourceDir}/.cache/sdk_bsp-src",
-                "CMAKE_SYSROOT": "${sourceDir}/.cache/sdk_bsp-src",
+                "CM0_SDK_ROOT": "${sourceDir}/.cache/sdk_bsp-v0.0.7-src",
+                "CMAKE_SYSROOT": "${sourceDir}/.cache/sdk_bsp-v0.0.7-src",
                 "CM0_ALLOW_FETCH_DEPS": "ON"
             }
         },

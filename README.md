@@ -8,17 +8,17 @@ It is designed to run **stand-alone on the device first**, with a WebUI companio
 
 DaliCam currently provides:
 
-- camera capture on the device (NOTE: there is a delay in the preview)
-- on-device image preview using a canvas/raw-buffer render path (NOTE: you will want to hold still for a few seconds)
-- prompt-driven image generation and editing (NOTE: there is another delay for generating an image, no indication on screen, DEPENDING ON THE MODEL)
-- personality preset selection, including a custom preset workflow (NOTE: more artist probably coming eventually)
-- model selection for Gemini and OpenAI image models (NOTE: as of 11-2026, they will eventually expire if this project is not updated)
-- galleries for camera photos, generated images, and uploads (NOTE: works on both device and WebUI)
-- a WebUI for settings and image management (NOTE: this is to make it easier, not necessary except for a custom preset and a few other settings)
-- image upload from the browser for testing and comparison (NOTE: you can take photos with your phone and edit them with the device)
-- remote capture from the WebUI 
-- per-image gallery actions in the WebUI 
-- day-grouped galleries in the WebUI (NOTE: Needs a cleanup)
+- camera capture on the device, saved to the stock Camera gallery path
+- on-device image preview using a canvas/raw-buffer render path
+- prompt-driven image generation and editing
+- personality preset selection, including a custom preset workflow
+- model selection for Gemini and OpenAI image models
+- galleries for camera photos, generated images, and uploads
+- a WebUI for settings and image management
+- image upload from the browser for testing and comparison
+- remote capture from the WebUI
+- per-image gallery actions in the WebUI
+- day-grouped galleries in the WebUI
 
 ## Quick start
 
@@ -94,6 +94,8 @@ Gallery controls:
 - **D**: delete the highlighted image
 - **Y / N**: confirm or cancel delete
 - **Esc**: go back
+
+The Photo Gallery is linked to the stock Camera app save location, so camera photos stay alongside the native camera workflow.
 
 The galleries are intentionally simple: one image at a time, with the selected image returning to the prompt screen.
 
@@ -198,10 +200,10 @@ DaliCam stores app data under the user profile on the SD-backed filesystem by de
 
 Typical paths:
 
+- `~/Pictures/DCIM/Camera/` — camera captures and the stock Camera app save location
 - `~/.local/share/DaliCam/settings.ini` — saved settings
-- `~/.local/share/DaliCam/input/` — camera captures
+- `~/.local/share/DaliCam/input/uploads/` — browser-uploaded images
 - `~/.local/share/DaliCam/generated/` — Gemini output images
-- `~/.local/share/DaliCam/uploads/` — browser-uploaded images
 - `~/.local/share/DaliCam/temp/` — temporary render files
 - `~/.local/share/DaliCam/logs/` — runtime logs
 

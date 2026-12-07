@@ -6,9 +6,9 @@
 
 cmake_minimum_required(VERSION 3.31)
 
-project(dalicam VERSION 0.1.0 LANGUAGES C CXX)
+project(dalicam VERSION 0.1.1 LANGUAGES C CXX)
 
-set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_POLICY_VERSION_MINIMUM 3.5)
@@ -273,6 +273,17 @@ else()
     endif()
     cm0_add_imported_library(CM0::JPEG "${JPEG_LIBRARY}" "${JPEG_INCLUDE_DIR}")
 
+    cm0_find_header(LIBCAMERA_INCLUDE_DIR libcamera/libcamera.h
+        "${CM0_SYSROOT}/usr/include"
+    )
+    cm0_find_library(LIBCAMERA_LIBRARY camera libcamera)
+    cm0_find_library(LIBCAMERA_BASE_LIBRARY camera-base libcamera-base)
+    if(NOT LIBCAMERA_INCLUDE_DIR OR NOT LIBCAMERA_LIBRARY OR NOT LIBCAMERA_BASE_LIBRARY)
+        message(FATAL_ERROR "Missing libcamera headers/library in BSP sysroot: ${CM0_SYSROOT}")
+    endif()
+    cm0_add_imported_library(CM0::Libcamera "${LIBCAMERA_LIBRARY}" "${LIBCAMERA_INCLUDE_DIR}")
+    cm0_add_imported_library(CM0::LibcameraBase "${LIBCAMERA_BASE_LIBRARY}" "${LIBCAMERA_INCLUDE_DIR}")
+
     cm0_find_header(ZLIB_INCLUDE_DIR zlib.h
         "${CM0_SYSROOT}/usr/include"
     )
@@ -336,8 +347,8 @@ else()
         message(FATAL_ERROR "Missing math library in BSP sysroot: ${CM0_SYSROOT}")
     endif()
 
-    set(PLATFORM_INCLUDE_DIR ${CM0_MULTIARCH_INCLUDE_DIRS})
-    set(PLATFORM_LIBS ${PTHREAD_LIBRARY} ${M_LIBRARY})
+    set(PLATFORM_INCLUDE_DIR ${CM0_MULTIARCH_INCLUDE_DIRS} ${LIBCAMERA_INCLUDE_DIR})
+    set(PLATFORM_LIBS ${PTHREAD_LIBRARY} ${M_LIBRARY} ${LIBCAMERA_LIBRARY} ${LIBCAMERA_BASE_LIBRARY})
 
     set(LVGL_INCLUDE_DIR
         ${FREETYPE_INCLUDE_DIR}

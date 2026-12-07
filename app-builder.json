@@ -1,7 +1,7 @@
 {
   "app_name": "DaliCam",
   "package_name": "dalicam",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "CardputerZero image workflow app for capturing, browsing, uploading, and generating images with Gemini and OpenAI models",
 
   "store": {

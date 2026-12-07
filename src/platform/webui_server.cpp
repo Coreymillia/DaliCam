@@ -11,6 +11,7 @@
 #include "../app/openai_client.h"
 #include "../app/prompt_presets.h"
 #include "../app/settings.h"
+#include "../app/sync_state.h"
 
 #include <algorithm>
 #include <array>
@@ -24,6 +25,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
+#include <limits>
 #include <optional>
 #include <poll.h>
 #include <sstream>
@@ -57,6 +59,29 @@ std::string trim(std::string value) {
     value.erase(value.begin(), std::find_if(value.begin(), value.end(), not_space));
     value.erase(std::find_if(value.rbegin(), value.rend(), not_space).base(), value.end());
     return value;
+}
+
+bool parse_uint32(const std::string& text, std::uint32_t& value) {
+    const auto normalized = trim(text);
+    if (normalized.empty()) {
+        return false;
+    }
+
+    try {
+        std::size_t consumed = 0;
+        const auto parsed = std::stoul(normalized, &consumed, 10);
+        if (consumed != normalized.size() || parsed == 0) {
+            return false;
+        }
+        if (parsed > std::numeric_limits<std::uint32_t>::max()) {
+            return false;
+        }
+        value = static_cast<std::uint32_t>(parsed);
+        return true;
+    }
+    catch (...) {
+        return false;
+    }
 }
 
 std::string url_decode(std::string_view text) {
@@ -170,8 +195,33 @@ std::string message_box(std::string_view title, std::string_view message, bool s
     std::ostringstream out;
     out << "<div class=\"message " << (success ? "ok" : "error") << "\">"
         << "<strong>" << escape_html(title) << "</strong>"
-        << "<div>" << escape_html(message) << "</div>"
+        << "<div style=\"white-space:pre-wrap\">" << escape_html(message) << "</div>"
         << "</div>";
+    return out.str();
+}
+
+std::string json_escape(std::string_view text) {
+    std::ostringstream out;
+    for (const char ch : text) {
+        switch (ch) {
+        case '\\': out << "\\\\"; break;
+        case '"': out << "\\\""; break;
+        case '\b': out << "\\b"; break;
+        case '\f': out << "\\f"; break;
+        case '\n': out << "\\n"; break;
+        case '\r': out << "\\r"; break;
+        case '\t': out << "\\t"; break;
+        default:
+            if (static_cast<unsigned char>(ch) < 0x20) {
+                out << "\\u" << std::hex << std::uppercase << std::setw(4) << std::setfill('0')
+                    << static_cast<int>(static_cast<unsigned char>(ch)) << std::dec;
+            }
+            else {
+                out << ch;
+            }
+            break;
+        }
+    }
     return out.str();
 }
 
@@ -191,7 +241,11 @@ std::string unique_upload_name(std::string_view prefix, std::string_view extensi
     std::strftime(timestamp, sizeof(timestamp), "%Y%m%d-%H%M%S", &local_time);
 
     std::ostringstream out;
-    out << prefix << '-' << timestamp << '-' << sequence.fetch_add(1, std::memory_order_relaxed) << extension;
+    out << prefix;
+    if (prefix.empty() || prefix.back() != '_') {
+        out << '-';
+    }
+    out << timestamp << '-' << sequence.fetch_add(1, std::memory_order_relaxed) << extension;
     return out.str();
 }
 
@@ -347,12 +401,26 @@ ImageViewerServer::ImageViewerServer(std::filesystem::path camera_dir,
                                      std::filesystem::path generated_dir,
                                      std::filesystem::path uploads_dir,
                                      std::filesystem::path settings_path,
+                                     std::filesystem::path state_path,
                                      uint16_t port)
     : camera_dir_(std::move(camera_dir)),
       generated_dir_(std::move(generated_dir)),
       uploads_dir_(std::move(uploads_dir)),
       settings_path_(std::move(settings_path)),
+      state_path_(std::move(state_path)),
       port_(port) {
+}
+
+std::string ImageViewerServer::source_key(Source source) {
+    switch (source) {
+    case Source::Camera:
+        return "camera";
+    case Source::Generated:
+        return "generated";
+    case Source::Uploads:
+        return "uploads";
+    }
+    return "";
 }
 
 ImageViewerServer::~ImageViewerServer() {
@@ -566,7 +634,7 @@ bool ImageViewerServer::handle_client(int client_fd) const {
 
     if (request.method == "GET" && (path == "/" || path == "/settings")) {
         const auto settings = load_settings_snapshot();
-        std::optional<LatestImage> current = latest_image_any();
+        std::optional<LatestImage> current = current_image_from_state();
         if (const auto source_it = query_fields.find("source"); source_it != query_fields.end()) {
             if (const auto filename_it = query_fields.find("file"); filename_it != query_fields.end() && !filename_it->second.empty()) {
                 std::optional<Source> source;
@@ -589,6 +657,14 @@ bool ImageViewerServer::handle_client(int client_fd) const {
         }
         const auto body = build_settings_page(settings, current, std::nullopt);
         return send_text(client_fd, 200, "OK", "text/html; charset=utf-8", body);
+    }
+
+    if (request.method == "GET" && path == "/api/state") {
+        app::SyncState state;
+        std::string state_error;
+        (void) app::load_sync_state(state_path_, state, state_error);
+        const auto body = build_state_json(state, current_image_from_state());
+        return send_text(client_fd, 200, "OK", "application/json", body);
     }
 
     if (request.method == "POST" && path == "/upload") {
@@ -621,9 +697,17 @@ bool ImageViewerServer::handle_client(int client_fd) const {
         file.flush();
         file.close();
 
+        std::optional<LatestImage> current;
+        if (const auto image = image_by_name(Source::Uploads, upload_path.filename().string())) {
+            current = LatestImage{Source::Uploads, *image};
+        }
+        if (!current) {
+            current = latest_image_any();
+        }
+        write_sync_state(current, "settings");
         const auto settings = load_settings_snapshot();
         const auto body = build_settings_page(settings,
-                                              latest_image_any(),
+                                              current,
                                               message_box("Upload saved",
                                                           "The image was stored and should appear in the preview shortly.",
                                                           true));
@@ -641,7 +725,7 @@ bool ImageViewerServer::handle_client(int client_fd) const {
             return send_text(client_fd, 500, "Internal Server Error", "text/html; charset=utf-8", body);
         }
 
-        const auto capture_path = camera_dir_ / unique_upload_name("capture", ".jpg");
+        const auto capture_path = camera_dir_ / unique_upload_name("CAM_", ".jpg");
         const auto result = platform::camera::capture_photo(capture_path);
         if (!result.success) {
             const auto body = build_settings_page(settings,
@@ -652,8 +736,16 @@ bool ImageViewerServer::handle_client(int client_fd) const {
             return send_text(client_fd, 500, "Internal Server Error", "text/html; charset=utf-8", body);
         }
 
+        std::optional<LatestImage> current;
+        if (const auto image = image_by_name(Source::Camera, capture_path.filename().string())) {
+            current = LatestImage{Source::Camera, *image};
+        }
+        if (!current) {
+            current = latest_image_any();
+        }
+        write_sync_state(current, "settings");
         const auto body = build_settings_page(settings,
-                                              latest_image_any(),
+                                              current,
                                               message_box("Photo captured",
                                                           "The new photo was saved and should appear in the gallery shortly.",
                                                           true));
@@ -666,9 +758,7 @@ bool ImageViewerServer::handle_client(int client_fd) const {
         const auto prompt_it = fields.find("prompt");
         const std::string user_prompt = prompt_it != fields.end() ? prompt_it->second : std::string();
 
-        const auto* preset = app::find_prompt_preset(settings.default_personality);
-        const auto& selected_preset = preset ? *preset : app::default_prompt_preset();
-        const std::string prompt = app::build_prompt(selected_preset, user_prompt);
+        const std::string prompt = app::build_prompt_for_settings(settings, user_prompt);
 
         std::optional<std::filesystem::path> source_image_path;
         if (const auto source_it = fields.find("source"); source_it != fields.end()) {
@@ -760,8 +850,16 @@ bool ImageViewerServer::handle_client(int client_fd) const {
             return send_text(client_fd, 500, "Internal Server Error", "text/html; charset=utf-8", body);
         }
 
+        std::optional<LatestImage> current;
+        if (const auto image = image_by_name(Source::Generated, output_path.filename().string())) {
+            current = LatestImage{Source::Generated, *image};
+        }
+        if (!current) {
+            current = latest_image_any();
+        }
+        write_sync_state(current, "settings");
         const auto body = build_settings_page(settings,
-                                              latest_image_any(),
+                                              current,
                                               message_box("Image generated",
                                                           "The new image was saved and should appear in the gallery shortly.",
                                                           true));
@@ -771,6 +869,9 @@ bool ImageViewerServer::handle_client(int client_fd) const {
     if (request.method == "POST" && (path == "/" || path == "/settings")) {
         auto settings = load_settings_snapshot();
         const auto fields = parse_urlencoded_form(request.body);
+        const auto action_it = fields.find("settings_action");
+        const std::string action = action_it != fields.end() ? lowercase(action_it->second) : std::string("save");
+
         if (const auto it = fields.find("generation_provider"); it != fields.end() && !it->second.empty()) {
             settings.generation_provider = it->second;
         }
@@ -786,8 +887,11 @@ bool ImageViewerServer::handle_client(int client_fd) const {
         if (const auto it = fields.find("openai_model"); it != fields.end() && !it->second.empty()) {
             settings.openai_model = it->second;
         }
-        if (const auto it = fields.find("default_personality"); it != fields.end()) {
+        if (const auto it = fields.find("default_personality"); it != fields.end() && !it->second.empty()) {
             settings.default_personality = it->second;
+        }
+        if (const auto it = fields.find("custom_personality_prompt"); it != fields.end()) {
+            settings.custom_personality_prompt = it->second;
         }
         if (const auto it = fields.find("allow_text_only_generation"); it != fields.end()) {
             settings.allow_text_only_generation = it->second == "yes";
@@ -797,6 +901,33 @@ bool ImageViewerServer::handle_client(int client_fd) const {
         }
         if (const auto it = fields.find("save_generated_images"); it != fields.end()) {
             settings.save_generated_images = it->second == "yes";
+        }
+
+        if (action == "delete") {
+            settings.custom_personality_prompt.clear();
+            if (app::Settings::is_custom_personality(settings.default_personality)) {
+                settings.default_personality = std::string(app::default_prompt_preset().id);
+            }
+            std::string save_error;
+            if (!settings.save(settings_path_, save_error)) {
+                const auto body = build_settings_page(settings, latest_image_any(), message_box("Delete failed", save_error, false));
+                return send_text(client_fd, 500, "Internal Server Error", "text/html; charset=utf-8", body);
+            }
+
+            const auto body = build_settings_page(settings,
+                                                  latest_image_any(),
+                                                  message_box("Custom preset deleted", "The custom prompt was cleared.", true));
+            return send_text(client_fd, 200, "OK", "text/html; charset=utf-8", body);
+        }
+
+        if (action == "test") {
+            const auto preview_prompt = app::build_prompt_for_settings(settings, std::string_view{});
+            const auto body = build_settings_page(settings,
+                                                  latest_image_any(),
+                                                  message_box("Custom preset test",
+                                                              "Prompt preview:\n\n" + preview_prompt,
+                                                              true));
+            return send_text(client_fd, 200, "OK", "text/html; charset=utf-8", body);
         }
 
         std::string save_error;
@@ -858,6 +989,8 @@ bool ImageViewerServer::handle_client(int client_fd) const {
             return send_text(client_fd, 500, "Internal Server Error", "text/html; charset=utf-8", body);
         }
 
+        const auto current = latest_image_any();
+        write_sync_state(current, "gallery");
         const auto body = build_page(route->source,
                                      std::nullopt,
                                      message_box("Image deleted",
@@ -866,7 +999,15 @@ bool ImageViewerServer::handle_client(int client_fd) const {
         return send_text(client_fd, 200, "OK", "text/html; charset=utf-8", body);
     }
 
-    const auto body = build_page(route->source, route->filename);
+    std::optional<std::string> selected_filename = route->filename;
+    if (!selected_filename) {
+        const auto current = current_image_from_state();
+        if (current && current->source == route->source) {
+            selected_filename = current->image.filename;
+        }
+    }
+
+    const auto body = build_page(route->source, selected_filename);
     return send_text(client_fd, 200, "OK", "text/html; charset=utf-8", body);
 }
 
@@ -1331,6 +1472,109 @@ app::Settings ImageViewerServer::load_settings_snapshot() const {
     return settings;
 }
 
+std::optional<ImageViewerServer::LatestImage> ImageViewerServer::current_image_from_state() const {
+    app::SyncState state;
+    std::string error;
+    if (!app::load_sync_state(state_path_, state, error)) {
+        return latest_image_any();
+    }
+
+    const auto resolve = [this](std::string_view source_name, std::string_view filename) -> std::optional<LatestImage> {
+        if (source_name.empty() || filename.empty()) {
+            return std::nullopt;
+        }
+
+        std::optional<Source> source;
+        if (source_name == "camera") {
+            source = Source::Camera;
+        }
+        else if (source_name == "generated") {
+            source = Source::Generated;
+        }
+        else if (source_name == "uploads") {
+            source = Source::Uploads;
+        }
+
+        if (!source) {
+            return std::nullopt;
+        }
+
+        if (const auto image = image_by_name(*source, filename)) {
+            return LatestImage{*source, *image};
+        }
+        return std::nullopt;
+    };
+
+    if (const auto selected = resolve(state.selected_source, state.selected_filename)) {
+        return selected;
+    }
+    if (const auto latest = resolve(state.latest_source, state.latest_filename)) {
+        return latest;
+    }
+    return latest_image_any();
+}
+
+void ImageViewerServer::write_sync_state(const std::optional<LatestImage>& latest,
+                                         std::string_view mode) const {
+    app::SyncState state;
+    state.mode = std::string(mode);
+    state.updated_at_ms = app::current_unix_time_ms();
+    if (latest) {
+        state.latest_source = source_key(latest->source);
+        state.latest_filename = latest->image.filename;
+        state.selected_source = state.latest_source;
+        state.selected_filename = latest->image.filename;
+    }
+
+    std::string error;
+    (void) app::save_sync_state(state_path_, state, error);
+}
+
+std::string ImageViewerServer::build_state_json(const app::SyncState& state,
+                                                const std::optional<LatestImage>& current) const {
+    std::ostringstream out;
+    out << '{';
+    out << "\"mode\":\"" << json_escape(state.mode) << "\",";
+    out << "\"latest_source\":\"" << json_escape(state.latest_source) << "\",";
+    out << "\"latest_filename\":\"" << json_escape(state.latest_filename) << "\",";
+    out << "\"selected_source\":\"" << json_escape(state.selected_source) << "\",";
+    out << "\"selected_filename\":\"" << json_escape(state.selected_filename) << "\",";
+    out << "\"updated_at_ms\":" << state.updated_at_ms << ',';
+    if (current) {
+        const auto current_source = source_key(current->source);
+        const auto raw_base = current->source == Source::Camera ? "/camera/raw"
+                              : current->source == Source::Generated ? "/generated/raw"
+                                                                     : "/uploads/raw";
+        const auto gallery_base = current->source == Source::Camera ? "/camera"
+                                 : current->source == Source::Generated ? "/generated"
+                                                                        : "/uploads";
+        const auto cache_buster = state.updated_at_ms > 0 ? std::to_string(state.updated_at_ms)
+                                                          : std::to_string(
+                                                                std::chrono::duration_cast<std::chrono::milliseconds>(
+                                                                    std::chrono::system_clock::now().time_since_epoch()).count());
+        out << "\"has_image\":true,";
+        out << "\"current_source\":\"" << json_escape(current_source) << "\",";
+        out << "\"current_filename\":\"" << json_escape(current->image.filename) << "\",";
+        out << "\"current_url\":\"" << json_escape(std::string(raw_base) + "/" + current->image.filename + "?t=" + cache_buster) << "\",";
+        out << "\"current_gallery_url\":\"" << json_escape(std::string(gallery_base)) << "\",";
+        out << "\"current_size_bytes\":" << current->image.size_bytes << ',';
+        out << "\"current_width\":" << current->image.width << ',';
+        out << "\"current_height\":" << current->image.height;
+    }
+    else {
+        out << "\"has_image\":false,";
+        out << "\"current_source\":\"\",";
+        out << "\"current_filename\":\"\",";
+        out << "\"current_url\":\"\",";
+        out << "\"current_gallery_url\":\"\",";
+        out << "\"current_size_bytes\":0,";
+        out << "\"current_width\":-1,";
+        out << "\"current_height\":-1";
+    }
+    out << '}';
+    return out.str();
+}
+
 std::string ImageViewerServer::build_settings_page(const app::Settings& settings,
                                                    const std::optional<LatestImage>& latest,
                                                    std::optional<std::string> message) const {
@@ -1381,7 +1625,10 @@ std::string ImageViewerServer::build_settings_page(const app::Settings& settings
     html << "<div class=\"card latest-view\">";
     html << "<div class=\"section-title\"><strong>Latest image</strong>";
     if (latest) {
-        html << "<span class=\"small\">Source: " << escape_html(source_label(latest->source)) << "</span>";
+        html << "<span id=\"latest-source\" class=\"small\">Source: " << escape_html(source_label(latest->source)) << "</span>";
+    }
+    else {
+        html << "<span id=\"latest-source\" class=\"small\">Source: none</span>";
     }
     html << "</div>";
 
@@ -1395,12 +1642,15 @@ std::string ImageViewerServer::build_settings_page(const app::Settings& settings
         const auto cache_buster = std::to_string(
             std::chrono::duration_cast<std::chrono::milliseconds>(
                 std::chrono::system_clock::now().time_since_epoch()).count());
-        html << "<img src=\"" << raw_path << "?t=" << cache_buster << "\" alt=\"Latest image\">"
+        html << "<img id=\"latest-image\" src=\"" << raw_path << "?t=" << cache_buster << "\" alt=\"Latest image\">"
              << "<div class=\"meta\">"
-             << "<span>File: " << escape_html(latest->image.filename) << "</span>"
-             << "<span>Size: " << escape_html(format_bytes(latest->image.size_bytes)) << "</span>";
+             << "<span id=\"latest-file\">File: " << escape_html(latest->image.filename) << "</span>"
+             << "<span id=\"latest-size\">Size: " << escape_html(format_bytes(latest->image.size_bytes)) << "</span>";
         if (latest->image.width > 0 && latest->image.height > 0) {
-            html << "<span>Dimensions: " << latest->image.width << " × " << latest->image.height << "</span>";
+            html << "<span id=\"latest-dimensions\">Dimensions: " << latest->image.width << " × " << latest->image.height << "</span>";
+        }
+        else {
+            html << "<span id=\"latest-dimensions\"></span>";
         }
         html << "</div>"
              << "<div class=\"actions\">"
@@ -1408,7 +1658,10 @@ std::string ImageViewerServer::build_settings_page(const app::Settings& settings
              << "<a class=\"button\" href=\"" << raw_path << "\">Open raw file</a>"
              << "</div>";
     } else {
-        html << "<div class=\"small\">No image is available yet. Capture one, generate one, or upload a PNG/JPEG below.</div>";
+        html << "<img id=\"latest-image\" style=\"display:none\" alt=\"Latest image\">"
+             << "<div id=\"latest-file\" class=\"small\">No image is available yet. Capture one, generate one, or upload a PNG/JPEG below.</div>"
+             << "<div id=\"latest-size\" class=\"small\"></div>"
+             << "<div id=\"latest-dimensions\" class=\"small\"></div>";
     }
 
     html << "</div>";
@@ -1430,15 +1683,9 @@ std::string ImageViewerServer::build_settings_page(const app::Settings& settings
          << "<div class=\"card\">"
          << "<div class=\"section-title\"><strong>Generate image</strong><span class=\"small\">Press Enter or click Generate</span></div>"
          << "<form id=\"generate-form\" method=\"post\" action=\"/generate\" data-has-image=\"" << (latest ? "yes" : "no") << "\">"
+         << "<input id=\"generate-source\" type=\"hidden\" name=\"source\" value=\"" << (latest ? source_key(latest->source) : std::string()) << "\">"
+         << "<input id=\"generate-source-filename\" type=\"hidden\" name=\"source_filename\" value=\"" << (latest ? escape_html(latest->image.filename) : std::string()) << "\">"
          << "<input id=\"generate-prompt\" name=\"prompt\" type=\"text\" placeholder=\"Optional prompt — blank uses preset only\" autocomplete=\"off\" spellcheck=\"true\">";
-
-    if (latest) {
-        const auto latest_source_value = latest->source == Source::Camera ? "camera"
-                                      : latest->source == Source::Generated ? "generated"
-                                                                            : "uploads";
-        html << "<input type=\"hidden\" name=\"source\" value=\"" << latest_source_value << "\">"
-             << "<input type=\"hidden\" name=\"source_filename\" value=\"" << escape_html(latest->image.filename) << "\">";
-    }
 
     html << "<div class=\"actions\" style=\"margin-top:10px\">"
          << "<button id=\"generate-button\" type=\"submit\">Generate image</button>"
@@ -1457,6 +1704,9 @@ std::string ImageViewerServer::build_settings_page(const app::Settings& settings
          << "</script>"
          << "<script>"
          << "(function(){const form=document.getElementById('capture-form');const button=document.getElementById('capture-button');const status=document.getElementById('capture-status');if(!form||!button||!status){return;}form.addEventListener('submit',async function(event){event.preventDefault();if(!window.confirm('Capture a new photo now?')){return;}button.disabled=true;status.textContent='Capturing…';try{const response=await fetch(form.action,{method:'POST'});const html=await response.text();document.open();document.write(html);document.close();}catch(error){button.disabled=false;status.textContent='Capture failed.';}});})();"
+         << "</script>"
+         << "<script>"
+         << "(function(){const latestImage=document.getElementById('latest-image');const latestSource=document.getElementById('latest-source');const latestFile=document.getElementById('latest-file');const latestSize=document.getElementById('latest-size');const latestDimensions=document.getElementById('latest-dimensions');const generateForm=document.getElementById('generate-form');const generateSource=document.getElementById('generate-source');const generateSourceFilename=document.getElementById('generate-source-filename');async function refreshState(){try{const response=await fetch('/api/state',{cache:'no-store'});if(!response.ok){return;}const state=await response.json();if(generateForm){generateForm.dataset.hasImage=state.has_image?'yes':'no';}if(latestImage){if(state.current_url){latestImage.src=state.current_url;latestImage.style.display='';}else{latestImage.style.display='none';}}if(latestSource){latestSource.textContent=state.current_source?('Source: '+state.current_source):'Source: none';}if(latestFile){latestFile.textContent=state.current_filename?('File: '+state.current_filename):'No image';}if(latestSize){latestSize.textContent=state.current_size_bytes>0?('Size: '+state.current_size_bytes+' bytes'):'';}if(latestDimensions){latestDimensions.textContent=(state.current_width>0&&state.current_height>0)?('Dimensions: '+state.current_width+' × '+state.current_height):'';}if(generateSource){generateSource.value=state.current_source||'';}if(generateSourceFilename){generateSourceFilename.value=state.current_filename||'';}}catch(error){}}refreshState();setInterval(refreshState,2000);})();"
          << "</script>"
          << "</div>"
          << "</div>";
@@ -1496,8 +1746,18 @@ std::string ImageViewerServer::build_settings_page(const app::Settings& settings
         html << "<option value=\"" << escape_html(preset.id) << "\"" << select_option(preset.id, settings.default_personality) << ">"
              << escape_html(preset.label) << "</option>";
     }
+    html << "<option value=\"custom\"" << select_option("custom", settings.default_personality) << ">Custom</option>";
 
     html << "</select></div></div>"
+         << "<div><label for=\"custom_personality_prompt\">Custom preset prompt</label>"
+         << "<textarea id=\"custom_personality_prompt\" name=\"custom_personality_prompt\" placeholder=\"Write a custom style prompt here.\">"
+         << escape_html(settings.custom_personality_prompt) << "</textarea>"
+         << "<div class=\"small\" style=\"margin-top:8px\">Leave it blank to disable the custom preset. Use Test to preview the composed prompt, Save to keep it, or Delete to clear it.</div>"
+         << "<div class=\"actions\" style=\"margin-top:10px\">"
+         << "<button type=\"submit\" name=\"settings_action\" value=\"test\">Test</button>"
+         << "<button type=\"submit\" name=\"settings_action\" value=\"save\">Save custom preset</button>"
+         << "<button type=\"submit\" name=\"settings_action\" value=\"delete\" class=\"danger\">Delete</button>"
+         << "</div>"
          << "<div class=\"row\"><div><label for=\"allow_text_only_generation\">Allow text-only generation</label><select id=\"allow_text_only_generation\" name=\"allow_text_only_generation\">"
          << "<option value=\"yes\"" << select_option("yes", bool_option(settings.allow_text_only_generation)) << ">Yes</option>"
          << "<option value=\"no\"" << select_option("no", bool_option(settings.allow_text_only_generation)) << ">No</option>"
@@ -1509,7 +1769,7 @@ std::string ImageViewerServer::build_settings_page(const app::Settings& settings
          << "<option value=\"yes\"" << select_option("yes", bool_option(settings.save_generated_images)) << ">Yes</option>"
          << "<option value=\"no\"" << select_option("no", bool_option(settings.save_generated_images)) << ">No</option>"
          << "</select></div><div class=\"small\">These values are written to <code>" << escape_html(settings_path_.string()) << "</code>.</div></div>"
-         << "<div class=\"actions\"><button type=\"submit\">Save settings</button>"
+         << "<div class=\"actions\"><button type=\"submit\" name=\"settings_action\" value=\"save\">Save settings</button>"
          << "<a class=\"button\" href=\"/camera\">Open camera gallery</a>"
          << "<a class=\"button\" href=\"/generated\">Open generated gallery</a>"
          << "<a class=\"button\" href=\"/uploads\">Open uploads gallery</a>"
@@ -1668,7 +1928,10 @@ std::string ImageViewerServer::build_page(Source source,
         }
     }
 
-    html << "</section></div></body></html>";
+    html << "</section>"
+         << "<script>"
+         << "(function(){let lastStamp=null;async function refresh(){try{const response=await fetch('/api/state',{cache:'no-store'});if(!response.ok){return;}const state=await response.json();const stamp=state.updated_at_ms||0;if(lastStamp===null){lastStamp=stamp;return;}if(stamp!==lastStamp){window.location.reload();}}catch(error){}}refresh();setInterval(refresh,2500);})();"
+         << "</script></div></body></html>";
     return html.str();
 }
 

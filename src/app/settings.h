@@ -8,6 +8,7 @@
 
 #include "model_catalog.h"
 
+#include <cstdint>
 #include <filesystem>
 #include <string>
 #include <string_view>
@@ -22,6 +23,8 @@ public:
     std::string openai_api_key;
     std::string openai_model = std::string(kDefaultOpenAIModel);
     std::string default_personality = "dali-dream";
+    std::string custom_personality_prompt;
+    std::uint32_t preview_refresh_interval_ms = 2000;
     bool allow_text_only_generation = true;
     bool save_source_images = true;
     bool save_generated_images = true;
@@ -30,6 +33,7 @@ public:
     static bool is_supported_openai_model(std::string_view model);
     static GenerationProvider provider_from_setting(std::string_view provider);
     static std::string_view provider_to_setting(GenerationProvider provider);
+    static bool is_custom_personality(std::string_view personality);
 
     bool load(const std::filesystem::path& path, std::string& error);
     bool save(const std::filesystem::path& path, std::string& error) const;

@@ -13,10 +13,10 @@ set(CM0_MULTIARCH aarch64-linux-gnu CACHE STRING "Target Debian multiarch tuple"
 
 get_filename_component(_CP0_PROJECT_ROOT "${CMAKE_CURRENT_LIST_DIR}/../.." ABSOLUTE)
 set(_CP0_CACHE_DIR "${_CP0_PROJECT_ROOT}/.cache")
-set(_CP0_DEFAULT_SYSROOT "${_CP0_CACHE_DIR}/sdk_bsp-src")
+set(CM0_SDK_VERSION "v0.0.7" CACHE STRING "CM0/CardputerZero BSP release version")
+set(_CP0_DEFAULT_SYSROOT "${_CP0_CACHE_DIR}/sdk_bsp-${CM0_SDK_VERSION}-src")
 
 set(CM0_SDK_ROOT "${_CP0_DEFAULT_SYSROOT}" CACHE PATH "Path to CM0/CardputerZero BSP sysroot")
-set(CM0_SDK_VERSION "v0.0.4" CACHE STRING "CM0/CardputerZero BSP release version")
 set(CM0_SDK_URL "https://github.com/CardputerZero/M5CardputerZero-UserDemo/releases/download/${CM0_SDK_VERSION}/sdk_bsp.tar.gz" CACHE STRING "CM0/CardputerZero BSP archive URL")
 set(CM0_ALLOW_FETCH_DEPS ON CACHE BOOL "Allow downloading the CM0/CardputerZero BSP when the sysroot is missing")
 
