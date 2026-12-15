@@ -16,6 +16,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <cstdint>
 #include <string>
 #include <string_view>
@@ -27,6 +28,36 @@ constexpr std::size_t kMaxApiKeyLength = 128;
 constexpr std::string_view kCustomPersonalityId = "custom";
 constexpr std::string_view kCustomPersonalityLabel = "Custom";
 constexpr std::string_view kProviderDropdownOptions = "Gemini\nOpenAI";
+constexpr std::string_view kScreensaverModeOptions = "Off\nAI\nCamera\nMixed";
+
+struct ScreensaverTimeoutOption {
+    const char* label;
+    std::uint32_t seconds;
+};
+
+constexpr std::array<std::string_view, 4> kScreensaverModeIds = {{
+    "off",
+    "ai",
+    "camera",
+    "mixed",
+}};
+
+constexpr std::array<ScreensaverTimeoutOption, 6> kScreensaverTimeoutOptions = {{
+    {"30 s", 30},
+    {"1 min", 60},
+    {"1 min 30 s", 90},
+    {"2 min", 120},
+    {"2 min 30 s", 150},
+    {"3 min", 180},
+}};
+
+std::string normalize_screensaver_mode_id(std::string_view mode) {
+    std::string value(mode);
+    std::transform(value.begin(), value.end(), value.begin(), [](unsigned char ch) {
+        return static_cast<char>(std::tolower(ch));
+    });
+    return value;
+}
 
 template <std::size_t N>
 std::string model_dropdown_options(const std::array<app::ModelOption, N>& models) {
@@ -56,6 +87,17 @@ std::string personality_dropdown_options() {
     return options;
 }
 
+std::string screensaver_timeout_dropdown_options() {
+    std::string options;
+    for (std::size_t index = 0; index < kScreensaverTimeoutOptions.size(); ++index) {
+        if (index > 0) {
+            options.push_back('\n');
+        }
+        options.append(kScreensaverTimeoutOptions[index].label);
+    }
+    return options;
+}
+
 bool is_printable_key(uint32_t key) {
     return key >= 32 && key <= 126;
 }
@@ -74,11 +116,15 @@ ButterScreen::ButterScreen(viewmodel::BaseViewModel& view_model,
       selected_provider_index_(app::provider_from_string(settings.generation_provider) == app::GenerationProvider::OpenAI ? 1U : 0U),
       selected_gemini_model_index_(gemini_model_index_for(settings.gemini_model)),
       selected_openai_model_index_(openai_model_index_for(settings.openai_model)),
-      selected_personality_index_(personality_index_for(settings.default_personality)) {
+      selected_personality_index_(personality_index_for(settings.default_personality)),
+      selected_screensaver_mode_index_(screensaver_mode_index_for(settings.screensaver_mode)),
+      selected_screensaver_timeout_index_(screensaver_timeout_index_for(settings.screensaver_idle_seconds)) {
     settings_.generation_provider = std::string(app::provider_to_string(selected_provider()));
     settings_.gemini_model = std::string(selected_gemini_model());
     settings_.openai_model = std::string(selected_openai_model());
     settings_.default_personality = std::string(selected_personality_id());
+    settings_.screensaver_mode = std::string(selected_screensaver_mode_id());
+    settings_.screensaver_idle_seconds = selected_screensaver_idle_seconds();
     init();
 }
 
@@ -191,10 +237,25 @@ void ButterScreen::build_content(lv_obj_t* content) {
     lv_dropdown_set_options(personality_dropdown_, personality_options.c_str());
     lv_obj_add_event_cb(personality_dropdown_, personality_dropdown_changed_cb, LV_EVENT_VALUE_CHANGED, this);
 
+    screensaver_row_ = make_row("Screensaver");
+    screensaver_mode_dropdown_ = lv_dropdown_create(screensaver_row_);
+    style_control(screensaver_mode_dropdown_);
+    lv_dropdown_set_options(screensaver_mode_dropdown_, kScreensaverModeOptions.data());
+    lv_obj_add_event_cb(screensaver_mode_dropdown_, screensaver_mode_dropdown_changed_cb, LV_EVENT_VALUE_CHANGED, this);
+
+    screensaver_timeout_row_ = make_row("Timeout");
+    screensaver_timeout_dropdown_ = lv_dropdown_create(screensaver_timeout_row_);
+    style_control(screensaver_timeout_dropdown_);
+    const auto screensaver_timeout_options = screensaver_timeout_dropdown_options();
+    lv_dropdown_set_options(screensaver_timeout_dropdown_, screensaver_timeout_options.c_str());
+    lv_obj_add_event_cb(screensaver_timeout_dropdown_, screensaver_timeout_dropdown_changed_cb, LV_EVENT_VALUE_CHANGED, this);
+
     refresh_provider_display();
     refresh_active_api_key_display();
     refresh_active_model_display();
     refresh_personality_display();
+    refresh_screensaver_mode_display();
+    refresh_screensaver_timeout_display();
     refresh_focus_display();
     refresh_status_display();
 }
@@ -236,6 +297,12 @@ bool ButterScreen::handle_key(uint32_t key, bool long_pressed) {
             case FocusField::Personality:
                 select_previous_personality();
                 return true;
+            case FocusField::Screensaver:
+                select_previous_screensaver_mode();
+                return true;
+            case FocusField::ScreensaverTimeout:
+                select_previous_screensaver_timeout();
+                return true;
         }
     }
 
@@ -251,6 +318,12 @@ bool ButterScreen::handle_key(uint32_t key, bool long_pressed) {
                 return true;
             case FocusField::Personality:
                 select_next_personality();
+                return true;
+            case FocusField::Screensaver:
+                select_next_screensaver_mode();
+                return true;
+            case FocusField::ScreensaverTimeout:
+                select_next_screensaver_timeout();
                 return true;
         }
     }
@@ -332,6 +405,22 @@ void ButterScreen::refresh_personality_display() {
     lv_dropdown_set_selected(personality_dropdown_, static_cast<uint16_t>(selected_personality_index_));
 }
 
+void ButterScreen::refresh_screensaver_mode_display() {
+    if (!screensaver_mode_dropdown_) {
+        return;
+    }
+    lv_dropdown_set_selected(screensaver_mode_dropdown_,
+                             static_cast<uint16_t>(selected_screensaver_mode_index_));
+}
+
+void ButterScreen::refresh_screensaver_timeout_display() {
+    if (!screensaver_timeout_dropdown_) {
+        return;
+    }
+    lv_dropdown_set_selected(screensaver_timeout_dropdown_,
+                             static_cast<uint16_t>(selected_screensaver_timeout_index_));
+}
+
 void ButterScreen::refresh_status_display() {
     const std::string status = action_status_.empty() ? (dirty_ ? "Unsaved changes" : "Ready")
                                                       : action_status_;
@@ -356,6 +445,8 @@ void ButterScreen::refresh_focus_display() {
     set_row_style(api_key_row_, focus_ == FocusField::ApiKey);
     set_row_style(model_row_, focus_ == FocusField::Model);
     set_row_style(personality_row_, focus_ == FocusField::Personality);
+    set_row_style(screensaver_row_, focus_ == FocusField::Screensaver);
+    set_row_style(screensaver_timeout_row_, focus_ == FocusField::ScreensaverTimeout);
 
     lv_obj_t* focus_row = nullptr;
     lv_obj_t* focus_widget = nullptr;
@@ -376,13 +467,23 @@ void ButterScreen::refresh_focus_display() {
             focus_row = personality_row_;
             focus_widget = personality_dropdown_;
             break;
+        case FocusField::Screensaver:
+            focus_row = screensaver_row_;
+            focus_widget = screensaver_mode_dropdown_;
+            break;
+        case FocusField::ScreensaverTimeout:
+            focus_row = screensaver_timeout_row_;
+            focus_widget = screensaver_timeout_dropdown_;
+            break;
     }
 
-    const std::array<lv_obj_t*, 4> widgets = {
+    const std::array<lv_obj_t*, 6> widgets = {
         provider_dropdown_,
         api_key_textarea_,
         model_dropdown_,
         personality_dropdown_,
+        screensaver_mode_dropdown_,
+        screensaver_timeout_dropdown_,
     };
     for (auto* widget : widgets) {
         if (widget) {
@@ -406,7 +507,7 @@ void ButterScreen::set_focus(FocusField field) {
 void ButterScreen::focus_previous() {
     switch (focus_) {
         case FocusField::Provider:
-            set_focus(FocusField::Personality);
+            set_focus(FocusField::ScreensaverTimeout);
             break;
         case FocusField::ApiKey:
             set_focus(FocusField::Provider);
@@ -416,6 +517,12 @@ void ButterScreen::focus_previous() {
             break;
         case FocusField::Personality:
             set_focus(FocusField::Model);
+            break;
+        case FocusField::Screensaver:
+            set_focus(FocusField::Personality);
+            break;
+        case FocusField::ScreensaverTimeout:
+            set_focus(FocusField::Screensaver);
             break;
     }
 }
@@ -432,6 +539,12 @@ void ButterScreen::focus_next() {
             set_focus(FocusField::Personality);
             break;
         case FocusField::Personality:
+            set_focus(FocusField::Screensaver);
+            break;
+        case FocusField::Screensaver:
+            set_focus(FocusField::ScreensaverTimeout);
+            break;
+        case FocusField::ScreensaverTimeout:
             set_focus(FocusField::Provider);
             break;
     }
@@ -569,6 +682,101 @@ void ButterScreen::select_personality_by_index(std::size_t index) {
     refresh_status_display();
 }
 
+void ButterScreen::select_previous_screensaver_mode() {
+    const std::size_t total = kScreensaverModeIds.size();
+    selected_screensaver_mode_index_ = (selected_screensaver_mode_index_ + total - 1) % total;
+    settings_.screensaver_mode = std::string(selected_screensaver_mode_id());
+    dirty_ = true;
+    action_status_.clear();
+    refresh_screensaver_mode_display();
+    refresh_status_display();
+}
+
+void ButterScreen::select_next_screensaver_mode() {
+    selected_screensaver_mode_index_ = (selected_screensaver_mode_index_ + 1) % kScreensaverModeIds.size();
+    settings_.screensaver_mode = std::string(selected_screensaver_mode_id());
+    dirty_ = true;
+    action_status_.clear();
+    refresh_screensaver_mode_display();
+    refresh_status_display();
+}
+
+void ButterScreen::select_screensaver_mode_by_index(std::size_t index) {
+    if (index >= kScreensaverModeIds.size()) {
+        return;
+    }
+    selected_screensaver_mode_index_ = index;
+    settings_.screensaver_mode = std::string(selected_screensaver_mode_id());
+    dirty_ = true;
+    action_status_.clear();
+    refresh_screensaver_mode_display();
+    refresh_status_display();
+}
+
+void ButterScreen::select_previous_screensaver_timeout() {
+    const std::size_t total = kScreensaverTimeoutOptions.size();
+    selected_screensaver_timeout_index_ = (selected_screensaver_timeout_index_ + total - 1) % total;
+    settings_.screensaver_idle_seconds = selected_screensaver_idle_seconds();
+    dirty_ = true;
+    action_status_.clear();
+    refresh_screensaver_timeout_display();
+    refresh_status_display();
+}
+
+void ButterScreen::select_next_screensaver_timeout() {
+    selected_screensaver_timeout_index_ = (selected_screensaver_timeout_index_ + 1) % kScreensaverTimeoutOptions.size();
+    settings_.screensaver_idle_seconds = selected_screensaver_idle_seconds();
+    dirty_ = true;
+    action_status_.clear();
+    refresh_screensaver_timeout_display();
+    refresh_status_display();
+}
+
+void ButterScreen::select_screensaver_timeout_by_index(std::size_t index) {
+    if (index >= kScreensaverTimeoutOptions.size()) {
+        return;
+    }
+    selected_screensaver_timeout_index_ = index;
+    settings_.screensaver_idle_seconds = selected_screensaver_idle_seconds();
+    dirty_ = true;
+    action_status_.clear();
+    refresh_screensaver_timeout_display();
+    refresh_status_display();
+}
+
+std::string_view ButterScreen::selected_screensaver_mode_id() const {
+    if (selected_screensaver_mode_index_ >= kScreensaverModeIds.size()) {
+        return kScreensaverModeIds[0];
+    }
+    return kScreensaverModeIds[selected_screensaver_mode_index_];
+}
+
+std::uint32_t ButterScreen::selected_screensaver_idle_seconds() const {
+    if (selected_screensaver_timeout_index_ >= kScreensaverTimeoutOptions.size()) {
+        return kScreensaverTimeoutOptions[1].seconds;
+    }
+    return kScreensaverTimeoutOptions[selected_screensaver_timeout_index_].seconds;
+}
+
+std::size_t ButterScreen::screensaver_mode_index_for(std::string_view mode) {
+    const auto normalized = normalize_screensaver_mode_id(mode);
+    for (std::size_t index = 0; index < kScreensaverModeIds.size(); ++index) {
+        if (kScreensaverModeIds[index] == normalized) {
+            return index;
+        }
+    }
+    return 0;
+}
+
+std::size_t ButterScreen::screensaver_timeout_index_for(std::uint32_t seconds) {
+    for (std::size_t index = 0; index < kScreensaverTimeoutOptions.size(); ++index) {
+        if (kScreensaverTimeoutOptions[index].seconds == seconds) {
+            return index;
+        }
+    }
+    return 1;
+}
+
 bool ButterScreen::save_settings() {
     settings_.generation_provider = std::string(app::provider_to_string(selected_provider()));
     settings_.gemini_api_key = gemini_api_key_buffer_;
@@ -576,6 +784,8 @@ bool ButterScreen::save_settings() {
     settings_.openai_api_key = openai_api_key_buffer_;
     settings_.openai_model = std::string(selected_openai_model());
     settings_.default_personality = std::string(selected_personality_id());
+    settings_.screensaver_mode = std::string(selected_screensaver_mode_id());
+    settings_.screensaver_idle_seconds = selected_screensaver_idle_seconds();
 
     std::string error;
     if (!settings_.save(paths_.settings_file(), error)) {
@@ -692,6 +902,26 @@ void ButterScreen::personality_dropdown_changed_cb(lv_event_t* event) {
     const auto selected = lv_dropdown_get_selected(screen->personality_dropdown_);
     screen->set_focus(FocusField::Personality);
     screen->select_personality_by_index(selected);
+}
+
+void ButterScreen::screensaver_mode_dropdown_changed_cb(lv_event_t* event) {
+    auto* screen = static_cast<ButterScreen*>(lv_event_get_user_data(event));
+    if (!screen || !screen->screensaver_mode_dropdown_) {
+        return;
+    }
+    const auto selected = lv_dropdown_get_selected(screen->screensaver_mode_dropdown_);
+    screen->set_focus(FocusField::Screensaver);
+    screen->select_screensaver_mode_by_index(selected);
+}
+
+void ButterScreen::screensaver_timeout_dropdown_changed_cb(lv_event_t* event) {
+    auto* screen = static_cast<ButterScreen*>(lv_event_get_user_data(event));
+    if (!screen || !screen->screensaver_timeout_dropdown_) {
+        return;
+    }
+    const auto selected = lv_dropdown_get_selected(screen->screensaver_timeout_dropdown_);
+    screen->set_focus(FocusField::ScreensaverTimeout);
+    screen->select_screensaver_timeout_by_index(selected);
 }
 
 } // namespace screen

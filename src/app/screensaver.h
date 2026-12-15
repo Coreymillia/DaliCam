@@ -1,0 +1,59 @@
+/*
+ * SPDX-FileCopyrightText: 2026 M5Stack Technology CO LTD
+ *
+ * SPDX-License-Identifier: MIT
+ */
+
+#pragma once
+
+#include "lvgl.h"
+
+#include <cstdint>
+#include <string>
+
+namespace viewmodel {
+class BaseViewModel;
+}
+
+namespace app {
+
+class AssetManager;
+class Paths;
+class Settings;
+
+class Screensaver {
+public:
+    Screensaver(viewmodel::BaseViewModel& view_model,
+                AssetManager& assets,
+                const Settings& settings,
+                const Paths& paths);
+    ~Screensaver();
+
+    Screensaver(const Screensaver&) = delete;
+    Screensaver& operator=(const Screensaver&) = delete;
+
+    void notify_activity();
+    bool active() const;
+    void wake();
+
+private:
+    void build_overlay();
+    void activate();
+    void update_overlay_text(const std::string& mode);
+    static void timer_cb(lv_timer_t* timer);
+    static void overlay_clicked_cb(lv_event_t* event);
+    static std::string lowercase(std::string value);
+
+    viewmodel::BaseViewModel& view_model_;
+    AssetManager& assets_;
+    const Settings& settings_;
+    const Paths& paths_;
+    lv_obj_t* overlay_{nullptr};
+    lv_obj_t* title_label_{nullptr};
+    lv_obj_t* hint_label_{nullptr};
+    lv_timer_t* timer_{nullptr};
+    std::uint32_t last_activity_ms_{0};
+    bool active_{false};
+};
+
+} // namespace app

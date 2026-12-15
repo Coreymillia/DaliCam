@@ -20,6 +20,7 @@ namespace app {
 namespace {
 
 constexpr std::uint32_t kDefaultPreviewRefreshIntervalMs = 2000u;
+constexpr std::uint32_t kDefaultScreensaverIdleSeconds = 60u;
 
 std::string trim(std::string value) {
     const auto is_not_space = [](unsigned char character) {
@@ -144,6 +145,21 @@ std::string unescape_multiline(std::string value) {
     return output;
 }
 
+std::string normalize_screensaver_mode(std::string value) {
+    value = lowercase(trim(std::move(value)));
+    if (value == "ai" || value == "camera" || value == "mixed") {
+        return value;
+    }
+    return "off";
+}
+
+std::uint32_t normalize_screensaver_idle_seconds(std::uint32_t seconds) {
+    if (seconds < 30u || seconds > 180u) {
+        return kDefaultScreensaverIdleSeconds;
+    }
+    return ((seconds + 15u) / 30u) * 30u;
+}
+
 bool parse_bool(const std::string& value, bool& result) {
     const auto normalized = lowercase(trim(value));
     if (normalized == "yes" || normalized == "true" || normalized == "1") {
@@ -157,7 +173,7 @@ bool parse_bool(const std::string& value, bool& result) {
     return false;
 }
 
-bool parse_uint32(const std::string& value, std::uint32_t& result) {
+bool parse_uint32_raw(const std::string& value, std::uint32_t& result) {
     const auto normalized = trim(value);
     if (normalized.empty()) {
         return false;
@@ -169,10 +185,6 @@ bool parse_uint32(const std::string& value, std::uint32_t& result) {
         if (consumed != normalized.size()) {
             return false;
         }
-        if (parsed == 0) {
-            result = kDefaultPreviewRefreshIntervalMs;
-            return true;
-        }
         if (parsed > std::numeric_limits<std::uint32_t>::max()) {
             return false;
         }
@@ -182,6 +194,16 @@ bool parse_uint32(const std::string& value, std::uint32_t& result) {
     catch (...) {
         return false;
     }
+}
+
+bool parse_uint32(const std::string& value, std::uint32_t& result) {
+    if (!parse_uint32_raw(value, result)) {
+        return false;
+    }
+    if (result == 0) {
+        result = kDefaultPreviewRefreshIntervalMs;
+    }
+    return true;
 }
 
 } // namespace
@@ -284,6 +306,16 @@ bool Settings::load(const std::filesystem::path& path, std::string& error) {
                     return false;
                 }
             }
+            else if (key == "screensaver_mode") {
+                screensaver_mode = normalize_screensaver_mode(value);
+            }
+            else if (key == "screensaver_idle_seconds") {
+                if (!parse_uint32_raw(value, screensaver_idle_seconds)) {
+                    error = "invalid screensaver_idle_seconds value at line " +
+                            std::to_string(line_number);
+                    return false;
+                }
+            }
         }
         else if (section == "storage") {
             if (key == "save_source_images") {
@@ -312,6 +344,8 @@ bool Settings::load(const std::filesystem::path& path, std::string& error) {
 
     generation_provider = normalize_provider(generation_provider);
     default_personality = normalize_personality(default_personality);
+    screensaver_mode = normalize_screensaver_mode(screensaver_mode);
+    screensaver_idle_seconds = normalize_screensaver_idle_seconds(screensaver_idle_seconds);
 
     return true;
 }
@@ -360,6 +394,9 @@ bool Settings::save(const std::filesystem::path& path, std::string& error) const
     output << "[ui]\n";
     output << "preview_refresh_interval_ms=" << (preview_refresh_interval_ms == 0 ? kDefaultPreviewRefreshIntervalMs
                                                                                   : preview_refresh_interval_ms)
+           << "\n";
+    output << "screensaver_mode=" << normalize_screensaver_mode(screensaver_mode) << "\n";
+    output << "screensaver_idle_seconds=" << normalize_screensaver_idle_seconds(screensaver_idle_seconds)
            << "\n\n";
 
     output << "[storage]\n";

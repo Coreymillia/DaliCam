@@ -15,6 +15,7 @@
 #include "prompt_presets.h"
 #include "screenshot_service.h"
 #include "screen_manager.h"
+#include "screensaver.h"
 #include "settings.h"
 #include "storage.h"
 #include "webui_server.h"
@@ -117,9 +118,11 @@ class ShortcutController {
 public:
     ShortcutController(viewmodel::BaseViewModel& view_model,
                       ScreenManager& screen_manager,
-                      AssetManager& assets)
+                      AssetManager& assets,
+                      Screensaver& screensaver)
         : view_model_(view_model),
           screen_manager_(screen_manager),
+          screensaver_(screensaver),
           toast_(std::make_unique<view::widgets::Toast>(lv_layer_top(), view_model, assets)),
           help_popup_(std::make_unique<view::widgets::HelpPopup>(lv_layer_top(), view_model, assets)) {
         toast_->build();
@@ -135,6 +138,12 @@ public:
 
 private:
     bool handle_key(uint32_t key, bool long_pressed) {
+        if (screensaver_.active()) {
+            screensaver_.wake();
+            return true;
+        }
+        screensaver_.notify_activity();
+
         if (key == platform::kKeyHelp) {
             if (!long_pressed) {
                 toast_->hide();
@@ -241,6 +250,7 @@ private:
 
     viewmodel::BaseViewModel& view_model_;
     ScreenManager& screen_manager_;
+    Screensaver& screensaver_;
     std::unique_ptr<view::widgets::Toast> toast_;
     std::unique_ptr<view::widgets::HelpPopup> help_popup_;
     uint32_t exit_key_pressed_{0};
@@ -304,12 +314,14 @@ int Application::run() {
     Settings runtime_settings;
     std::string settings_error;
     if (runtime_settings.load(runtime_paths.settings_file(), settings_error)) {
-        LOG_INFO("loaded settings: provider={}, gemini_model={}, openai_model={}, preset={}, preview_refresh_ms={}, text_only={}, save_inputs={}, save_outputs={}",
+        LOG_INFO("loaded settings: provider={}, gemini_model={}, openai_model={}, preset={}, preview_refresh_ms={}, screensaver={}, saver_idle_s={}, text_only={}, save_inputs={}, save_outputs={}",
                  runtime_settings.generation_provider,
                  runtime_settings.gemini_model,
                  runtime_settings.openai_model,
                  runtime_settings.default_personality,
                  runtime_settings.preview_refresh_interval_ms,
+                 runtime_settings.screensaver_mode,
+                 runtime_settings.screensaver_idle_seconds,
                  runtime_settings.allow_text_only_generation ? "yes" : "no",
                  runtime_settings.save_source_images ? "yes" : "no",
                  runtime_settings.save_generated_images ? "yes" : "no");
@@ -394,7 +406,8 @@ int Application::run() {
         LOG_WARN("web ui disabled: {}", web_ui_error);
     }
 
-    ShortcutController shortcuts(view_model, screen_manager, assets);
+    Screensaver screensaver(view_model, assets, runtime_settings, runtime_paths);
+    ShortcutController shortcuts(view_model, screen_manager, assets, screensaver);
 
     DarkModePersistence dark_mode_persistence{user_config_path, view_model.is_dark_mode()};
     auto* dark_mode_observer = lv_subject_add_observer(view_model.dark_mode_subject(),
