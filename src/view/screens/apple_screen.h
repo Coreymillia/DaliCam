@@ -79,7 +79,7 @@ private:
     void show_capture_confirm_mode();
     void show_gallery_mode(GalleryKind kind);
     void close_gallery_mode();
-    void refresh_latest_preview_from_storage();
+    void refresh_latest_preview_from_storage(bool force = false);
     void reload_settings_from_disk();
     void update_preview_refresh_timer_period();
     void publish_sync_state();
@@ -121,7 +121,7 @@ private:
     lv_obj_t* preview_hint_label_{nullptr};
     lv_obj_t* preview_image_{nullptr};
     lv_obj_t* confirm_label_{nullptr};
-    lv_obj_t* status_label_{nullptr};
+    lv_obj_t* toolbar_row_{nullptr};
     lv_obj_t* settings_button_{nullptr};
     lv_obj_t* capture_button_{nullptr};
     lv_obj_t* ai_gallery_button_{nullptr};
@@ -150,8 +150,10 @@ private:
     GalleryKind gallery_kind_{GalleryKind::Ai};
     ConfirmAction confirm_action_{ConfirmAction::None};
     FocusTarget focus_{FocusTarget::Prompt};
+    FocusTarget last_toolbar_focus_{FocusTarget::AiGallery};
     ScreenMode mode_{ScreenMode::Prompt};
     std::size_t gallery_selected_index_{0};
+    bool live_preview_active_{false};
     bool busy_{false};
     lv_timer_t* preview_refresh_timer_{nullptr};
 };

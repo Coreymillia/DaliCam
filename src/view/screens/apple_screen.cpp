@@ -21,6 +21,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -33,9 +34,17 @@ namespace screen {
 namespace {
 
 constexpr std::size_t kMaxPromptLength = 512;
-constexpr int kPreviewCanvasWidth = 300;
-constexpr int kPreviewCanvasHeight = 104;
-constexpr int kGalleryCanvasWidth = 300;
+constexpr int kToolbarButtonWidth = 72;
+constexpr int kToolbarHeight = 22;
+constexpr int kToolbarGap = 4;
+constexpr int kToolbarWidth = kToolbarButtonWidth * 4 + kToolbarGap * 3;
+constexpr int kOverlayMargin = 4;
+constexpr int kOverlayHorizontalInset = 8;
+constexpr int kOverlayWidth = 320 - kOverlayHorizontalInset * 2;
+constexpr int kPromptHeight = 26;
+constexpr int kPreviewCanvasWidth = 320;
+constexpr int kPreviewCanvasHeight = 140;
+constexpr int kGalleryCanvasWidth = 320;
 constexpr int kGalleryCanvasHeight = 140;
 constexpr std::size_t kPreviewCanvasBufferSize = static_cast<std::size_t>(kPreviewCanvasWidth) *
                                                  static_cast<std::size_t>(kPreviewCanvasHeight) * 4U;
@@ -231,21 +240,51 @@ void AppleScreen::build_content(lv_obj_t* content) {
     lv_obj_remove_style_all(panel);
     lv_obj_set_size(panel, LV_PCT(100), LV_PCT(100));
     lv_obj_clear_flag(panel, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_set_style_pad_left(panel, 10, 0);
-    lv_obj_set_style_pad_right(panel, 10, 0);
-    lv_obj_set_style_pad_top(panel, 8, 0);
-    lv_obj_set_style_pad_bottom(panel, 8, 0);
+    toolbar_row_ = lv_obj_create(panel);
+    lv_obj_remove_style_all(toolbar_row_);
+    lv_obj_clear_flag(toolbar_row_, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_size(toolbar_row_, kToolbarWidth, kToolbarHeight);
+    lv_obj_align(toolbar_row_, LV_ALIGN_TOP_MID, 0, kOverlayMargin);
+    lv_obj_set_flex_flow(toolbar_row_, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(toolbar_row_, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_column(toolbar_row_, kToolbarGap, 0);
+
+    const auto make_toolbar_button = [this](const char* text, lv_event_cb_t callback) {
+        auto* button = lv_button_create(toolbar_row_);
+        lv_obj_remove_style_all(button);
+        lv_obj_set_size(button, kToolbarButtonWidth, kToolbarHeight);
+        lv_obj_add_event_cb(button, callback, LV_EVENT_CLICKED, this);
+        lv_obj_set_style_radius(button, 11, 0);
+        lv_obj_set_style_bg_color(button, lv_color_black(), 0);
+        lv_obj_set_style_bg_opa(button, LV_OPA_60, 0);
+        lv_obj_set_style_border_width(button, 1, 0);
+        lv_obj_set_style_border_color(button, lv_color_white(), 0);
+        lv_obj_set_style_border_opa(button, LV_OPA_40, 0);
+        lv_obj_set_style_pad_hor(button, 4, 0);
+        lv_obj_set_style_pad_ver(button, 2, 0);
+        auto* font = assets().load_standard_font(9, app::StandardFontWeight::Bold);
+        auto* label = lv_label_create(button);
+        lv_label_set_text(label, text);
+        lv_obj_set_style_text_font(label, font ? font : &lv_font_montserrat_10, 0);
+        lv_obj_set_style_text_color(label, lv_color_white(), 0);
+        lv_obj_center(label);
+        return button;
+    };
+
+    ai_gallery_button_ = make_toolbar_button("AI", ai_gallery_button_cb);
+    media_gallery_button_ = make_toolbar_button("Photos", media_gallery_button_cb);
+    settings_button_ = make_toolbar_button("Settings", settings_button_cb);
+    capture_button_ = make_toolbar_button("Capture", capture_button_cb);
 
     preview_card_ = lv_obj_create(panel);
     lv_obj_remove_style_all(preview_card_);
-    lv_obj_set_width(preview_card_, LV_PCT(100));
-    lv_obj_set_height(preview_card_, kPreviewCanvasHeight);
+    lv_obj_set_size(preview_card_, LV_PCT(100), LV_PCT(100));
+    lv_obj_align(preview_card_, LV_ALIGN_TOP_LEFT, 0, 0);
     lv_obj_clear_flag(preview_card_, LV_OBJ_FLAG_SCROLLABLE);
     reactive::bind_theme(preview_card_, view_model().dark_mode_subject(), reactive::ThemeRole::Surface);
-    lv_obj_set_style_radius(preview_card_, 8, 0);
+    lv_obj_set_style_radius(preview_card_, 0, 0);
     lv_obj_set_style_pad_all(preview_card_, 0, 0);
-    lv_obj_set_style_border_width(preview_card_, 1, 0);
-    lv_obj_set_style_border_opa(preview_card_, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(preview_card_, 0, 0);
 
     preview_hint_label_ = lv_label_create(preview_card_);
     lv_label_set_text(preview_hint_label_, "Live preview will appear here.");
@@ -267,179 +306,81 @@ void AppleScreen::build_content(lv_obj_t* content) {
     lv_canvas_fill_bg(preview_image_, lv_color_black(), LV_OPA_COVER);
     lv_obj_add_flag(preview_image_, LV_OBJ_FLAG_HIDDEN);
 
-    confirm_label_ = lv_label_create(panel);
-    lv_label_set_text(confirm_label_, "Y = generate\nN = save");
-    lv_obj_add_flag(confirm_label_, LV_OBJ_FLAG_FLOATING);
-    lv_obj_align(confirm_label_, LV_ALIGN_BOTTOM_LEFT, 6, -6);
-    lv_obj_set_width(confirm_label_, 120);
-    lv_label_set_long_mode(confirm_label_, LV_LABEL_LONG_WRAP);
-    auto* confirm_font = assets().load_standard_font(9, app::StandardFontWeight::Regular);
-    lv_obj_set_style_text_font(confirm_label_, confirm_font ? confirm_font : &lv_font_montserrat_10, 0);
-    reactive::bind_theme(confirm_label_, view_model().dark_mode_subject(), reactive::ThemeRole::Text);
-    lv_obj_add_flag(confirm_label_, LV_OBJ_FLAG_HIDDEN);
-
-    status_label_ = lv_label_create(panel);
-    lv_label_set_text(status_label_, "M:NB2.1 • P:DD");
-    lv_obj_add_flag(status_label_, LV_OBJ_FLAG_FLOATING);
-    lv_obj_align(status_label_, LV_ALIGN_TOP_MID, 0, 6);
-    lv_obj_set_width(status_label_, 126);
-    lv_label_set_long_mode(status_label_, LV_LABEL_LONG_DOT);
-    auto* status_font = assets().load_standard_font(9, app::StandardFontWeight::Regular);
-    lv_obj_set_style_text_font(status_label_, status_font ? status_font : &lv_font_montserrat_10, 0);
-    reactive::bind_theme(status_label_, view_model().dark_mode_subject(), reactive::ThemeRole::Text);
-
-    ai_gallery_button_ = lv_button_create(panel);
-    lv_obj_remove_style_all(ai_gallery_button_);
-    lv_obj_add_flag(ai_gallery_button_, LV_OBJ_FLAG_FLOATING);
-    lv_obj_set_size(ai_gallery_button_, 88, 24);
-    lv_obj_align(ai_gallery_button_, LV_ALIGN_TOP_LEFT, 6, 6);
-    lv_obj_set_style_radius(ai_gallery_button_, 12, 0);
-    lv_obj_set_style_pad_hor(ai_gallery_button_, 8, 0);
-    lv_obj_set_style_pad_ver(ai_gallery_button_, 4, 0);
-    lv_obj_set_style_border_width(ai_gallery_button_, 1, 0);
-    lv_obj_set_style_border_opa(ai_gallery_button_, LV_OPA_COVER, 0);
-    lv_obj_set_style_bg_opa(ai_gallery_button_, LV_OPA_70, 0);
-    lv_obj_add_event_cb(ai_gallery_button_, ai_gallery_button_cb, LV_EVENT_CLICKED, this);
-    auto* ai_gallery_font = assets().load_standard_font(9, app::StandardFontWeight::Bold);
-    auto* ai_gallery_label = lv_label_create(ai_gallery_button_);
-    lv_label_set_text(ai_gallery_label, "AI Gallery");
-    lv_obj_set_style_text_font(ai_gallery_label, ai_gallery_font ? ai_gallery_font : &lv_font_montserrat_10, 0);
-    reactive::bind_theme(ai_gallery_label, view_model().dark_mode_subject(), reactive::ThemeRole::Text);
-    lv_obj_center(ai_gallery_label);
-    reactive::bind_theme(ai_gallery_button_, view_model().dark_mode_subject(), reactive::ThemeRole::Button);
-
-    media_gallery_button_ = lv_button_create(panel);
-    lv_obj_remove_style_all(media_gallery_button_);
-    lv_obj_add_flag(media_gallery_button_, LV_OBJ_FLAG_FLOATING);
-    lv_obj_set_size(media_gallery_button_, 88, 24);
-    lv_obj_align(media_gallery_button_, LV_ALIGN_TOP_LEFT, 6, 36);
-    lv_obj_set_style_radius(media_gallery_button_, 12, 0);
-    lv_obj_set_style_pad_hor(media_gallery_button_, 8, 0);
-    lv_obj_set_style_pad_ver(media_gallery_button_, 4, 0);
-    lv_obj_set_style_border_width(media_gallery_button_, 1, 0);
-    lv_obj_set_style_border_opa(media_gallery_button_, LV_OPA_COVER, 0);
-    lv_obj_set_style_bg_opa(media_gallery_button_, LV_OPA_70, 0);
-    lv_obj_add_event_cb(media_gallery_button_, media_gallery_button_cb, LV_EVENT_CLICKED, this);
-    auto* media_gallery_font = assets().load_standard_font(9, app::StandardFontWeight::Bold);
-    auto* media_gallery_label = lv_label_create(media_gallery_button_);
-    lv_label_set_text(media_gallery_label, "Photos");
-    lv_obj_set_style_text_font(media_gallery_label, media_gallery_font ? media_gallery_font : &lv_font_montserrat_10, 0);
-    reactive::bind_theme(media_gallery_label, view_model().dark_mode_subject(), reactive::ThemeRole::Text);
-    lv_obj_center(media_gallery_label);
-    reactive::bind_theme(media_gallery_button_, view_model().dark_mode_subject(), reactive::ThemeRole::Button);
-
-    settings_button_ = lv_button_create(panel);
-    lv_obj_remove_style_all(settings_button_);
-    lv_obj_add_flag(settings_button_, LV_OBJ_FLAG_FLOATING);
-    lv_obj_set_size(settings_button_, 88, 24);
-    lv_obj_align(settings_button_, LV_ALIGN_TOP_RIGHT, -6, 6);
-    lv_obj_set_style_radius(settings_button_, 12, 0);
-    lv_obj_set_style_pad_hor(settings_button_, 8, 0);
-    lv_obj_set_style_pad_ver(settings_button_, 4, 0);
-    lv_obj_set_style_border_width(settings_button_, 1, 0);
-    lv_obj_set_style_border_opa(settings_button_, LV_OPA_COVER, 0);
-    lv_obj_set_style_bg_opa(settings_button_, LV_OPA_70, 0);
-    lv_obj_add_event_cb(settings_button_, settings_button_cb, LV_EVENT_CLICKED, this);
-    auto* settings_font = assets().load_standard_font(10, app::StandardFontWeight::Bold);
-    auto* settings_label = lv_label_create(settings_button_);
-    lv_label_set_text(settings_label, "⚙ Settings");
-    lv_obj_set_style_text_font(settings_label, settings_font ? settings_font : &lv_font_montserrat_10, 0);
-    reactive::bind_theme(settings_label, view_model().dark_mode_subject(), reactive::ThemeRole::Text);
-    lv_obj_center(settings_label);
-    reactive::bind_theme(settings_button_, view_model().dark_mode_subject(), reactive::ThemeRole::Button);
-
-    capture_button_ = lv_button_create(panel);
-    lv_obj_remove_style_all(capture_button_);
-    lv_obj_add_flag(capture_button_, LV_OBJ_FLAG_FLOATING);
-    lv_obj_set_size(capture_button_, 88, 24);
-    lv_obj_align(capture_button_, LV_ALIGN_TOP_RIGHT, -6, 36);
-    lv_obj_set_style_radius(capture_button_, 12, 0);
-    lv_obj_set_style_pad_hor(capture_button_, 8, 0);
-    lv_obj_set_style_pad_ver(capture_button_, 4, 0);
-    lv_obj_set_style_border_width(capture_button_, 1, 0);
-    lv_obj_set_style_border_opa(capture_button_, LV_OPA_COVER, 0);
-    lv_obj_set_style_bg_opa(capture_button_, LV_OPA_70, 0);
-    lv_obj_add_event_cb(capture_button_, capture_button_cb, LV_EVENT_CLICKED, this);
-    auto* capture_font = assets().load_standard_font(10, app::StandardFontWeight::Bold);
-    auto* capture_label = lv_label_create(capture_button_);
-    lv_label_set_text(capture_label, "Capture");
-    lv_obj_set_style_text_font(capture_label, capture_font ? capture_font : &lv_font_montserrat_10, 0);
-    reactive::bind_theme(capture_label, view_model().dark_mode_subject(), reactive::ThemeRole::Text);
-    lv_obj_center(capture_label);
-    reactive::bind_theme(capture_button_, view_model().dark_mode_subject(), reactive::ThemeRole::Button);
-
     prompt_card_ = lv_obj_create(panel);
     lv_obj_remove_style_all(prompt_card_);
-    lv_obj_add_flag(prompt_card_, LV_OBJ_FLAG_FLOATING);
-    lv_obj_set_width(prompt_card_, LV_PCT(100));
-    lv_obj_set_height(prompt_card_, 52);
-    lv_obj_align(prompt_card_, LV_ALIGN_BOTTOM_MID, 0, -6);
-    lv_obj_set_style_radius(prompt_card_, 8, 0);
-    lv_obj_set_style_pad_all(prompt_card_, 8, 0);
+    lv_obj_set_size(prompt_card_, kOverlayWidth, kPromptHeight);
+    lv_obj_align(prompt_card_, LV_ALIGN_BOTTOM_MID, 0, -kOverlayMargin);
     lv_obj_clear_flag(prompt_card_, LV_OBJ_FLAG_SCROLLABLE);
-    reactive::bind_theme(prompt_card_, view_model().dark_mode_subject(), reactive::ThemeRole::Surface);
+    lv_obj_set_style_radius(prompt_card_, 8, 0);
+    lv_obj_set_style_bg_color(prompt_card_, lv_color_black(), 0);
+    lv_obj_set_style_bg_opa(prompt_card_, LV_OPA_60, 0);
+    lv_obj_set_style_pad_left(prompt_card_, 4, 0);
+    lv_obj_set_style_pad_right(prompt_card_, 4, 0);
+    lv_obj_set_style_pad_top(prompt_card_, 2, 0);
+    lv_obj_set_style_pad_bottom(prompt_card_, 2, 0);
     lv_obj_set_style_border_width(prompt_card_, 1, 0);
+    lv_obj_set_style_border_color(prompt_card_, lv_color_white(), 0);
     lv_obj_set_style_border_opa(prompt_card_, LV_OPA_COVER, 0);
 
     prompt_textarea_ = lv_textarea_create(prompt_card_);
     lv_obj_set_size(prompt_textarea_, LV_PCT(100), LV_PCT(100));
     lv_textarea_set_one_line(prompt_textarea_, true);
     lv_textarea_set_max_length(prompt_textarea_, kMaxPromptLength);
-    lv_textarea_set_placeholder_text(prompt_textarea_, "Describe the image to generate");
+    lv_textarea_set_placeholder_text(prompt_textarea_, "Describe image...");
     lv_textarea_set_text(prompt_textarea_, prompt_buffer_.c_str());
     lv_textarea_set_cursor_pos(prompt_textarea_, LV_TEXTAREA_CURSOR_LAST);
-    reactive::bind_theme(prompt_textarea_, view_model().dark_mode_subject(), reactive::ThemeRole::Button);
+    lv_obj_set_style_radius(prompt_textarea_, 4, 0);
+    lv_obj_set_style_bg_color(prompt_textarea_, lv_color_black(), 0);
+    lv_obj_set_style_bg_opa(prompt_textarea_, LV_OPA_30, 0);
+    lv_obj_set_style_border_width(prompt_textarea_, 0, 0);
+    lv_obj_set_style_text_color(prompt_textarea_, lv_color_white(), 0);
+    lv_obj_set_style_pad_left(prompt_textarea_, 4, 0);
+    lv_obj_set_style_pad_right(prompt_textarea_, 4, 0);
+    lv_obj_set_style_pad_top(prompt_textarea_, 1, 0);
+    lv_obj_set_style_pad_bottom(prompt_textarea_, 1, 0);
+    lv_obj_set_style_text_color(prompt_textarea_, lv_color_hex(0xB8B8B8), LV_PART_TEXTAREA_PLACEHOLDER);
+    auto* prompt_font = assets().load_standard_font(9, app::StandardFontWeight::Regular);
+    lv_obj_set_style_text_font(prompt_textarea_, prompt_font ? prompt_font : &lv_font_montserrat_10, 0);
+
+    confirm_label_ = lv_label_create(panel);
+    lv_label_set_text(confirm_label_, "Y = generate   N = save");
+    lv_obj_set_size(confirm_label_, kOverlayWidth, kPromptHeight);
+    lv_obj_align(confirm_label_, LV_ALIGN_BOTTOM_MID, 0, -kOverlayMargin);
+    lv_obj_set_style_text_align(confirm_label_, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_style_bg_color(confirm_label_, lv_color_black(), 0);
+    lv_obj_set_style_bg_opa(confirm_label_, LV_OPA_60, 0);
+    lv_obj_set_style_radius(confirm_label_, 8, 0);
+    lv_obj_set_style_border_width(confirm_label_, 1, 0);
+    lv_obj_set_style_border_color(confirm_label_, lv_color_white(), 0);
+    lv_obj_set_style_border_opa(confirm_label_, LV_OPA_40, 0);
+    lv_obj_set_style_pad_top(confirm_label_, 6, 0);
+    lv_obj_set_style_pad_hor(confirm_label_, 4, 0);
+    lv_obj_set_style_text_color(confirm_label_, lv_color_white(), 0);
+    lv_label_set_long_mode(confirm_label_, LV_LABEL_LONG_DOT);
+    auto* confirm_font = assets().load_standard_font(9, app::StandardFontWeight::Regular);
+    lv_obj_set_style_text_font(confirm_label_, confirm_font ? confirm_font : &lv_font_montserrat_10, 0);
+    lv_obj_add_flag(confirm_label_, LV_OBJ_FLAG_HIDDEN);
 
     gallery_card_ = lv_obj_create(panel);
     lv_obj_remove_style_all(gallery_card_);
     lv_obj_set_size(gallery_card_, LV_PCT(100), LV_PCT(100));
+    lv_obj_align(gallery_card_, LV_ALIGN_TOP_LEFT, 0, 0);
     lv_obj_clear_flag(gallery_card_, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_set_style_radius(gallery_card_, 8, 0);
-    lv_obj_set_style_pad_all(gallery_card_, 8, 0);
-    lv_obj_set_style_pad_row(gallery_card_, 4, 0);
-    lv_obj_set_flex_flow(gallery_card_, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_flex_align(gallery_card_, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER);
     reactive::bind_theme(gallery_card_, view_model().dark_mode_subject(), reactive::ThemeRole::Surface);
-    lv_obj_set_style_border_width(gallery_card_, 1, 0);
-    lv_obj_set_style_border_opa(gallery_card_, LV_OPA_COVER, 0);
+    lv_obj_set_style_radius(gallery_card_, 0, 0);
+    lv_obj_set_style_pad_all(gallery_card_, 0, 0);
+    lv_obj_set_style_border_width(gallery_card_, 0, 0);
     lv_obj_add_flag(gallery_card_, LV_OBJ_FLAG_HIDDEN);
-
-    gallery_title_label_ = lv_label_create(gallery_card_);
-    lv_label_set_text(gallery_title_label_, "Gallery");
-    auto* gallery_title_font = assets().load_standard_font(11, app::StandardFontWeight::Bold);
-    lv_obj_set_style_text_font(gallery_title_label_, gallery_title_font ? gallery_title_font : &lv_font_montserrat_12, 0);
-    reactive::bind_theme(gallery_title_label_, view_model().dark_mode_subject(), reactive::ThemeRole::Text);
-
-    gallery_close_button_ = lv_button_create(gallery_card_);
-    lv_obj_remove_style_all(gallery_close_button_);
-    lv_obj_add_flag(gallery_close_button_, LV_OBJ_FLAG_FLOATING);
-    lv_obj_set_size(gallery_close_button_, 54, 22);
-    lv_obj_align(gallery_close_button_, LV_ALIGN_TOP_RIGHT, -2, -2);
-    lv_obj_set_style_radius(gallery_close_button_, 11, 0);
-    lv_obj_set_style_pad_hor(gallery_close_button_, 6, 0);
-    lv_obj_set_style_pad_ver(gallery_close_button_, 3, 0);
-    lv_obj_set_style_border_width(gallery_close_button_, 1, 0);
-    lv_obj_set_style_border_opa(gallery_close_button_, LV_OPA_COVER, 0);
-    lv_obj_set_style_bg_opa(gallery_close_button_, LV_OPA_70, 0);
-    lv_obj_add_event_cb(gallery_close_button_, gallery_close_button_cb, LV_EVENT_CLICKED, this);
-    auto* gallery_close_font = assets().load_standard_font(9, app::StandardFontWeight::Bold);
-    auto* gallery_close_label = lv_label_create(gallery_close_button_);
-    lv_label_set_text(gallery_close_label, "Back");
-    lv_obj_set_style_text_font(gallery_close_label, gallery_close_font ? gallery_close_font : &lv_font_montserrat_10, 0);
-    reactive::bind_theme(gallery_close_label, view_model().dark_mode_subject(), reactive::ThemeRole::Text);
-    lv_obj_center(gallery_close_label);
-    reactive::bind_theme(gallery_close_button_, view_model().dark_mode_subject(), reactive::ThemeRole::Button);
 
     gallery_preview_card_ = lv_obj_create(gallery_card_);
     lv_obj_remove_style_all(gallery_preview_card_);
-    lv_obj_set_width(gallery_preview_card_, LV_PCT(100));
-    lv_obj_set_height(gallery_preview_card_, kGalleryCanvasHeight);
+    lv_obj_set_size(gallery_preview_card_, LV_PCT(100), LV_PCT(100));
+    lv_obj_align(gallery_preview_card_, LV_ALIGN_TOP_LEFT, 0, 0);
     lv_obj_clear_flag(gallery_preview_card_, LV_OBJ_FLAG_SCROLLABLE);
     reactive::bind_theme(gallery_preview_card_, view_model().dark_mode_subject(), reactive::ThemeRole::Surface);
-    lv_obj_set_style_radius(gallery_preview_card_, 8, 0);
+    lv_obj_set_style_radius(gallery_preview_card_, 0, 0);
     lv_obj_set_style_pad_all(gallery_preview_card_, 0, 0);
-    lv_obj_set_style_border_width(gallery_preview_card_, 1, 0);
-    lv_obj_set_style_border_opa(gallery_preview_card_, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(gallery_preview_card_, 0, 0);
 
     gallery_preview_hint_label_ = lv_label_create(gallery_preview_card_);
     lv_label_set_text(gallery_preview_hint_label_, "No image selected.");
@@ -461,22 +402,82 @@ void AppleScreen::build_content(lv_obj_t* content) {
     lv_canvas_fill_bg(gallery_preview_image_, lv_color_black(), LV_OPA_COVER);
     lv_obj_add_flag(gallery_preview_image_, LV_OBJ_FLAG_HIDDEN);
 
-    gallery_info_label_ = lv_label_create(gallery_card_);
+    auto* gallery_header = lv_obj_create(gallery_card_);
+    lv_obj_remove_style_all(gallery_header);
+    lv_obj_clear_flag(gallery_header, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_size(gallery_header, kOverlayWidth, 20);
+    lv_obj_align(gallery_header, LV_ALIGN_TOP_MID, 0, kOverlayMargin);
+    lv_obj_set_style_radius(gallery_header, 6, 0);
+    lv_obj_set_style_bg_color(gallery_header, lv_color_black(), 0);
+    lv_obj_set_style_bg_opa(gallery_header, LV_OPA_60, 0);
+    lv_obj_set_style_border_width(gallery_header, 1, 0);
+    lv_obj_set_style_border_color(gallery_header, lv_color_white(), 0);
+    lv_obj_set_style_border_opa(gallery_header, LV_OPA_40, 0);
+    lv_obj_set_style_pad_left(gallery_header, 4, 0);
+    lv_obj_set_style_pad_right(gallery_header, 4, 0);
+    lv_obj_set_flex_flow(gallery_header, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(gallery_header, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+
+    gallery_title_label_ = lv_label_create(gallery_header);
+    lv_label_set_text(gallery_title_label_, "Gallery");
+    lv_obj_set_flex_grow(gallery_title_label_, 1);
+    lv_label_set_long_mode(gallery_title_label_, LV_LABEL_LONG_DOT);
+    auto* gallery_title_font = assets().load_standard_font(11, app::StandardFontWeight::Bold);
+    lv_obj_set_style_text_font(gallery_title_label_, gallery_title_font ? gallery_title_font : &lv_font_montserrat_12, 0);
+    lv_obj_set_style_text_color(gallery_title_label_, lv_color_white(), 0);
+
+    gallery_close_button_ = lv_button_create(gallery_header);
+    lv_obj_remove_style_all(gallery_close_button_);
+    lv_obj_set_size(gallery_close_button_, 48, 20);
+    lv_obj_add_event_cb(gallery_close_button_, gallery_close_button_cb, LV_EVENT_CLICKED, this);
+    lv_obj_set_style_radius(gallery_close_button_, 10, 0);
+    lv_obj_set_style_bg_color(gallery_close_button_, lv_color_black(), 0);
+    lv_obj_set_style_bg_opa(gallery_close_button_, LV_OPA_70, 0);
+    lv_obj_set_style_border_width(gallery_close_button_, 1, 0);
+    lv_obj_set_style_border_color(gallery_close_button_, lv_color_white(), 0);
+    lv_obj_set_style_border_opa(gallery_close_button_, LV_OPA_50, 0);
+    auto* gallery_close_font = assets().load_standard_font(9, app::StandardFontWeight::Bold);
+    auto* gallery_close_label = lv_label_create(gallery_close_button_);
+    lv_label_set_text(gallery_close_label, "Back");
+    lv_obj_set_style_text_font(gallery_close_label, gallery_close_font ? gallery_close_font : &lv_font_montserrat_10, 0);
+    lv_obj_set_style_text_color(gallery_close_label, lv_color_white(), 0);
+    lv_obj_center(gallery_close_label);
+
+    auto* gallery_footer = lv_obj_create(gallery_card_);
+    lv_obj_remove_style_all(gallery_footer);
+    lv_obj_clear_flag(gallery_footer, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_size(gallery_footer, kOverlayWidth, 30);
+    lv_obj_align(gallery_footer, LV_ALIGN_BOTTOM_MID, 0, -kOverlayMargin);
+    lv_obj_set_style_radius(gallery_footer, 6, 0);
+    lv_obj_set_style_bg_color(gallery_footer, lv_color_black(), 0);
+    lv_obj_set_style_bg_opa(gallery_footer, LV_OPA_60, 0);
+    lv_obj_set_style_border_width(gallery_footer, 1, 0);
+    lv_obj_set_style_border_color(gallery_footer, lv_color_white(), 0);
+    lv_obj_set_style_border_opa(gallery_footer, LV_OPA_40, 0);
+    lv_obj_set_style_pad_left(gallery_footer, 4, 0);
+    lv_obj_set_style_pad_right(gallery_footer, 4, 0);
+    lv_obj_set_style_pad_top(gallery_footer, 2, 0);
+    lv_obj_set_style_pad_bottom(gallery_footer, 2, 0);
+    lv_obj_set_flex_flow(gallery_footer, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_flex_align(gallery_footer, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER);
+
+    gallery_info_label_ = lv_label_create(gallery_footer);
     lv_label_set_text(gallery_info_label_, "");
     lv_obj_set_width(gallery_info_label_, LV_PCT(100));
     lv_label_set_long_mode(gallery_info_label_, LV_LABEL_LONG_DOT);
     auto* gallery_info_font = assets().load_standard_font(9, app::StandardFontWeight::Regular);
     lv_obj_set_style_text_font(gallery_info_label_, gallery_info_font ? gallery_info_font : &lv_font_montserrat_10, 0);
-    reactive::bind_theme(gallery_info_label_, view_model().dark_mode_subject(), reactive::ThemeRole::Text);
+    lv_obj_set_style_text_color(gallery_info_label_, lv_color_white(), 0);
 
-    gallery_nav_label_ = lv_label_create(gallery_card_);
-    lv_label_set_text(gallery_nav_label_, "F = up   X = down   Enter = select   D = delete   Esc = back");
+    gallery_nav_label_ = lv_label_create(gallery_footer);
+    lv_label_set_text(gallery_nav_label_, "F/X = move   Enter = select   D = delete   Esc = back");
     lv_obj_set_width(gallery_nav_label_, LV_PCT(100));
-    lv_label_set_long_mode(gallery_nav_label_, LV_LABEL_LONG_WRAP);
+    lv_label_set_long_mode(gallery_nav_label_, LV_LABEL_LONG_DOT);
     auto* gallery_nav_font = assets().load_standard_font(8, app::StandardFontWeight::Regular);
     lv_obj_set_style_text_font(gallery_nav_label_, gallery_nav_font ? gallery_nav_font : &lv_font_montserrat_10, 0);
-    reactive::bind_theme(gallery_nav_label_, view_model().dark_mode_subject(), reactive::ThemeRole::Text);
+    lv_obj_set_style_text_color(gallery_nav_label_, lv_color_hex(0xC8C8C8), 0);
 
+    lv_obj_move_foreground(toolbar_row_);
     refresh_prompt_display();
     show_prompt_mode();
 }
@@ -668,13 +669,19 @@ bool AppleScreen::handle_key(uint32_t key, bool long_pressed) {
     }
 
     if (focus_ == FocusTarget::Settings) {
-        if (key == LV_KEY_ESC) {
+        if (key == LV_KEY_ESC || key == LV_KEY_DOWN) {
             focus_ = FocusTarget::Prompt;
             refresh_focus_display();
             return true;
         }
 
-        if (key == LV_KEY_UP || key == LV_KEY_DOWN || key == LV_KEY_LEFT || key == LV_KEY_RIGHT) {
+        if (key == LV_KEY_LEFT) {
+            focus_ = FocusTarget::MediaGallery;
+            refresh_focus_display();
+            return true;
+        }
+
+        if (key == LV_KEY_RIGHT) {
             focus_ = FocusTarget::Capture;
             refresh_focus_display();
             return true;
@@ -689,20 +696,20 @@ bool AppleScreen::handle_key(uint32_t key, bool long_pressed) {
     }
 
     if (focus_ == FocusTarget::Capture) {
-        if (key == LV_KEY_ESC) {
+        if (key == LV_KEY_ESC || key == LV_KEY_DOWN) {
             focus_ = FocusTarget::Prompt;
             refresh_focus_display();
             return true;
         }
 
-        if (key == LV_KEY_LEFT || key == LV_KEY_DOWN) {
-            focus_ = FocusTarget::Prompt;
-            refresh_focus_display();
-            return true;
-        }
-
-        if (key == LV_KEY_RIGHT || key == LV_KEY_UP) {
+        if (key == LV_KEY_LEFT) {
             focus_ = FocusTarget::Settings;
+            refresh_focus_display();
+            return true;
+        }
+
+        if (key == LV_KEY_RIGHT) {
+            focus_ = FocusTarget::AiGallery;
             refresh_focus_display();
             return true;
         }
@@ -725,13 +732,18 @@ bool AppleScreen::handle_key(uint32_t key, bool long_pressed) {
             open_gallery(GalleryKind::Ai);
             return true;
         }
-        if (key == LV_KEY_RIGHT || key == LV_KEY_DOWN) {
-            focus_ = FocusTarget::MediaGallery;
+        if (key == LV_KEY_ESC || key == LV_KEY_DOWN) {
+            focus_ = FocusTarget::Prompt;
             refresh_focus_display();
             return true;
         }
-        if (key == LV_KEY_UP || key == LV_KEY_LEFT) {
-            focus_ = FocusTarget::Prompt;
+        if (key == LV_KEY_LEFT) {
+            focus_ = FocusTarget::Capture;
+            refresh_focus_display();
+            return true;
+        }
+        if (key == LV_KEY_RIGHT) {
+            focus_ = FocusTarget::MediaGallery;
             refresh_focus_display();
             return true;
         }
@@ -743,18 +755,18 @@ bool AppleScreen::handle_key(uint32_t key, bool long_pressed) {
             open_gallery(GalleryKind::Media);
             return true;
         }
-        if (key == LV_KEY_UP) {
+        if (key == LV_KEY_ESC || key == LV_KEY_DOWN) {
+            focus_ = FocusTarget::Prompt;
+            refresh_focus_display();
+            return true;
+        }
+        if (key == LV_KEY_LEFT) {
             focus_ = FocusTarget::AiGallery;
             refresh_focus_display();
             return true;
         }
         if (key == LV_KEY_RIGHT) {
-            focus_ = FocusTarget::Capture;
-            refresh_focus_display();
-            return true;
-        }
-        if (key == LV_KEY_LEFT || key == LV_KEY_DOWN) {
-            focus_ = FocusTarget::Prompt;
+            focus_ = FocusTarget::Settings;
             refresh_focus_display();
             return true;
         }
@@ -762,18 +774,8 @@ bool AppleScreen::handle_key(uint32_t key, bool long_pressed) {
     }
 
     if (focus_ == FocusTarget::Prompt) {
-        if (key == LV_KEY_UP || key == LV_KEY_LEFT) {
-            focus_ = FocusTarget::AiGallery;
-            refresh_focus_display();
-            return true;
-        }
-        if (key == LV_KEY_DOWN) {
-            focus_ = FocusTarget::MediaGallery;
-            refresh_focus_display();
-            return true;
-        }
-        if (key == LV_KEY_RIGHT) {
-            focus_ = FocusTarget::Capture;
+        if (key == LV_KEY_UP) {
+            focus_ = last_toolbar_focus_;
             refresh_focus_display();
             return true;
         }
@@ -834,18 +836,6 @@ void AppleScreen::refresh_status_display() {
     else {
         view_model().set_header_status(action_status_.c_str());
     }
-
-    if (!status_label_) {
-        return;
-    }
-
-    if (action_status_.empty()) {
-        lv_obj_add_flag(status_label_, LV_OBJ_FLAG_HIDDEN);
-        return;
-    }
-
-    lv_obj_remove_flag(status_label_, LV_OBJ_FLAG_HIDDEN);
-    lv_label_set_text(status_label_, action_status_.c_str());
 }
 
 void AppleScreen::refresh_focus_display() {
@@ -873,20 +863,28 @@ void AppleScreen::refresh_focus_display() {
         if (ai_gallery_button_) {
             lv_obj_set_style_border_width(ai_gallery_button_, 1, 0);
             lv_obj_set_style_border_color(ai_gallery_button_, palette.border, 0);
+            lv_obj_set_style_border_opa(ai_gallery_button_, LV_OPA_40, 0);
         }
         if (media_gallery_button_) {
             lv_obj_set_style_border_width(media_gallery_button_, 1, 0);
             lv_obj_set_style_border_color(media_gallery_button_, palette.border, 0);
+            lv_obj_set_style_border_opa(media_gallery_button_, LV_OPA_40, 0);
         }
         if (settings_button_) {
             lv_obj_set_style_border_width(settings_button_, 1, 0);
             lv_obj_set_style_border_color(settings_button_, palette.border, 0);
+            lv_obj_set_style_border_opa(settings_button_, LV_OPA_40, 0);
         }
         if (capture_button_) {
             lv_obj_set_style_border_width(capture_button_, 1, 0);
             lv_obj_set_style_border_color(capture_button_, palette.border, 0);
+            lv_obj_set_style_border_opa(capture_button_, LV_OPA_40, 0);
         }
         return;
+    }
+
+    if (focus_ != FocusTarget::Prompt) {
+        last_toolbar_focus_ = focus_;
     }
 
     if (prompt_textarea_) {
@@ -942,18 +940,22 @@ void AppleScreen::refresh_focus_display() {
     if (ai_gallery_button_) {
         lv_obj_set_style_border_width(ai_gallery_button_, focus_ == FocusTarget::AiGallery ? 2 : 1, 0);
         lv_obj_set_style_border_color(ai_gallery_button_, focus_ == FocusTarget::AiGallery ? palette.primary : palette.border, 0);
+        lv_obj_set_style_border_opa(ai_gallery_button_, focus_ == FocusTarget::AiGallery ? LV_OPA_COVER : LV_OPA_40, 0);
     }
     if (media_gallery_button_) {
         lv_obj_set_style_border_width(media_gallery_button_, focus_ == FocusTarget::MediaGallery ? 2 : 1, 0);
         lv_obj_set_style_border_color(media_gallery_button_, focus_ == FocusTarget::MediaGallery ? palette.primary : palette.border, 0);
+        lv_obj_set_style_border_opa(media_gallery_button_, focus_ == FocusTarget::MediaGallery ? LV_OPA_COVER : LV_OPA_40, 0);
     }
     if (settings_button_) {
         lv_obj_set_style_border_width(settings_button_, focus_ == FocusTarget::Settings ? 2 : 1, 0);
         lv_obj_set_style_border_color(settings_button_, focus_ == FocusTarget::Settings ? palette.primary : palette.border, 0);
+        lv_obj_set_style_border_opa(settings_button_, focus_ == FocusTarget::Settings ? LV_OPA_COVER : LV_OPA_40, 0);
     }
     if (capture_button_) {
         lv_obj_set_style_border_width(capture_button_, focus_ == FocusTarget::Capture ? 2 : 1, 0);
         lv_obj_set_style_border_color(capture_button_, focus_ == FocusTarget::Capture ? palette.primary : palette.border, 0);
+        lv_obj_set_style_border_opa(capture_button_, focus_ == FocusTarget::Capture ? LV_OPA_COVER : LV_OPA_40, 0);
     }
 }
 
@@ -965,15 +967,24 @@ void AppleScreen::clear_prompt() {
 }
 
 void AppleScreen::show_prompt_mode() {
+    const bool had_live_preview =
+        live_preview_active_ || mode_ == ScreenMode::Preview || mode_ == ScreenMode::CaptureConfirm;
     mode_ = ScreenMode::Prompt;
+    if (preview_session_) {
+        preview_session_->stop();
+    }
+    live_preview_frame_.clear();
+    live_preview_width_ = 0;
+    live_preview_height_ = 0;
+    live_preview_active_ = false;
     reload_settings_from_disk();
     update_preview_refresh_timer_period();
-    refresh_latest_preview_from_storage();
+    refresh_latest_preview_from_storage(had_live_preview);
     if (gallery_card_) {
         lv_obj_add_flag(gallery_card_, LV_OBJ_FLAG_HIDDEN);
     }
     if (preview_card_) {
-        lv_obj_set_size(preview_card_, LV_PCT(100), kPreviewCanvasHeight);
+        lv_obj_set_size(preview_card_, LV_PCT(100), LV_PCT(100));
         lv_obj_remove_flag(preview_card_, LV_OBJ_FLAG_HIDDEN);
     }
     if (preview_image_) {
@@ -995,30 +1006,12 @@ void AppleScreen::show_prompt_mode() {
     if (prompt_card_) {
         lv_obj_remove_flag(prompt_card_, LV_OBJ_FLAG_HIDDEN);
     }
-    if (ai_gallery_button_) {
-        lv_obj_remove_flag(ai_gallery_button_, LV_OBJ_FLAG_HIDDEN);
-    }
-    if (media_gallery_button_) {
-        lv_obj_remove_flag(media_gallery_button_, LV_OBJ_FLAG_HIDDEN);
-    }
-    if (settings_button_) {
-        lv_obj_remove_flag(settings_button_, LV_OBJ_FLAG_HIDDEN);
-    }
-    if (capture_button_) {
-        lv_obj_remove_flag(capture_button_, LV_OBJ_FLAG_HIDDEN);
-    }
-    if (status_label_) {
-        lv_obj_remove_flag(status_label_, LV_OBJ_FLAG_HIDDEN);
+    if (toolbar_row_) {
+        lv_obj_remove_flag(toolbar_row_, LV_OBJ_FLAG_HIDDEN);
     }
     if (confirm_label_) {
         lv_obj_add_flag(confirm_label_, LV_OBJ_FLAG_HIDDEN);
     }
-    if (preview_session_) {
-        preview_session_->stop();
-    }
-    live_preview_frame_.clear();
-    live_preview_width_ = 0;
-    live_preview_height_ = 0;
     focus_ = FocusTarget::Prompt;
     refresh_focus_display();
     refresh_status_display();
@@ -1039,7 +1032,7 @@ void AppleScreen::show_preview_mode() {
         }
     }
     if (preview_card_) {
-        lv_obj_set_size(preview_card_, LV_PCT(100), kPreviewCanvasHeight);
+        lv_obj_set_size(preview_card_, LV_PCT(100), LV_PCT(100));
         lv_obj_clear_flag(preview_card_, LV_OBJ_FLAG_SCROLLABLE);
         lv_obj_remove_flag(preview_card_, LV_OBJ_FLAG_HIDDEN);
     }
@@ -1063,20 +1056,8 @@ void AppleScreen::show_preview_mode() {
     if (prompt_card_) {
         lv_obj_add_flag(prompt_card_, LV_OBJ_FLAG_HIDDEN);
     }
-    if (ai_gallery_button_) {
-        lv_obj_add_flag(ai_gallery_button_, LV_OBJ_FLAG_HIDDEN);
-    }
-    if (media_gallery_button_) {
-        lv_obj_add_flag(media_gallery_button_, LV_OBJ_FLAG_HIDDEN);
-    }
-    if (settings_button_) {
-        lv_obj_add_flag(settings_button_, LV_OBJ_FLAG_HIDDEN);
-    }
-    if (capture_button_) {
-        lv_obj_add_flag(capture_button_, LV_OBJ_FLAG_HIDDEN);
-    }
-    if (status_label_) {
-        lv_obj_add_flag(status_label_, LV_OBJ_FLAG_HIDDEN);
+    if (toolbar_row_) {
+        lv_obj_add_flag(toolbar_row_, LV_OBJ_FLAG_HIDDEN);
     }
     if (confirm_label_) {
         lv_obj_add_flag(confirm_label_, LV_OBJ_FLAG_HIDDEN);
@@ -1089,27 +1070,18 @@ void AppleScreen::show_preview_mode() {
 void AppleScreen::show_capture_confirm_mode() {
     mode_ = ScreenMode::CaptureConfirm;
     if (preview_card_) {
-        lv_obj_set_size(preview_card_, LV_PCT(100), kPreviewCanvasHeight);
+        lv_obj_set_size(preview_card_, LV_PCT(100), LV_PCT(100));
         lv_obj_clear_flag(preview_card_, LV_OBJ_FLAG_SCROLLABLE);
         lv_obj_remove_flag(preview_card_, LV_OBJ_FLAG_HIDDEN);
     }
     if (prompt_card_) {
         lv_obj_add_flag(prompt_card_, LV_OBJ_FLAG_HIDDEN);
     }
-    if (ai_gallery_button_) {
-        lv_obj_add_flag(ai_gallery_button_, LV_OBJ_FLAG_HIDDEN);
+    if (toolbar_row_) {
+        lv_obj_add_flag(toolbar_row_, LV_OBJ_FLAG_HIDDEN);
     }
-    if (media_gallery_button_) {
-        lv_obj_add_flag(media_gallery_button_, LV_OBJ_FLAG_HIDDEN);
-    }
-    if (settings_button_) {
-        lv_obj_add_flag(settings_button_, LV_OBJ_FLAG_HIDDEN);
-    }
-    if (capture_button_) {
-        lv_obj_add_flag(capture_button_, LV_OBJ_FLAG_HIDDEN);
-    }
-    if (status_label_) {
-        lv_obj_remove_flag(status_label_, LV_OBJ_FLAG_HIDDEN);
+    if (gallery_card_) {
+        lv_obj_add_flag(gallery_card_, LV_OBJ_FLAG_HIDDEN);
     }
     if (confirm_label_) {
         const char* label_text = "Confirm? Y / N";
@@ -1118,7 +1090,7 @@ void AppleScreen::show_capture_confirm_mode() {
             action_status_ = "Press Y to use this image or N to cancel";
         }
         else if (confirm_action_ == ConfirmAction::Capture) {
-            label_text = "Y = generate\nN = save";
+            label_text = "Y = generate   N = save";
             action_status_ = "Press Y to generate or N to save";
         }
         else if (confirm_action_ == ConfirmAction::DeleteGalleryImage) {
@@ -1301,20 +1273,8 @@ void AppleScreen::open_gallery(GalleryKind kind) {
     if (prompt_card_) {
         lv_obj_add_flag(prompt_card_, LV_OBJ_FLAG_HIDDEN);
     }
-    if (ai_gallery_button_) {
-        lv_obj_add_flag(ai_gallery_button_, LV_OBJ_FLAG_HIDDEN);
-    }
-    if (media_gallery_button_) {
-        lv_obj_add_flag(media_gallery_button_, LV_OBJ_FLAG_HIDDEN);
-    }
-    if (settings_button_) {
-        lv_obj_add_flag(settings_button_, LV_OBJ_FLAG_HIDDEN);
-    }
-    if (capture_button_) {
-        lv_obj_add_flag(capture_button_, LV_OBJ_FLAG_HIDDEN);
-    }
-    if (status_label_) {
-        lv_obj_add_flag(status_label_, LV_OBJ_FLAG_HIDDEN);
+    if (toolbar_row_) {
+        lv_obj_add_flag(toolbar_row_, LV_OBJ_FLAG_HIDDEN);
     }
     if (confirm_label_) {
         lv_obj_add_flag(confirm_label_, LV_OBJ_FLAG_HIDDEN);
@@ -1586,7 +1546,7 @@ void AppleScreen::preview_refresh_timer_cb(lv_timer_t* timer) {
     }
 }
 
-void AppleScreen::refresh_latest_preview_from_storage() {
+void AppleScreen::refresh_latest_preview_from_storage(bool force) {
     if (mode_ != ScreenMode::Prompt) {
         return;
     }
@@ -1627,13 +1587,13 @@ void AppleScreen::refresh_latest_preview_from_storage() {
     std::string state_error;
     if (app::load_sync_state(paths_.state_file(), state, state_error)) {
         if (const auto selected = resolve(state.selected_source, state.selected_filename)) {
-            if (preview_path_ != selected->string()) {
+            if (force || preview_path_ != selected->string()) {
                 set_preview_image(*selected);
             }
             return;
         }
         if (const auto latest = resolve(state.latest_source, state.latest_filename)) {
-            if (preview_path_ != latest->string()) {
+            if (force || preview_path_ != latest->string()) {
                 set_preview_image(*latest);
             }
             return;
@@ -1678,7 +1638,7 @@ void AppleScreen::refresh_latest_preview_from_storage() {
     consider_directory(paths_.uploads_dir());
 
     if (latest_path) {
-        if (preview_path_ != latest_path->string()) {
+        if (force || preview_path_ != latest_path->string()) {
             set_preview_image(*latest_path);
         }
         return;
@@ -1728,6 +1688,7 @@ void AppleScreen::publish_sync_state() {
 }
 
 void AppleScreen::set_preview_image(const std::filesystem::path& image_path) {
+    live_preview_active_ = false;
     preview_path_ = image_path.string();
     selected_source_path_ = image_path;
 
@@ -1775,15 +1736,37 @@ void AppleScreen::set_live_preview_frame(const std::vector<uint16_t>& frame, int
         preview_canvas_buffer_.assign(kPreviewCanvasBufferSize, 0);
     }
 
-    for (int y = 0; y < kPreviewCanvasHeight; ++y) {
-        const int src_y = std::min(height - 1, (y * height) / kPreviewCanvasHeight);
-        for (int x = 0; x < kPreviewCanvasWidth; ++x) {
-            const int src_x = std::min(width - 1, (x * width) / kPreviewCanvasWidth);
+    for (std::size_t i = 0; i < static_cast<std::size_t>(kPreviewCanvasWidth) * static_cast<std::size_t>(kPreviewCanvasHeight); ++i) {
+        const std::size_t offset = i * 4U;
+        preview_canvas_buffer_[offset + 0] = 0;
+        preview_canvas_buffer_[offset + 1] = 0;
+        preview_canvas_buffer_[offset + 2] = 0;
+        preview_canvas_buffer_[offset + 3] = 0xFFu;
+    }
+
+    const double scale = std::min(static_cast<double>(kPreviewCanvasWidth) / static_cast<double>(width),
+                                  static_cast<double>(kPreviewCanvasHeight) / static_cast<double>(height));
+    const int dst_width = std::clamp(static_cast<int>(std::lround(static_cast<double>(width) * scale)),
+                                     1,
+                                     kPreviewCanvasWidth);
+    const int dst_height = std::clamp(static_cast<int>(std::lround(static_cast<double>(height) * scale)),
+                                      1,
+                                      kPreviewCanvasHeight);
+    const int dst_x = (kPreviewCanvasWidth - dst_width) / 2;
+    const int dst_y = (kPreviewCanvasHeight - dst_height) / 2;
+
+    for (int dy = 0; dy < dst_height; ++dy) {
+        const int src_y = std::min(height - 1, (dy * height) / dst_height);
+        for (int dx = 0; dx < dst_width; ++dx) {
+            const int src_x = std::min(width - 1, (dx * width) / dst_width);
             const uint16_t pixel = frame[static_cast<std::size_t>(src_y) * static_cast<std::size_t>(width) + static_cast<std::size_t>(src_x)];
             const uint8_t r = static_cast<uint8_t>(((pixel >> 11) & 0x1F) << 3);
             const uint8_t g = static_cast<uint8_t>(((pixel >> 5) & 0x3F) << 2);
             const uint8_t b = static_cast<uint8_t>((pixel & 0x1F) << 3);
-            const std::size_t offset = (static_cast<std::size_t>(y) * static_cast<std::size_t>(kPreviewCanvasWidth) + static_cast<std::size_t>(x)) * 4U;
+            const std::size_t offset =
+                (static_cast<std::size_t>(dst_y + dy) * static_cast<std::size_t>(kPreviewCanvasWidth) +
+                 static_cast<std::size_t>(dst_x + dx)) *
+                4U;
             preview_canvas_buffer_[offset + 0] = b;
             preview_canvas_buffer_[offset + 1] = g;
             preview_canvas_buffer_[offset + 2] = r;
@@ -1794,6 +1777,7 @@ void AppleScreen::set_live_preview_frame(const std::vector<uint16_t>& frame, int
     live_preview_frame_   = frame;
     live_preview_width_   = width;
     live_preview_height_  = height;
+    live_preview_active_  = true;
 
     if (preview_hint_label_) {
         lv_obj_add_flag(preview_hint_label_, LV_OBJ_FLAG_HIDDEN);

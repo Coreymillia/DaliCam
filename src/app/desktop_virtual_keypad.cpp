@@ -342,7 +342,8 @@ DesktopVirtualKeypad::DesktopVirtualKeypad(lv_display_t* display) {
     previous_default_group_ = lv_group_get_default();
     group_ = lv_group_create();
     lv_indev_set_group(indev_, group_);
-    lv_group_set_default(group_);
+    // Keep the group off the LVGL default so interactive widgets don't receive
+    // the same keys that the application's global key router already handles.
 }
 
 DesktopVirtualKeypad::~DesktopVirtualKeypad() {
