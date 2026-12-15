@@ -87,6 +87,8 @@ private:
     void refresh_gallery_preview();
     void refresh_gallery_status();
     void refresh_gallery_buttons();
+    void show_gallery_overlays();
+    void hide_gallery_overlays();
     bool generate_image(const std::optional<std::filesystem::path>& source_image_path = std::nullopt);
     bool capture_photo();
     bool capture_live_preview_frame();
@@ -107,6 +109,8 @@ private:
     static void media_gallery_button_cb(lv_event_t* event);
     static void gallery_close_button_cb(lv_event_t* event);
     static void gallery_item_cb(lv_event_t* event);
+    static void gallery_overlay_activity_cb(lv_event_t* event);
+    static void gallery_overlay_timer_cb(lv_timer_t* timer);
     static void preview_refresh_timer_cb(lv_timer_t* timer);
     static std::string to_lvgl_path(const std::filesystem::path& path);
     static bool is_printable_key(uint32_t key);
@@ -127,6 +131,8 @@ private:
     lv_obj_t* ai_gallery_button_{nullptr};
     lv_obj_t* media_gallery_button_{nullptr};
     lv_obj_t* gallery_card_{nullptr};
+    lv_obj_t* gallery_header_{nullptr};
+    lv_obj_t* gallery_footer_{nullptr};
     lv_obj_t* gallery_title_label_{nullptr};
     lv_obj_t* gallery_preview_card_{nullptr};
     lv_obj_t* gallery_preview_hint_label_{nullptr};
@@ -156,6 +162,7 @@ private:
     bool live_preview_active_{false};
     bool busy_{false};
     lv_timer_t* preview_refresh_timer_{nullptr};
+    lv_timer_t* gallery_overlay_timer_{nullptr};
 };
 
 } // namespace screen

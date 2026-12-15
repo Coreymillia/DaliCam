@@ -9,6 +9,7 @@
 #include "asset_manager.h"
 #include "bindings.h"
 #include "gemini_client.h"
+#include "linux_input.h"
 #include "logger.h"
 #include "openai_client.h"
 #include "paths.h"
@@ -46,6 +47,7 @@ constexpr int kPreviewCanvasWidth = 320;
 constexpr int kPreviewCanvasHeight = 140;
 constexpr int kGalleryCanvasWidth = 320;
 constexpr int kGalleryCanvasHeight = 140;
+constexpr std::uint32_t kGalleryOverlayHideMs = 1500u;
 constexpr std::size_t kPreviewCanvasBufferSize = static_cast<std::size_t>(kPreviewCanvasWidth) *
                                                  static_cast<std::size_t>(kPreviewCanvasHeight) * 4U;
 constexpr std::size_t kGalleryCanvasBufferSize = static_cast<std::size_t>(kGalleryCanvasWidth) *
@@ -223,6 +225,10 @@ AppleScreen::AppleScreen(viewmodel::BaseViewModel& view_model,
     refresh_latest_preview_from_storage();
     preview_refresh_timer_ = lv_timer_create(preview_refresh_timer_cb, 50, this);
     update_preview_refresh_timer_period();
+    gallery_overlay_timer_ = lv_timer_create(gallery_overlay_timer_cb, kGalleryOverlayHideMs, this);
+    if (gallery_overlay_timer_) {
+        lv_timer_pause(gallery_overlay_timer_);
+    }
 }
 
 AppleScreen::~AppleScreen() {
@@ -232,6 +238,10 @@ AppleScreen::~AppleScreen() {
     if (preview_refresh_timer_) {
         lv_timer_delete(preview_refresh_timer_);
         preview_refresh_timer_ = nullptr;
+    }
+    if (gallery_overlay_timer_) {
+        lv_timer_delete(gallery_overlay_timer_);
+        gallery_overlay_timer_ = nullptr;
     }
 }
 
@@ -377,6 +387,8 @@ void AppleScreen::build_content(lv_obj_t* content) {
     lv_obj_set_size(gallery_preview_card_, LV_PCT(100), LV_PCT(100));
     lv_obj_align(gallery_preview_card_, LV_ALIGN_TOP_LEFT, 0, 0);
     lv_obj_clear_flag(gallery_preview_card_, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(gallery_preview_card_, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(gallery_preview_card_, gallery_overlay_activity_cb, LV_EVENT_CLICKED, this);
     reactive::bind_theme(gallery_preview_card_, view_model().dark_mode_subject(), reactive::ThemeRole::Surface);
     lv_obj_set_style_radius(gallery_preview_card_, 0, 0);
     lv_obj_set_style_pad_all(gallery_preview_card_, 0, 0);
@@ -401,8 +413,11 @@ void AppleScreen::build_content(lv_obj_t* content) {
                          LV_COLOR_FORMAT_ARGB8888);
     lv_canvas_fill_bg(gallery_preview_image_, lv_color_black(), LV_OPA_COVER);
     lv_obj_add_flag(gallery_preview_image_, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(gallery_preview_image_, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(gallery_preview_image_, gallery_overlay_activity_cb, LV_EVENT_CLICKED, this);
 
-    auto* gallery_header = lv_obj_create(gallery_card_);
+    gallery_header_ = lv_obj_create(gallery_card_);
+    auto* gallery_header = gallery_header_;
     lv_obj_remove_style_all(gallery_header);
     lv_obj_clear_flag(gallery_header, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_set_size(gallery_header, kOverlayWidth, 20);
@@ -443,7 +458,8 @@ void AppleScreen::build_content(lv_obj_t* content) {
     lv_obj_set_style_text_color(gallery_close_label, lv_color_white(), 0);
     lv_obj_center(gallery_close_label);
 
-    auto* gallery_footer = lv_obj_create(gallery_card_);
+    gallery_footer_ = lv_obj_create(gallery_card_);
+    auto* gallery_footer = gallery_footer_;
     lv_obj_remove_style_all(gallery_footer);
     lv_obj_clear_flag(gallery_footer, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_set_size(gallery_footer, kOverlayWidth, 30);
@@ -488,10 +504,15 @@ bool AppleScreen::handle_key(uint32_t key, bool long_pressed) {
     }
 
     if (mode_ == ScreenMode::Gallery) {
+        if (key == platform::kKeyPrintScreen) {
+            return false;
+        }
         if (key == LV_KEY_ESC) {
             close_gallery_mode();
             return true;
         }
+
+        show_gallery_overlays();
 
         if (!gallery_items_.empty()) {
             if (key == 'f' || key == 'F' || key == LV_KEY_UP) {
@@ -980,6 +1001,7 @@ void AppleScreen::show_prompt_mode() {
     reload_settings_from_disk();
     update_preview_refresh_timer_period();
     refresh_latest_preview_from_storage(had_live_preview);
+    hide_gallery_overlays();
     if (gallery_card_) {
         lv_obj_add_flag(gallery_card_, LV_OBJ_FLAG_HIDDEN);
     }
@@ -1285,6 +1307,7 @@ void AppleScreen::open_gallery(GalleryKind kind) {
     refresh_gallery_display();
     focus_ = FocusTarget::Prompt;
     refresh_focus_display();
+    show_gallery_overlays();
     publish_sync_state();
 }
 
@@ -1436,6 +1459,50 @@ void AppleScreen::refresh_gallery_status() {
 
 void AppleScreen::refresh_gallery_buttons() {
     refresh_gallery_status();
+}
+
+void AppleScreen::show_gallery_overlays() {
+    if (gallery_header_) {
+        lv_obj_remove_flag(gallery_header_, LV_OBJ_FLAG_HIDDEN);
+    }
+    if (gallery_footer_) {
+        lv_obj_remove_flag(gallery_footer_, LV_OBJ_FLAG_HIDDEN);
+    }
+    if (gallery_overlay_timer_) {
+        lv_timer_reset(gallery_overlay_timer_);
+        lv_timer_resume(gallery_overlay_timer_);
+    }
+}
+
+void AppleScreen::hide_gallery_overlays() {
+    if (gallery_header_) {
+        lv_obj_add_flag(gallery_header_, LV_OBJ_FLAG_HIDDEN);
+    }
+    if (gallery_footer_) {
+        lv_obj_add_flag(gallery_footer_, LV_OBJ_FLAG_HIDDEN);
+    }
+    if (gallery_overlay_timer_) {
+        lv_timer_pause(gallery_overlay_timer_);
+    }
+}
+
+void AppleScreen::gallery_overlay_activity_cb(lv_event_t* event) {
+    auto* screen = static_cast<AppleScreen*>(lv_event_get_user_data(event));
+    if (!screen || screen->mode_ != ScreenMode::Gallery) {
+        return;
+    }
+    screen->show_gallery_overlays();
+}
+
+void AppleScreen::gallery_overlay_timer_cb(lv_timer_t* timer) {
+    auto* screen = static_cast<AppleScreen*>(lv_timer_get_user_data(timer));
+    if (!screen || screen->mode_ != ScreenMode::Gallery) {
+        if (timer) {
+            lv_timer_pause(timer);
+        }
+        return;
+    }
+    screen->hide_gallery_overlays();
 }
 
 void AppleScreen::settings_button_cb(lv_event_t* event) {
