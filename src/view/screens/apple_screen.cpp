@@ -9,6 +9,7 @@
 #include "asset_manager.h"
 #include "bindings.h"
 #include "gemini_client.h"
+#include "image_preview.h"
 #include "linux_input.h"
 #include "logger.h"
 #include "openai_client.h"
@@ -95,85 +96,6 @@ std::string compact_filename_label(const std::filesystem::path& path, std::strin
     return label;
 }
 
-std::string shell_quote(std::string_view value) {
-    std::string quoted;
-    quoted.reserve(value.size() + 2);
-    quoted.push_back('\'');
-    for (const char character : value) {
-        if (character == '\'') {
-            quoted.append("'\\''");
-        }
-        else {
-            quoted.push_back(character);
-        }
-    }
-    quoted.push_back('\'');
-    return quoted;
-}
-
-int system_exit_code(const std::string& command) {
-    const int status = std::system(command.c_str());
-    if (status == -1) {
-        return -1;
-    }
-#if defined(_WIN32)
-    return status;
-#else
-    if (WIFEXITED(status)) {
-        return WEXITSTATUS(status);
-    }
-    if (WIFSIGNALED(status)) {
-        return 128 + WTERMSIG(status);
-    }
-    return status;
-#endif
-}
-
-bool create_canvas_preview(const std::filesystem::path& input,
-                           const std::filesystem::path& output,
-                           int max_width,
-                           int max_height,
-                           std::string& error) {
-    error.clear();
-
-    std::error_code filesystem_error;
-    std::filesystem::create_directories(output.parent_path(), filesystem_error);
-    if (filesystem_error) {
-        error = "Unable to create preview directory: " + filesystem_error.message();
-        return false;
-    }
-
-    const auto command =
-        "python3 -c "
-        "'from PIL import Image, ImageOps; import sys; "
-        "src=sys.argv[1]; dst=sys.argv[2]; max_w=int(sys.argv[3]); max_h=int(sys.argv[4]); "
-        "img=Image.open(src); img=ImageOps.exif_transpose(img).convert(\"RGBA\"); "
-        "resample=Image.Resampling.LANCZOS if hasattr(Image, \"Resampling\") else Image.LANCZOS; "
-        "img.thumbnail((max_w, max_h), resample); "
-        "canvas=Image.new(\"RGBA\", (max_w, max_h), (0, 0, 0, 255)); "
-        "canvas.paste(img, ((max_w - img.width) // 2, (max_h - img.height) // 2)); "
-        "r, g, b, a = canvas.split(); "
-        "bgra = Image.merge(\"RGBA\", (b, g, r, a)); "
-        "open(dst, \"wb\").write(bgra.tobytes())' "
-        + shell_quote(input.string()) +
-        " " + shell_quote(output.string()) +
-        " " + std::to_string(max_width) +
-        " " + std::to_string(max_height);
-
-    const int exit_code = system_exit_code(command);
-    if (exit_code != 0) {
-        error = "Thumbnail generation failed with code " + std::to_string(exit_code);
-        return false;
-    }
-
-    if (!std::filesystem::exists(output, filesystem_error) || filesystem_error) {
-        error = "Thumbnail output was not created";
-        return false;
-    }
-
-    return true;
-}
-
 bool load_canvas_preview(const std::filesystem::path& image_path,
                          const std::filesystem::path& preview_file,
                          int canvas_width,
@@ -182,20 +104,12 @@ bool load_canvas_preview(const std::filesystem::path& image_path,
                          lv_obj_t* canvas,
                          lv_obj_t* hint_label,
                          std::string& error) {
-    if (!create_canvas_preview(image_path, preview_file, canvas_width, canvas_height, error)) {
-        return false;
-    }
-
-    buffer.assign(static_cast<std::size_t>(canvas_width) * static_cast<std::size_t>(canvas_height) * 4U, 0);
-    std::ifstream raw_file(preview_file, std::ios::binary);
-    if (!raw_file) {
-        error = "Unable to open preview buffer";
-        return false;
-    }
-
-    raw_file.read(reinterpret_cast<char*>(buffer.data()), static_cast<std::streamsize>(buffer.size()));
-    if (raw_file.gcount() != static_cast<std::streamsize>(buffer.size())) {
-        error = "Preview buffer size mismatch";
+    if (!app::render_letterboxed_preview(image_path,
+                                         preview_file,
+                                         canvas_width,
+                                         canvas_height,
+                                         buffer,
+                                         error)) {
         return false;
     }
 

@@ -9,7 +9,9 @@
 #include "lvgl.h"
 
 #include <cstdint>
+#include <filesystem>
 #include <string>
+#include <vector>
 
 namespace viewmodel {
 class BaseViewModel;
@@ -39,7 +41,10 @@ public:
 private:
     void build_overlay();
     void activate();
-    void update_overlay_text(const std::string& mode);
+    void collect_slides();
+    bool show_slide_at(std::size_t start_index);
+    void show_placeholder(const std::string& mode, bool no_images);
+    void advance_slide();
     static void timer_cb(lv_timer_t* timer);
     static void overlay_clicked_cb(lv_event_t* event);
     static std::string lowercase(std::string value);
@@ -49,8 +54,13 @@ private:
     const Settings& settings_;
     const Paths& paths_;
     lv_obj_t* overlay_{nullptr};
+    lv_obj_t* image_canvas_{nullptr};
     lv_obj_t* title_label_{nullptr};
     lv_obj_t* hint_label_{nullptr};
+    std::vector<uint8_t> canvas_buffer_;
+    std::vector<std::filesystem::path> slide_paths_;
+    std::size_t slide_index_{0};
+    std::uint32_t next_slide_ms_{0};
     lv_timer_t* timer_{nullptr};
     std::uint32_t last_activity_ms_{0};
     bool active_{false};

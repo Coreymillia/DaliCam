@@ -7,6 +7,7 @@
 #include "screensaver.h"
 
 #include "asset_manager.h"
+#include "image_preview.h"
 #include "logger.h"
 #include "paths.h"
 #include "settings.h"
@@ -14,6 +15,8 @@
 #include <algorithm>
 #include <cctype>
 #include <string>
+#include <system_error>
+#include <utility>
 
 namespace app {
 namespace {
@@ -22,6 +25,11 @@ constexpr std::uint32_t kTimerPeriodMs = 250u;
 constexpr std::uint32_t kDefaultTimeoutSeconds = 60u;
 constexpr std::uint32_t kMinTimeoutSeconds = 30u;
 constexpr std::uint32_t kMaxTimeoutSeconds = 180u;
+constexpr std::uint32_t kSlideIntervalMs = 30000u;
+constexpr int kSlideCanvasWidth = 320;
+constexpr int kSlideCanvasHeight = 170;
+constexpr std::size_t kSlideCanvasBufferSize =
+    static_cast<std::size_t>(kSlideCanvasWidth) * static_cast<std::size_t>(kSlideCanvasHeight) * 4U;
 
 std::uint32_t configured_timeout_ms(const Settings& settings) {
     std::uint32_t seconds = settings.screensaver_idle_seconds;
@@ -29,6 +37,19 @@ std::uint32_t configured_timeout_ms(const Settings& settings) {
         seconds = kDefaultTimeoutSeconds;
     }
     return seconds * 1000u;
+}
+
+std::string lowercase_extension(const std::filesystem::path& path) {
+    std::string extension = path.extension().string();
+    std::transform(extension.begin(), extension.end(), extension.begin(), [](unsigned char ch) {
+        return static_cast<char>(std::tolower(ch));
+    });
+    return extension;
+}
+
+bool is_supported_image(const std::filesystem::path& path) {
+    const auto extension = lowercase_extension(path);
+    return extension == ".jpg" || extension == ".jpeg" || extension == ".png";
 }
 
 } // namespace
@@ -74,6 +95,7 @@ void Screensaver::wake() {
         lv_obj_add_flag(overlay_, LV_OBJ_FLAG_HIDDEN);
     }
     last_activity_ms_ = lv_tick_get();
+    next_slide_ms_ = 0;
     LOG_INFO("screensaver woken");
 }
 
@@ -90,6 +112,20 @@ void Screensaver::build_overlay() {
     lv_obj_set_style_bg_color(overlay_, lv_color_black(), 0);
     lv_obj_set_style_bg_opa(overlay_, LV_OPA_COVER, 0);
     lv_obj_add_event_cb(overlay_, overlay_clicked_cb, LV_EVENT_CLICKED, this);
+
+    canvas_buffer_.assign(kSlideCanvasBufferSize, 0);
+    image_canvas_ = lv_canvas_create(overlay_);
+    lv_obj_set_size(image_canvas_, kSlideCanvasWidth, kSlideCanvasHeight);
+    lv_obj_align(image_canvas_, LV_ALIGN_TOP_LEFT, 0, 0);
+    lv_canvas_set_buffer(image_canvas_,
+                         canvas_buffer_.data(),
+                         kSlideCanvasWidth,
+                         kSlideCanvasHeight,
+                         LV_COLOR_FORMAT_ARGB8888);
+    lv_canvas_fill_bg(image_canvas_, lv_color_black(), LV_OPA_COVER);
+    lv_obj_add_flag(image_canvas_, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(image_canvas_, overlay_clicked_cb, LV_EVENT_CLICKED, this);
+    lv_obj_add_flag(image_canvas_, LV_OBJ_FLAG_HIDDEN);
 
     title_label_ = lv_label_create(overlay_);
     lv_label_set_text(title_label_, "Screensaver");
@@ -108,23 +144,148 @@ void Screensaver::build_overlay() {
     lv_obj_add_flag(overlay_, LV_OBJ_FLAG_HIDDEN);
 }
 
-void Screensaver::update_overlay_text(const std::string& mode) {
-    if (!title_label_ || !hint_label_) {
+void Screensaver::collect_slides() {
+    slide_paths_.clear();
+
+    std::error_code directory_error;
+    const auto directory = paths_.generated_dir();
+    if (!std::filesystem::exists(directory, directory_error) || directory_error) {
         return;
     }
-    if (mode == "ai") {
-        lv_label_set_text(title_label_, "AI Screensaver");
+
+    struct SlideCandidate {
+        std::filesystem::path path;
+        std::filesystem::file_time_type modified_at{};
+    };
+    std::vector<SlideCandidate> candidates;
+
+    for (const auto& entry : std::filesystem::directory_iterator(directory, directory_error)) {
+        if (directory_error) {
+            break;
+        }
+        std::error_code entry_error;
+        if (!entry.is_regular_file(entry_error) || entry_error) {
+            continue;
+        }
+        if (!is_supported_image(entry.path())) {
+            continue;
+        }
+        SlideCandidate candidate;
+        candidate.path = entry.path();
+        candidate.modified_at = entry.last_write_time(entry_error);
+        if (entry_error) {
+            candidate.modified_at = {};
+        }
+        candidates.push_back(std::move(candidate));
     }
-    else if (mode == "camera") {
-        lv_label_set_text(title_label_, "Camera Screensaver");
+
+    std::sort(candidates.begin(), candidates.end(), [](const auto& a, const auto& b) {
+        if (a.modified_at != b.modified_at) {
+            return a.modified_at > b.modified_at;
+        }
+        return a.path.filename().string() < b.path.filename().string();
+    });
+
+    slide_paths_.reserve(candidates.size());
+    for (auto& candidate : candidates) {
+        slide_paths_.push_back(std::move(candidate.path));
     }
-    else if (mode == "mixed") {
-        lv_label_set_text(title_label_, "Mixed Screensaver");
+}
+
+bool Screensaver::show_slide_at(std::size_t start_index) {
+    if (slide_paths_.empty() || !image_canvas_) {
+        next_slide_ms_ = lv_tick_get();
+        return false;
     }
-    else {
-        lv_label_set_text(title_label_, "Screensaver");
+
+    const auto preview_file = paths_.temp_dir() / "screensaver-preview.raw";
+    for (std::size_t attempt = 0; attempt < slide_paths_.size(); ++attempt) {
+        const std::size_t index = (start_index + attempt) % slide_paths_.size();
+        std::vector<uint8_t> rendered;
+        std::string error;
+        if (!render_letterboxed_preview(slide_paths_[index],
+                                        preview_file,
+                                        kSlideCanvasWidth,
+                                        kSlideCanvasHeight,
+                                        rendered,
+                                        error)) {
+            LOG_WARN("screensaver failed to render {}: {}",
+                     slide_paths_[index].string(),
+                     error);
+            continue;
+        }
+
+        if (canvas_buffer_.size() != rendered.size()) {
+            canvas_buffer_.assign(rendered.size(), 0);
+            lv_canvas_set_buffer(image_canvas_,
+                                 canvas_buffer_.data(),
+                                 kSlideCanvasWidth,
+                                 kSlideCanvasHeight,
+                                 LV_COLOR_FORMAT_ARGB8888);
+        }
+        std::copy(rendered.begin(), rendered.end(), canvas_buffer_.begin());
+        slide_index_ = index;
+        next_slide_ms_ = lv_tick_get();
+
+        if (title_label_) {
+            lv_obj_add_flag(title_label_, LV_OBJ_FLAG_HIDDEN);
+        }
+        if (hint_label_) {
+            lv_obj_add_flag(hint_label_, LV_OBJ_FLAG_HIDDEN);
+        }
+        lv_obj_remove_flag(image_canvas_, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_invalidate(image_canvas_);
+        lv_obj_move_foreground(image_canvas_);
+        LOG_INFO("screensaver showing AI image {}/{}: {}",
+                 index + 1,
+                 slide_paths_.size(),
+                 slide_paths_[index].filename().string());
+        return true;
     }
-    lv_label_set_text(hint_label_, "Press any key to wake");
+
+    next_slide_ms_ = lv_tick_get();
+    return false;
+}
+
+void Screensaver::show_placeholder(const std::string& mode, bool no_images) {
+    if (image_canvas_) {
+        lv_obj_add_flag(image_canvas_, LV_OBJ_FLAG_HIDDEN);
+    }
+    if (title_label_) {
+        if (no_images && mode == "ai") {
+            lv_label_set_text(title_label_, "No AI images yet");
+        }
+        else if (mode == "ai") {
+            lv_label_set_text(title_label_, "AI Screensaver");
+        }
+        else if (mode == "camera") {
+            lv_label_set_text(title_label_, "Camera Screensaver");
+        }
+        else if (mode == "mixed") {
+            lv_label_set_text(title_label_, "Mixed Screensaver");
+        }
+        else {
+            lv_label_set_text(title_label_, "Screensaver");
+        }
+        lv_obj_remove_flag(title_label_, LV_OBJ_FLAG_HIDDEN);
+    }
+    if (hint_label_) {
+        lv_label_set_text(hint_label_, "Press any key to wake");
+        lv_obj_remove_flag(hint_label_, LV_OBJ_FLAG_HIDDEN);
+    }
+    lv_obj_move_foreground(title_label_);
+    lv_obj_move_foreground(hint_label_);
+}
+
+void Screensaver::advance_slide() {
+    if (slide_paths_.size() <= 1) {
+        next_slide_ms_ = lv_tick_get();
+        return;
+    }
+    const std::size_t next_index = (slide_index_ + 1) % slide_paths_.size();
+    if (!show_slide_at(next_index)) {
+        show_placeholder("ai", true);
+    }
 }
 
 void Screensaver::activate() {
@@ -138,18 +299,41 @@ void Screensaver::activate() {
     }
 
     build_overlay();
-    update_overlay_text(mode);
+    next_slide_ms_ = lv_tick_get();
+
+    if (mode == "ai") {
+        collect_slides();
+        slide_index_ = 0;
+        if (show_slide_at(0)) {
+            // Image layer is visible and labels are hidden.
+        }
+        else {
+            show_placeholder(mode, true);
+        }
+    }
+    else {
+        show_placeholder(mode, false);
+    }
+
     if (overlay_ && lv_obj_is_valid(overlay_)) {
         lv_obj_move_foreground(overlay_);
         lv_obj_remove_flag(overlay_, LV_OBJ_FLAG_HIDDEN);
     }
     active_ = true;
-    LOG_INFO("screensaver activated mode={}", mode);
+    LOG_INFO("screensaver activated mode={} slides={}", mode, slide_paths_.size());
 }
 
 void Screensaver::timer_cb(lv_timer_t* timer) {
     auto* screensaver = static_cast<Screensaver*>(lv_timer_get_user_data(timer));
-    if (!screensaver || screensaver->active_) {
+    if (!screensaver) {
+        return;
+    }
+
+    if (screensaver->active_) {
+        if (!screensaver->slide_paths_.empty() &&
+            lv_tick_elaps(screensaver->next_slide_ms_) >= kSlideIntervalMs) {
+            screensaver->advance_slide();
+        }
         return;
     }
 
