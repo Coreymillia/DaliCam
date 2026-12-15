@@ -8,10 +8,12 @@
 
 #include "camera_capture.h"
 #include "../app/gemini_client.h"
+#include "../app/listing_client.h"
 #include "../app/openai_client.h"
 #include "../app/prompt_presets.h"
 #include "../app/settings.h"
 #include "../app/sync_state.h"
+#include "listings_store.h"
 
 #include <algorithm>
 #include <array>
@@ -225,6 +227,10 @@ std::string json_escape(std::string_view text) {
     return out.str();
 }
 
+std::string json_error_body(std::string_view message) {
+    return std::string("{\"ok\":false,\"error\":\"") + json_escape(message) + "\"}";
+}
+
 std::string unique_upload_name(std::string_view prefix, std::string_view extension) {
     static std::atomic<std::uint64_t> sequence{0};
     const auto now = std::chrono::system_clock::now();
@@ -263,6 +269,77 @@ std::tm local_tm_from_file_time(std::filesystem::file_time_type time_point) {
     localtime_r(&system_time_t, &local_time);
 #endif
     return local_time;
+}
+
+std::string current_utc_timestamp() {
+    const auto now = std::chrono::system_clock::now();
+    const auto now_time = std::chrono::system_clock::to_time_t(now);
+    std::tm utc_time{};
+#if defined(_WIN32)
+    gmtime_s(&utc_time, &now_time);
+#else
+    gmtime_r(&now_time, &utc_time);
+#endif
+    std::array<char, 32> buffer{};
+    std::strftime(buffer.data(), buffer.size(), "%Y-%m-%dT%H:%M:%SZ", &utc_time);
+    return buffer.data();
+}
+
+std::string build_online_listing_prompt(std::string_view seller_notes,
+                                        std::string_view personality_prompt,
+                                        std::string_view custom_instructions) {
+    const auto clean = [](std::string_view value) {
+        return trim(std::string(value));
+    };
+    const auto seller_notes_clean = clean(seller_notes);
+    const auto personality_prompt_clean = clean(personality_prompt);
+    const auto custom_instructions_clean = clean(custom_instructions);
+
+    std::vector<std::string> sections = {
+        "You are writing a copy-ready eBay listing from one uploaded image.",
+        "Use the image as the primary source and the seller notes as supporting context.",
+        "Write in first person when it fits the item, especially for hand-engraved coins.",
+        "Keep the tone warm, confident, and lightly lively.",
+        "Light emojis are okay when they fit naturally, but do not overuse them.",
+        "Do not ask what you see. If something is uncertain, say 'appears to be' or keep it general.",
+        "Keep the listing practical, honest, and easy to paste into eBay.",
+        "Never invent a year, mint mark, denomination, or price.",
+        "If the year is not clearly visible or not supplied, say so instead of guessing.",
+        "If a price is not supplied, do not suggest one.",
+        "Shipping / notes should sound natural and concise.",
+        "- All orders include free shipping.",
+        "- I usually ship in a regular envelope.",
+        "- Auctions under $20 go out with eBay Standard Delivery for letters.",
+        "- Auctions over $20 are sent in a stamped letter with Lettertrack Pro for tracking.",
+        "- Orders with more than 6 coins ship USPS First Class Ground.",
+        "- Lettertrack Pro tracking numbers do not open on eBay.",
+        "Output only these sections in this order, using markdown-style headings and short readable paragraphs:",
+        "1. Title",
+        "2. Listing description",
+        "3. What is included",
+        "4. Shipping / notes",
+        "5. Suggested search keywords",
+    };
+    if (!custom_instructions_clean.empty()) {
+        sections.push_back("Custom listing instructions:");
+        sections.push_back(custom_instructions_clean);
+    }
+    if (!personality_prompt_clean.empty()) {
+        sections.push_back("Personality prompt:");
+        sections.push_back(personality_prompt_clean);
+    }
+    sections.push_back("Seller notes:");
+    sections.push_back(seller_notes_clean.empty() ? "None provided." : seller_notes_clean);
+    sections.push_back("Write the final eBay listing now.");
+
+    std::string combined;
+    for (const auto& section : sections) {
+        if (!combined.empty()) {
+            combined.append("\n\n");
+        }
+        combined.append(section);
+    }
+    return combined;
 }
 
 std::string format_day_label(std::filesystem::file_time_type time_point) {
@@ -408,6 +485,7 @@ ImageViewerServer::ImageViewerServer(std::filesystem::path camera_dir,
       uploads_dir_(std::move(uploads_dir)),
       settings_path_(std::move(settings_path)),
       state_path_(std::move(state_path)),
+      listings_dir_(platform::listings::root_from_settings_path(settings_path_)),
       port_(port) {
 }
 
@@ -665,6 +743,284 @@ bool ImageViewerServer::handle_client(int client_fd) const {
         (void) app::load_sync_state(state_path_, state, state_error);
         const auto body = build_state_json(state, current_image_from_state());
         return send_text(client_fd, 200, "OK", "application/json", body);
+    }
+
+    if (request.method == "GET" && path == "/listings") {
+        return send_text(client_fd, 200, "OK", "text/html; charset=utf-8", build_listings_page());
+    }
+
+    if (request.method == "GET" && path == "/api/listings/state") {
+        return send_text(client_fd, 200, "OK", "application/json", build_listings_state_json());
+    }
+
+    if (request.method == "GET" && path == "/api/listings/image") {
+        std::string state_error;
+        const auto state = platform::listings::load_state(listings_dir_, state_error);
+        const auto image_path = state.active_image_filename.empty()
+                                    ? std::filesystem::path()
+                                    : platform::listings::uploads_dir(listings_dir_) / state.active_image_filename;
+        std::error_code filesystem_error;
+        if (image_path.empty() || !std::filesystem::is_regular_file(image_path, filesystem_error) || filesystem_error) {
+            return send_text(client_fd,
+                             404,
+                             "Not Found",
+                             "application/json",
+                             json_error_body("No active listing image is available."));
+        }
+        std::string file_error;
+        return send_file(client_fd, image_path, content_type_for_path(image_path), file_error);
+    }
+
+    if (request.method == "POST" && path == "/api/listings/upload") {
+        const auto content_type = header_value(request, "Content-Type").value_or("");
+        const auto filename = header_value(request, "X-Filename").value_or("");
+        const auto extension = upload_extension(content_type, filename);
+        if (extension.empty()) {
+            return send_text(client_fd,
+                             415,
+                             "Unsupported Media Type",
+                             "application/json",
+                             json_error_body("Please upload a PNG or JPEG image."));
+        }
+        if (request.body.empty()) {
+            return send_text(client_fd, 400, "Bad Request", "application/json", json_error_body("Image upload is empty."));
+        }
+
+        std::string store_error;
+        if (!platform::listings::ensure_directories(listings_dir_, store_error)) {
+            return send_text(client_fd, 500, "Internal Server Error", "application/json", json_error_body(store_error));
+        }
+
+        const auto upload_path = platform::listings::uploads_dir(listings_dir_) /
+                                 unique_upload_name("listing", extension);
+        std::ofstream file(upload_path, std::ios::binary);
+        if (!file) {
+            return send_text(client_fd, 500, "Internal Server Error", "application/json",
+                             json_error_body("Unable to create listing upload file"));
+        }
+        file.write(request.body.data(), static_cast<std::streamsize>(request.body.size()));
+        if (!file) {
+            return send_text(client_fd, 500, "Internal Server Error", "application/json",
+                             json_error_body("Unable to write listing upload file"));
+        }
+        file.close();
+
+        auto state = platform::listings::load_state(listings_dir_, store_error);
+        state.active_image_filename = upload_path.filename().string();
+        state.active_image_original_name = filename.empty() ? upload_path.filename().string() : filename;
+        state.active_image_mime_type = content_type.empty()
+                                           ? (extension == ".png" ? "image/png" : "image/jpeg")
+                                           : content_type;
+        state.active_image_created_at = current_utc_timestamp();
+        if (!platform::listings::save_state(listings_dir_, state, store_error)) {
+            return send_text(client_fd, 500, "Internal Server Error", "application/json", json_error_body(store_error));
+        }
+        return send_text(client_fd, 200, "OK", "application/json", build_listings_state_json());
+    }
+
+    if (request.method == "POST" && path == "/api/listings/active-image") {
+        const auto fields = parse_urlencoded_form(request.body);
+        const auto action_it = fields.find("action");
+        const auto action = action_it != fields.end() ? lowercase(trim(action_it->second)) : std::string();
+        if (action == "clear") {
+            std::string store_error;
+            auto state = platform::listings::load_state(listings_dir_, store_error);
+            state.active_image_filename.clear();
+            state.active_image_original_name.clear();
+            state.active_image_mime_type.clear();
+            state.active_image_created_at.clear();
+            if (!platform::listings::save_state(listings_dir_, state, store_error)) {
+                return send_text(client_fd, 500, "Internal Server Error", "application/json", json_error_body(store_error));
+            }
+        }
+        return send_text(client_fd, 200, "OK", "application/json", build_listings_state_json());
+    }
+
+    if (request.method == "POST" && path == "/api/listings/personalities") {
+        const auto fields = parse_urlencoded_form(request.body);
+        const auto field = [&](std::string_view name) -> std::string {
+            const auto it = fields.find(std::string(name));
+            return it == fields.end() ? std::string() : it->second;
+        };
+        const auto action = lowercase(trim(field("action")));
+        std::string store_error;
+        auto personalities = platform::listings::load_personalities(listings_dir_, store_error);
+        if (!store_error.empty()) {
+            return send_text(client_fd, 500, "Internal Server Error", "application/json", json_error_body(store_error));
+        }
+        auto state = platform::listings::load_state(listings_dir_, store_error);
+
+        if (action == "select") {
+            const auto id = trim(field("id"));
+            const auto found = std::any_of(personalities.begin(), personalities.end(), [&](const auto& personality) {
+                return personality.id == id;
+            });
+            if (!found) {
+                return send_text(client_fd, 400, "Bad Request", "application/json",
+                                 json_error_body("Listing personality not found."));
+            }
+            state.selected_personality_id = id;
+        }
+        else if (action == "create" || action == "update") {
+            const auto name = trim(field("name"));
+            const auto prompt = trim(field("prompt"));
+            if (name.empty()) {
+                return send_text(client_fd, 400, "Bad Request", "application/json",
+                                 json_error_body("Personality name is required."));
+            }
+            if (prompt.empty()) {
+                return send_text(client_fd, 400, "Bad Request", "application/json",
+                                 json_error_body("Personality prompt is required."));
+            }
+            if (action == "create") {
+                platform::listings::Personality personality;
+                personality.id = unique_upload_name("p", "");
+                personality.name = name;
+                personality.prompt = prompt;
+                personalities.push_back(personality);
+                state.selected_personality_id = personality.id;
+            }
+            else {
+                const auto id = trim(field("id"));
+                auto it = std::find_if(personalities.begin(), personalities.end(), [&](const auto& personality) {
+                    return personality.id == id;
+                });
+                if (it == personalities.end()) {
+                    return send_text(client_fd, 404, "Not Found", "application/json",
+                                     json_error_body("Listing personality not found."));
+                }
+                it->name = name;
+                it->prompt = prompt;
+                state.selected_personality_id = it->id;
+            }
+        }
+        else if (action == "delete") {
+            const auto id = trim(field("id"));
+            if (personalities.size() <= 1) {
+                return send_text(client_fd, 400, "Bad Request", "application/json",
+                                 json_error_body("Keep at least one listing personality."));
+            }
+            const auto before = personalities.size();
+            personalities.erase(
+                std::remove_if(personalities.begin(), personalities.end(), [&](const auto& personality) {
+                    return personality.id == id;
+                }),
+                personalities.end());
+            if (personalities.size() == before) {
+                return send_text(client_fd, 404, "Not Found", "application/json",
+                                 json_error_body("Listing personality not found."));
+            }
+            if (state.selected_personality_id == id) {
+                state.selected_personality_id = personalities.empty() ? std::string() : personalities.front().id;
+            }
+        }
+        else {
+            return send_text(client_fd, 400, "Bad Request", "application/json",
+                             json_error_body("Unsupported listing personality action."));
+        }
+
+        if (!platform::listings::save_personalities(listings_dir_, personalities, store_error)) {
+            return send_text(client_fd, 500, "Internal Server Error", "application/json", json_error_body(store_error));
+        }
+        if (!platform::listings::save_state(listings_dir_, state, store_error)) {
+            return send_text(client_fd, 500, "Internal Server Error", "application/json", json_error_body(store_error));
+        }
+        return send_text(client_fd, 200, "OK", "application/json", build_listings_state_json());
+    }
+
+    if (request.method == "POST" && path == "/api/listings/custom-instructions") {
+        const auto fields = parse_urlencoded_form(request.body);
+        std::string store_error;
+        auto state = platform::listings::load_state(listings_dir_, store_error);
+        const auto it = fields.find("instructions");
+        state.custom_instructions = it == fields.end() ? std::string() : it->second;
+        if (!platform::listings::save_state(listings_dir_, state, store_error)) {
+            return send_text(client_fd, 500, "Internal Server Error", "application/json", json_error_body(store_error));
+        }
+        return send_text(client_fd, 200, "OK", "application/json", build_listings_state_json());
+    }
+
+    if (request.method == "POST" && path == "/api/listings/generate") {
+        const auto fields = parse_urlencoded_form(request.body);
+        const auto field = [&](std::string_view name) -> std::string {
+            const auto it = fields.find(std::string(name));
+            return it == fields.end() ? std::string() : it->second;
+        };
+        std::string store_error;
+        auto state = platform::listings::load_state(listings_dir_, store_error);
+        if (state.active_image_filename.empty()) {
+            return send_text(client_fd, 400, "Bad Request", "application/json",
+                             json_error_body("Upload an item image first."));
+        }
+        const auto image_path = platform::listings::uploads_dir(listings_dir_) / state.active_image_filename;
+        std::error_code filesystem_error;
+        if (!std::filesystem::is_regular_file(image_path, filesystem_error) || filesystem_error) {
+            return send_text(client_fd, 400, "Bad Request", "application/json",
+                             json_error_body("Uploaded item image is missing. Upload it again."));
+        }
+
+        auto personalities = platform::listings::load_personalities(listings_dir_, store_error);
+        if (personalities.empty()) {
+            return send_text(client_fd, 400, "Bad Request", "application/json",
+                             json_error_body("Create a listing personality first."));
+        }
+        auto requested_id = trim(field("personality_id"));
+        if (requested_id.empty()) {
+            requested_id = state.selected_personality_id;
+        }
+        auto personality_it = std::find_if(personalities.begin(), personalities.end(), [&](const auto& personality) {
+            return personality.id == requested_id;
+        });
+        if (personality_it == personalities.end()) {
+            personality_it = personalities.begin();
+        }
+
+        const auto seller_notes = field("seller_notes");
+        const auto custom_instructions = fields.find("custom_instructions") != fields.end()
+                                             ? field("custom_instructions")
+                                             : state.custom_instructions;
+        const auto settings = load_settings_snapshot();
+        const auto provider = app::Settings::provider_from_setting(settings.generation_provider);
+        const auto provider_name = std::string(app::provider_label(provider));
+        const auto& api_key = provider == app::GenerationProvider::OpenAI ? settings.openai_api_key
+                                                                          : settings.gemini_api_key;
+        const auto& model = provider == app::GenerationProvider::OpenAI ? settings.openai_model
+                                                                        : settings.gemini_model;
+        if (api_key.empty()) {
+            return send_text(client_fd, 400, "Bad Request", "application/json",
+                             json_error_body("Set the " + provider_name + " API key in DaliCam settings first."));
+        }
+
+        const auto prompt = build_online_listing_prompt(seller_notes, personality_it->prompt, custom_instructions);
+        const auto temp_dir = std::filesystem::temp_directory_path() / "dalicam-webui";
+        std::filesystem::create_directories(temp_dir, filesystem_error);
+        if (filesystem_error) {
+            return send_text(client_fd, 500, "Internal Server Error", "application/json",
+                             json_error_body("Unable to create temporary directory."));
+        }
+
+        const auto result = app::generate_listing_request(provider,
+                                                          api_key,
+                                                          model,
+                                                          prompt,
+                                                          image_path,
+                                                          temp_dir);
+        if (!result.ok) {
+            return send_text(client_fd,
+                             502,
+                             "Bad Gateway",
+                             "application/json",
+                             json_error_body(result.message.empty() ? "The listing request did not complete." : result.message));
+        }
+
+        state.last_draft = result.listing_text;
+        state.last_draft_at = current_utc_timestamp();
+        state.last_draft_personality_id = personality_it->id;
+        state.last_draft_seller_notes = seller_notes;
+        if (!platform::listings::save_state(listings_dir_, state, store_error)) {
+            return send_text(client_fd, 500, "Internal Server Error", "application/json", json_error_body(store_error));
+        }
+        return send_text(client_fd, 200, "OK", "application/json", build_listings_state_json());
     }
 
     if (request.method == "POST" && path == "/upload") {
@@ -1575,6 +1931,78 @@ std::string ImageViewerServer::build_state_json(const app::SyncState& state,
     return out.str();
 }
 
+std::string ImageViewerServer::build_listings_state_json() const {
+    std::string error;
+    auto personalities = platform::listings::load_personalities(listings_dir_, error);
+    const auto state = platform::listings::load_state(listings_dir_, error);
+    const auto settings = load_settings_snapshot();
+    const auto provider = app::Settings::provider_from_setting(settings.generation_provider);
+    const auto provider_value = std::string(app::provider_to_string(provider));
+    const auto provider_name = std::string(app::provider_label(provider));
+    const auto& model = provider == app::GenerationProvider::OpenAI ? settings.openai_model
+                                                                    : settings.gemini_model;
+
+    std::string selected_id = state.selected_personality_id;
+    const auto has_selected = [&](const std::string& id) {
+        return std::any_of(personalities.begin(), personalities.end(), [&](const auto& personality) {
+            return personality.id == id;
+        });
+    };
+    if (selected_id.empty() || !has_selected(selected_id)) {
+        selected_id = personalities.empty() ? std::string() : personalities.front().id;
+    }
+
+    std::error_code filesystem_error;
+    const auto active_path = state.active_image_filename.empty()
+                                 ? std::filesystem::path()
+                                 : platform::listings::uploads_dir(listings_dir_) / state.active_image_filename;
+    const bool has_active_image = !active_path.empty() &&
+                                  std::filesystem::is_regular_file(active_path, filesystem_error) &&
+                                  !filesystem_error;
+    const auto rev = std::to_string(
+        std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::system_clock::now().time_since_epoch()).count());
+
+    std::ostringstream out;
+    out << "{\"ok\":true"
+        << ",\"provider\":\"" << json_escape(provider_name) << "\""
+        << ",\"provider_id\":\"" << json_escape(provider_value) << "\""
+        << ",\"model\":\"" << json_escape(model) << "\""
+        << ",\"selectedPersonalityId\":\"" << json_escape(selected_id) << "\""
+        << ",\"customInstructions\":\"" << json_escape(state.custom_instructions) << "\""
+        << ",\"personalities\":[";
+    for (std::size_t index = 0; index < personalities.size(); ++index) {
+        if (index > 0) {
+            out << ',';
+        }
+        out << "{\"id\":\"" << json_escape(personalities[index].id) << "\""
+            << ",\"name\":\"" << json_escape(personalities[index].name) << "\""
+            << ",\"prompt\":\"" << json_escape(personalities[index].prompt) << "\"}";
+    }
+    out << "],\"activeImage\":";
+    if (has_active_image) {
+        out << "{\"filename\":\"" << json_escape(state.active_image_filename) << "\""
+            << ",\"originalFilename\":\"" << json_escape(state.active_image_original_name) << "\""
+            << ",\"createdAt\":\"" << json_escape(state.active_image_created_at) << "\""
+            << ",\"imageUrl\":\"/api/listings/image?rev=" << rev << "\"}";
+    }
+    else {
+        out << "null";
+    }
+    out << ",\"draft\":";
+    if (state.last_draft.empty()) {
+        out << "null";
+    }
+    else {
+        out << "{\"text\":\"" << json_escape(state.last_draft) << "\""
+            << ",\"createdAt\":\"" << json_escape(state.last_draft_at) << "\""
+            << ",\"personalityId\":\"" << json_escape(state.last_draft_personality_id) << "\""
+            << ",\"sellerNotes\":\"" << json_escape(state.last_draft_seller_notes) << "\"}";
+    }
+    out << "}";
+    return out.str();
+}
+
 std::string ImageViewerServer::build_settings_page(const app::Settings& settings,
                                                    const std::optional<LatestImage>& latest,
                                                    std::optional<std::string> message) const {
@@ -1614,7 +2042,8 @@ std::string ImageViewerServer::build_settings_page(const app::Settings& settings
          << ".side-column{display:grid;gap:14px;}"
          << ".section-title{display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin-bottom:10px;}"
          << "</style></head><body>"
-         << "<header><h1>DaliCam Home</h1><div class=\"small\">Latest photo, uploads, and settings for the main app.</div></header>"
+         << "<header><div><h1>DaliCam Home</h1><div class=\"small\">Latest photo, uploads, and settings for the main app.</div></div>"
+         << "<div class=\"actions\" style=\"margin-top:0\"><a class=\"button\" href=\"/listings\">Online Listings</a></div></header>"
          << "<main>";
 
     if (message) {
@@ -1773,10 +2202,446 @@ std::string ImageViewerServer::build_settings_page(const app::Settings& settings
          << "<a class=\"button\" href=\"/camera\">Open camera gallery</a>"
          << "<a class=\"button\" href=\"/generated\">Open generated gallery</a>"
          << "<a class=\"button\" href=\"/uploads\">Open uploads gallery</a>"
+         << "<a class=\"button\" href=\"/listings\">Open Online Listings</a>"
          << "</div></form></div>"
          << "</main></body></html>";
 
     return html.str();
+}
+
+std::string ImageViewerServer::build_listings_page() const {
+    return R"HTML(<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Online Listings - DaliCam</title>
+<style>
+:root{color-scheme:dark;}
+*{box-sizing:border-box;}
+body{margin:0;font-family:system-ui,-apple-system,BlinkMacSystemFont,Segoe UI,sans-serif;background:#101010;color:#eee;}
+a{color:#9fd3ff;text-decoration:none;}
+header{display:flex;flex-wrap:wrap;gap:12px;justify-content:space-between;align-items:center;padding:14px 18px;background:#181818;border-bottom:1px solid #333;}
+header h1{margin:0;font-size:1.35rem;}
+header .sub{color:#bbb;font-size:.9rem;margin-top:3px;}
+main{padding:14px;max-width:1120px;margin:0 auto;display:grid;gap:14px;}
+.card{background:#151515;border:1px solid #2f2f2f;border-radius:10px;padding:14px;min-width:0;}
+.top-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:14px;align-items:start;}
+@media(max-width:820px){.top-grid{grid-template-columns:1fr;}}
+.section-title{display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin-bottom:10px;}
+.section-title strong{font-size:1rem;}
+.small,.muted{color:#b8b8b8;font-size:.9rem;}
+.actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:10px;}
+button,a.button{border:none;border-radius:8px;padding:9px 13px;font:inherit;cursor:pointer;display:inline-block;text-decoration:none;}
+button{background:#2d7dff;color:#fff;}
+button.secondary,a.button{background:#2a2a2a;color:#fff;}
+button.danger{background:#b83b3b;color:#fff;}
+button:disabled{opacity:.55;cursor:wait;}
+input,select,textarea{width:100%;background:#0d0d0d;color:#eee;border:1px solid #444;border-radius:8px;padding:9px;font:inherit;}
+textarea{min-height:84px;resize:vertical;}
+label{display:block;font-weight:600;margin-bottom:5px;font-size:.92rem;}
+.field{margin-top:10px;}
+.preview-box{margin-top:10px;border:1px solid #2b2b2b;border-radius:8px;background:#0a0a0a;min-height:130px;display:flex;align-items:center;justify-content:center;overflow:hidden;}
+.preview-box img{display:block;max-width:100%;max-height:210px;object-fit:contain;}
+.preview-empty{padding:24px 12px;color:#aaa;font-size:.9rem;}
+.meta{margin-top:8px;color:#bbb;font-size:.88rem;word-break:break-word;}
+.status{min-height:1.2em;margin-top:8px;color:#9fd3ff;font-size:.9rem;}
+.status.error{color:#ff8a8a;}
+.prompt-editor,.custom-panel{margin-top:12px;border-top:1px solid #2b2b2b;padding-top:12px;}
+details summary{cursor:pointer;font-weight:600;color:#ddd;}
+.output{white-space:pre-wrap;background:#0b0b0b;border:1px solid #2b2b2b;border-radius:8px;padding:12px;min-height:120px;line-height:1.45;margin:10px 0 0;overflow-wrap:anywhere;}
+#requestBox{min-height:96px;}
+.link-button{background:#2a2a2a;color:#fff;border-radius:8px;padding:9px 13px;display:inline-block;}
+</style></head>
+<body>
+<header>
+  <div><h1>Online Listings</h1><div class="sub">Upload an item image and let DaliCam write a ready-to-post listing with your selected AI provider and model.</div></div>
+  <div class="actions" style="margin-top:0"><a class="button" href="/">Back to DaliCam Home</a></div>
+</header>
+<main>
+  <div class="top-grid">
+    <section class="card">
+      <div class="section-title"><strong>1. Upload item image</strong><span id="providerNote" class="small"></span></div>
+      <input id="listingFile" type="file" accept="image/png,image/jpeg">
+      <div class="actions">
+        <button id="uploadBtn" type="button">Upload Image</button>
+        <button id="clearImageBtn" class="secondary" type="button">Clear Image</button>
+      </div>
+      <div class="preview-box">
+        <img id="previewImage" alt="Uploaded item image" hidden>
+        <div id="previewEmpty" class="preview-empty">No image uploaded yet.</div>
+      </div>
+      <div id="imageMeta" class="meta">Upload an image to begin.</div>
+      <div id="uploadStatus" class="status"></div>
+    </section>
+
+    <section class="card">
+      <div class="section-title"><strong>2. Listing style</strong><span class="small">Reusable personalities</span></div>
+      <label for="personalitySelect">Saved listing personalities</label>
+      <select id="personalitySelect"></select>
+      <div class="actions">
+        <button id="editPersonalityBtn" class="secondary" type="button">Edit Selected</button>
+        <button id="newPersonalityBtn" class="secondary" type="button">New Personality</button>
+        <button id="savePersonalityBtn" type="button">Save Personality</button>
+        <button id="deletePersonalityBtn" class="danger" type="button">Delete</button>
+      </div>
+      <div id="personalityStatus" class="status"></div>
+      <div id="personalityEditor" class="prompt-editor" hidden>
+        <label for="personalityName">Personality name</label>
+        <input id="personalityName" type="text" placeholder="e.g. Online Listing - Standard" autocomplete="off">
+        <div class="field">
+          <label for="personalityPrompt">Prompt text</label>
+          <textarea id="personalityPrompt" rows="9" placeholder="Write the listing personality prompt here."></textarea>
+        </div>
+        <div class="actions">
+          <button id="closePersonalityEditorBtn" class="secondary" type="button">Done</button>
+        </div>
+      </div>
+
+      <details class="custom-panel">
+        <summary>Custom listing instructions</summary>
+        <div class="small" style="margin-top:8px">Optional extra rules appended to every listing request.</div>
+        <textarea id="customInstructions" class="field" rows="5" placeholder="Example: never invent years or prices; if the year is not visible, say 'Year: not visible'."></textarea>
+        <div class="actions">
+          <button id="saveInstructionsBtn" class="secondary" type="button">Save Instructions</button>
+          <button id="clearInstructionsBtn" class="secondary" type="button">Clear</button>
+          <button id="loadInstructionsTemplateBtn" class="secondary" type="button">Load Starter Template</button>
+        </div>
+        <div id="instructionsStatus" class="status"></div>
+      </details>
+    </section>
+  </div>
+
+  <section class="card">
+    <div class="section-title"><strong>3. Request</strong><span class="small">Always generates a listing</span></div>
+    <label for="requestBox">Tell me what you want</label>
+    <textarea id="requestBox" rows="3" placeholder="Example listing request: write a first-person listing for this engraved coin and keep the shipping copy natural."></textarea>
+    <div class="actions">
+      <button id="runRequestBtn" type="button">Run Request</button>
+      <button id="clearRequestBtn" class="secondary" type="button">Clear</button>
+    </div>
+    <div id="requestStatus" class="status">Ready.</div>
+  </section>
+
+  <section class="card">
+    <div class="section-title"><strong>4. Listing output</strong><span class="small">Copy-ready draft</span></div>
+    <div class="actions" style="margin-top:0">
+      <button id="copyBtn" class="secondary" type="button">Copy Listing</button>
+      <button id="downloadBtn" class="secondary" type="button">Download Draft</button>
+    </div>
+    <pre id="listingOutput" class="output">Upload an image and run a request to see your listing here.</pre>
+    <div id="outputStatus" class="status">Ready.</div>
+  </section>
+</main>
+<script>
+const CUSTOM_INSTRUCTIONS_TEMPLATE = `You are writing an eBay listing in first person, as if I am the hand engraver or seller.
+
+Voice:
+- Write in first person.
+- If the item is a hand-engraved coin, speak as the engraver: use phrases like "I engraved", "I added", and "I wanted to".
+- If it is not clearly hand-engraved, keep the first-person seller voice but do not claim engraving.
+- Keep the tone warm, confident, and lightly lively.
+- Light, relatable emojis like 🙂 ✨ or 🔥 are okay when they fit naturally, but do not overuse them.
+
+Coin-safe rules:
+- Do not invent the year, price, mint mark, denomination, weight, grade, authenticity, or country.
+- Do not assume it is a nickel.
+- If the year is not visible or not supplied, write "Year: not visible".
+- If a price is not supplied, do not make one up.
+- If a detail is uncertain, say "appears to be" or leave it out.
+- If the coin type is unclear, say coin / coin-like item instead of guessing.
+- Use the seller notes as supporting context, not a replacement for the image.
+
+Shipping / notes should sound natural and concise.
+- All orders include free shipping.
+- I usually ship in a regular envelope.
+- Auctions under $20 go out with eBay Standard Delivery for letters.
+- Auctions over $20 are sent in a stamped letter with Lettertrack Pro for tracking.
+- Orders with more than 6 coins ship USPS First Class Ground.
+- Lettertrack Pro tracking numbers do not open on eBay.
+
+Supported items:
+- buffalo nickels
+- Indian head pennies
+- Lincoln pennies
+- Liberty V nickels
+- Jefferson nickels
+- Ike dollars
+- foreign coins
+
+Structure:
+- Keep the output copy-ready for eBay.
+- Use clear headings and short sections.
+- Include only facts that are visible or supplied.
+- If the item is a hand-engraved coin, keep the writing in the engraver's voice.
+- If it is a normal coin, keep the writing first-person but factual.
+
+Goal:
+- Help me create a listing that is accurate, flexible, and easy to edit later.`;
+
+const REQUEST_STORAGE_KEY = 'dalicam-listings-request';
+let state = null;
+let editingExisting = true;
+let editingId = '';
+let busy = false;
+const $ = (id) => document.getElementById(id);
+
+function setStatus(id, message, isError = false) {
+  const el = $(id);
+  if (!el) return;
+  el.textContent = message || '';
+  el.classList.toggle('error', isError);
+}
+
+function getSelectedPersonality() {
+  if (!state || !Array.isArray(state.personalities)) return null;
+  return state.personalities.find(p => p.id === (state.selectedPersonalityId || '')) || state.personalities[0] || null;
+}
+
+function renderPersonalities() {
+  const select = $('personalitySelect');
+  if (!select || !state) return;
+  select.innerHTML = '';
+  const list = Array.isArray(state.personalities) ? state.personalities : [];
+  if (!list.length) {
+    const opt = document.createElement('option');
+    opt.value = '';
+    opt.textContent = 'No personalities yet';
+    select.appendChild(opt);
+    select.disabled = true;
+  } else {
+    select.disabled = false;
+    for (const p of list) {
+      const opt = document.createElement('option');
+      opt.value = p.id;
+      opt.textContent = p.name;
+      select.appendChild(opt);
+    }
+    select.value = state.selectedPersonalityId || list[0].id;
+  }
+  const del = $('deletePersonalityBtn');
+  if (del) del.disabled = list.length <= 1;
+}
+
+function renderPersonalityEditor(p, isNew = false) {
+  editingExisting = !isNew;
+  editingId = isNew ? '' : (p?.id || '');
+  $('personalityName').value = p?.name || '';
+  $('personalityPrompt').value = p?.prompt || '';
+  $('personalityEditor').hidden = false;
+  $('personalityName').focus();
+}
+
+function applyState(next) {
+  state = next || {};
+  const pn = $('providerNote');
+  if (pn) pn.textContent = state.provider ? ('Using ' + state.provider + ' • ' + (state.model || 'model from settings')) : '';
+  const wasEditingInstructions = document.activeElement === $('customInstructions');
+  const custom = $('customInstructions');
+  if (custom && !wasEditingInstructions) {
+    custom.value = state.customInstructions || '';
+  }
+  renderPersonalities();
+  const img = $('previewImage');
+  const empty = $('previewEmpty');
+  const meta = $('imageMeta');
+  if (state.activeImage && state.activeImage.imageUrl) {
+    img.src = state.activeImage.imageUrl;
+    img.hidden = false;
+    if (empty) empty.hidden = true;
+    if (meta) meta.textContent = (state.activeImage.originalFilename || 'Uploaded image') + (state.activeImage.createdAt ? ' • ' + state.activeImage.createdAt : '');
+  } else {
+    img.hidden = true;
+    img.removeAttribute('src');
+    if (empty) empty.hidden = false;
+    if (meta) meta.textContent = 'Upload an image to begin.';
+  }
+  if (state.draft && state.draft.text) {
+    $('listingOutput').textContent = state.draft.text;
+    setStatus('outputStatus', state.draft.createdAt ? ('Draft ready from ' + state.draft.createdAt + '.') : 'Draft ready.');
+  } else {
+    $('listingOutput').textContent = 'Upload an image and run a request to see your listing here.';
+    setStatus('outputStatus', 'Ready.');
+  }
+}
+
+async function api(url, options) {
+  const response = await fetch(url, options);
+  let payload = {};
+  try { payload = await response.json(); } catch (_error) {}
+  if (!response.ok || payload.ok === false) {
+    throw new Error(payload.error || ('Request failed (' + response.status + ').'));
+  }
+  return payload;
+}
+
+async function loadState() {
+  try {
+    const payload = await api('/api/listings/state', { cache: 'no-store' });
+    applyState(payload);
+  } catch (error) {
+    setStatus('personalityStatus', error instanceof Error ? error.message : 'Failed to load listings state.', true);
+  }
+}
+
+async function postForm(url, fields) {
+  const body = new URLSearchParams();
+  for (const [key, value] of Object.entries(fields)) body.set(key, value == null ? '' : String(value));
+  return api(url, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body });
+}
+
+async function uploadFile(file) {
+  if (!file) { setStatus('uploadStatus', 'Choose an image first.', true); return; }
+  setStatus('uploadStatus', 'Uploading ' + file.name + '…');
+  try {
+    const payload = await api('/api/listings/upload', {
+      method: 'POST',
+      headers: { 'Content-Type': file.type || 'application/octet-stream', 'X-Filename': file.name || 'upload' },
+      body: file,
+    });
+    applyState(payload);
+    setStatus('uploadStatus', 'Uploaded ' + file.name + '.');
+  } catch (error) {
+    setStatus('uploadStatus', error instanceof Error ? error.message : 'Upload failed.', true);
+  }
+}
+
+async function runRequest() {
+  if (busy) return;
+  if (!state || !state.activeImage) { setStatus('requestStatus', 'Upload an item image first.', true); return; }
+  const personality = getSelectedPersonality();
+  if (!personality) { setStatus('requestStatus', 'Select or create a listing personality first.', true); return; }
+  const requestText = $('requestBox').value.trim();
+  localStorage.setItem(REQUEST_STORAGE_KEY, requestText);
+  busy = true;
+  $('runRequestBtn').disabled = true;
+  $('runRequestBtn').textContent = 'Working…';
+  setStatus('requestStatus', 'Generating listing with ' + (state.provider || 'AI') + '…');
+  setStatus('outputStatus', 'Working…');
+  try {
+    const payload = await postForm('/api/listings/generate', {
+      seller_notes: requestText,
+      personality_id: personality.id,
+      custom_instructions: $('customInstructions').value || '',
+    });
+    applyState(payload);
+    setStatus('requestStatus', 'Listing generated.');
+    setStatus('outputStatus', 'Listing generated.');
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Listing generation failed.';
+    setStatus('requestStatus', message, true);
+    setStatus('outputStatus', message, true);
+  } finally {
+    busy = false;
+    $('runRequestBtn').disabled = false;
+    $('runRequestBtn').textContent = 'Run Request';
+  }
+}
+
+async function copyListing() {
+  const text = ($('listingOutput').textContent || '').trim();
+  if (!text) { setStatus('outputStatus', 'Nothing to copy yet.', true); return; }
+  try {
+    if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(text);
+    else {
+      const t = document.createElement('textarea');
+      t.value = text; t.style.position = 'fixed'; t.style.left = '-9999px';
+      document.body.appendChild(t); t.select(); document.execCommand('copy'); t.remove();
+    }
+    setStatus('outputStatus', 'Listing copied to clipboard.');
+  } catch (_error) { setStatus('outputStatus', 'Copy failed. Select the text manually.', true); }
+}
+
+function downloadListing() {
+  const text = ($('listingOutput').textContent || '').trim();
+  if (!text) { setStatus('outputStatus', 'Nothing to download yet.', true); return; }
+  const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url; a.download = 'online-listing-' + Date.now() + '.md';
+  document.body.appendChild(a); a.click(); a.remove();
+  URL.revokeObjectURL(url);
+  setStatus('outputStatus', 'Listing downloaded.');
+}
+
+$('uploadBtn')?.addEventListener('click', () => $('listingFile').click());
+$('listingFile')?.addEventListener('change', () => {
+  const file = $('listingFile').files?.[0];
+  if (!file) return;
+  uploadFile(file).finally(() => { $('listingFile').value = ''; });
+});
+$('clearImageBtn')?.addEventListener('click', async () => {
+  try { applyState(await postForm('/api/listings/active-image', { action: 'clear' })); setStatus('uploadStatus', 'Active image cleared.'); }
+  catch (error) { setStatus('uploadStatus', error instanceof Error ? error.message : 'Failed to clear image.', true); }
+});
+$('personalitySelect')?.addEventListener('change', async () => {
+  const id = $('personalitySelect').value;
+  if (!id) return;
+  try { applyState(await postForm('/api/listings/personalities', { action: 'select', id })); setStatus('personalityStatus', 'Personality selected.'); }
+  catch (error) { setStatus('personalityStatus', error instanceof Error ? error.message : 'Failed to select personality.', true); }
+});
+$('editPersonalityBtn')?.addEventListener('click', () => {
+  const p = getSelectedPersonality();
+  if (p) renderPersonalityEditor(p, false);
+});
+$('newPersonalityBtn')?.addEventListener('click', () => {
+  const p = getSelectedPersonality();
+  renderPersonalityEditor({ name: (p?.name || 'Online Listing') + ' Copy', prompt: p?.prompt || '' }, true);
+});
+$('closePersonalityEditorBtn')?.addEventListener('click', () => { $('personalityEditor').hidden = true; });
+$('savePersonalityBtn')?.addEventListener('click', async () => {
+  const name = $('personalityName').value.trim();
+  const prompt = $('personalityPrompt').value.trim();
+  if (!name || !prompt) { setStatus('personalityStatus', 'Name and prompt are required.', true); return; }
+  setStatus('personalityStatus', 'Saving personality…');
+  try {
+    const payload = await postForm('/api/listings/personalities', editingExisting ? { action: 'update', id: editingId, name, prompt } : { action: 'create', name, prompt });
+    applyState(payload);
+    $('personalityEditor').hidden = true;
+    setStatus('personalityStatus', 'Saved “' + name + '”.');
+  } catch (error) { setStatus('personalityStatus', error instanceof Error ? error.message : 'Failed to save personality.', true); }
+});
+$('deletePersonalityBtn')?.addEventListener('click', async () => {
+  const p = getSelectedPersonality();
+  if (!p) return;
+  if (state.personalities.length <= 1) { setStatus('personalityStatus', 'Keep at least one listing personality.', true); return; }
+  if (!confirm('Delete personality “' + p.name + '”?')) return;
+  try {
+    const payload = await postForm('/api/listings/personalities', { action: 'delete', id: p.id });
+    applyState(payload);
+    $('personalityEditor').hidden = true;
+    setStatus('personalityStatus', 'Deleted “' + p.name + '”.');
+  } catch (error) { setStatus('personalityStatus', error instanceof Error ? error.message : 'Failed to delete personality.', true); }
+});
+$('saveInstructionsBtn')?.addEventListener('click', async () => {
+  try { applyState(await postForm('/api/listings/custom-instructions', { instructions: $('customInstructions').value || '' })); setStatus('instructionsStatus', 'Custom instructions saved.'); }
+  catch (error) { setStatus('instructionsStatus', error instanceof Error ? error.message : 'Failed to save instructions.', true); }
+});
+$('clearInstructionsBtn')?.addEventListener('click', () => {
+  $('customInstructions').value = '';
+  setStatus('instructionsStatus', 'Cleared locally. Click Save Instructions to persist.');
+});
+$('loadInstructionsTemplateBtn')?.addEventListener('click', () => {
+  $('customInstructions').value = CUSTOM_INSTRUCTIONS_TEMPLATE;
+  setStatus('instructionsStatus', 'Starter template loaded. Edit it, then save when ready.');
+});
+$('runRequestBtn')?.addEventListener('click', runRequest);
+$('clearRequestBtn')?.addEventListener('click', () => {
+  $('requestBox').value = '';
+  localStorage.removeItem(REQUEST_STORAGE_KEY);
+  setStatus('requestStatus', 'Request cleared.');
+});
+$('requestBox')?.addEventListener('input', () => {
+  localStorage.setItem(REQUEST_STORAGE_KEY, $('requestBox').value || '');
+});
+$('copyBtn')?.addEventListener('click', copyListing);
+$('downloadBtn')?.addEventListener('click', downloadListing);
+window.addEventListener('load', async () => {
+  const savedRequest = localStorage.getItem(REQUEST_STORAGE_KEY) || '';
+  if (savedRequest) $('requestBox').value = savedRequest;
+  await loadState();
+  if (state?.draft?.sellerNotes && !$('requestBox').value) $('requestBox').value = state.draft.sellerNotes;
+});
+</script>
+</body></html>)HTML";
 }
 
 std::string ImageViewerServer::build_page(Source source,
@@ -1863,6 +2728,7 @@ std::string ImageViewerServer::build_page(Source source,
          << "<a href=\"/camera\">Camera</a>"
          << "<a href=\"/generated\">Generated</a>"
          << "<a href=\"/uploads\">Uploads</a>"
+         << "<a href=\"/listings\">Online Listings</a>"
          << "</div></header>"
          << "<div class=\"shell\">";
 

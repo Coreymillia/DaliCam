@@ -127,12 +127,15 @@ private:
     std::string build_page(Source source,
                            std::optional<std::string> selected_filename,
                            std::optional<std::string> message = std::nullopt) const;
+    std::string build_listings_state_json() const;
+    std::string build_listings_page() const;
 
     std::filesystem::path camera_dir_;
     std::filesystem::path generated_dir_;
     std::filesystem::path uploads_dir_;
     std::filesystem::path settings_path_;
     std::filesystem::path state_path_;
+    std::filesystem::path listings_dir_;
     uint16_t port_;
     int listen_fd_{-1};
     std::atomic_bool running_{false};

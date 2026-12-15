@@ -414,6 +414,9 @@ file(GLOB_RECURSE PLATFORM_SOURCES CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/src/platform/*.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/platform/*.cpp"
 )
+list(APPEND PLATFORM_SOURCES
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/app/listing_client.cpp"
+)
 
 add_library(${PROJECT_NAME}_platform 
     STATIC
@@ -559,6 +562,7 @@ file(GLOB_RECURSE APP_SOURCES CONFIGURE_DEPENDS
 )
 list(REMOVE_ITEM APP_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/src/app/gemini_client.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/app/listing_client.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/app/openai_client.cpp"
 )
 
