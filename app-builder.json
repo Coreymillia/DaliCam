@@ -1,12 +1,12 @@
 {
   "app_name": "DaliCam",
   "package_name": "dalicam",
-  "version": "0.1.1",
-  "description": "CardputerZero image workflow app for capturing, browsing, uploading, and generating images with Gemini and OpenAI models",
+  "version": "0.1.2",
+  "description": "CardputerZero image workflow and Online Listings app with Gemini and OpenAI models",
 
   "store": {
-    "summary": "Device-first image capture, gallery, and generation app for CardputerZero",
-    "description": "DaliCam is a device-first CardputerZero app for capturing photos, uploading test images, browsing galleries, and generating new images with Gemini and OpenAI image models. It includes an on-device prompt workflow, a browser-based WebUI on port 8080, remote capture, day-grouped galleries, per-image management tools, and a custom preset workflow for testing and everyday use.",
+    "summary": "Device-first image capture, gallery, generation, and Online Listings app for CardputerZero",
+    "description": "DaliCam is a device-first CardputerZero app for capturing photos, browsing galleries, generating images with Gemini and OpenAI models, and writing store listings from item photos. It includes a compact camera-first device layout, auto-hiding gallery overlays, provider-aware settings, an idle screensaver with AI gallery slideshow, and a browser-based WebUI on port 8080 for galleries, remote capture, and Online Listings mode.",
     "categories": ["Utilities"],
     "screenshots": [
       "screenshot/dalicam-main-screen.png",

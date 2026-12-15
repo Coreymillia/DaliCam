@@ -1,8 +1,8 @@
 # DaliCam
 
-DaliCam is a CardputerZero image workflow app for capturing photos, uploading test images, browsing galleries, and generating new images with Gemini and OpenAI image models.
+DaliCam is a CardputerZero image workflow app for capturing photos, uploading test images, browsing galleries, and generating new images with Gemini and OpenAI image models. It also includes a browser-based **Online Listings** workspace that turns an item photo into a copy-ready store listing using the AI provider and model selected in DaliCam.
 
-It is designed to run **stand-alone on the device first**, with a WebUI companion on port `8080` for settings, gallery browsing, uploads, and remote capture.
+It is designed to run **stand-alone on the device first**, with a WebUI companion on port `8080` for settings, gallery browsing, uploads, remote capture, and Online Listings.
 
 ## What DaliCam does
 
@@ -19,6 +19,11 @@ DaliCam currently provides:
 - remote capture from the WebUI
 - per-image gallery actions in the WebUI
 - day-grouped galleries in the WebUI
+- compact camera-first device layout with a letterboxed preview and clean preview cancellation
+- auto-hiding gallery overlays that stay out of the way while browsing
+- compact scrollable settings with provider-aware API key and model controls
+- idle screensaver with a selectable timeout and an AI gallery slideshow
+- browser-based Online Listings mode for writing store listings from item photos
 
 ## Quick start
 
@@ -53,11 +58,12 @@ The main screen is the primary workflow screen.
 
 It includes:
 
-- a prompt box
-- a thumbnail preview of the current or last selected image
-- a compact header showing the app name, current model, and preset
-- Settings and Capture buttons
-- AI Gallery and Photo Gallery buttons
+- a compact top toolbar over the preview with **AI**, **Photos**, **Settings**, and **Capture** buttons
+- an aspect-preserving, letterboxed preview that fills the main content area
+- a slim prompt strip along the bottom for optional generation instructions
+- a compact header showing the app name, current model, preset, and status
+
+Use Left/Right to move across the top toolbar, Down or Esc to return to the prompt strip, and Up from the prompt strip to return to the toolbar.
 
 ### What the prompt box does
 
@@ -95,6 +101,8 @@ Gallery controls:
 - **Y / N**: confirm or cancel delete
 - **Esc**: go back
 
+Gallery title, info, and Back overlays auto-hide after about 1.5 seconds so the image is unobstructed. Any navigation key or tap/click brings them back briefly.
+
 The Photo Gallery is linked to the stock Camera app save location, so camera photos stay alongside the native camera workflow.
 
 The galleries are intentionally simple: one image at a time, with the selected image returning to the prompt screen.
@@ -105,7 +113,24 @@ After a capture, DaliCam asks for confirmation before continuing:
 
 - **Y** keeps the captured photo and uses it
 - **N** saves the captured frame to the gallery and returns to preview mode
-- **Esc** cancels the preview flow
+- **Esc** cancels the preview flow cleanly without leaving the last live frame visible
+
+### Device settings
+
+The settings screen uses a compact scrollable row layout:
+
+- **Provider** — Gemini or OpenAI
+- **API key** — for the selected provider
+- **Model** — for the selected provider
+- **Personality** — image generation preset
+- **Screensaver** — Off, AI, Camera, or Mixed
+- **Timeout** — 30 seconds through 3 minutes in 30-second steps
+
+Up/Down moves between rows, Left/Right changes values, typing edits the active API key, Enter saves, and Esc returns.
+
+### Screensaver
+
+When DaliCam is idle for the configured timeout, the screensaver activates and consumes the next key press or click to wake. In **AI** mode, DaliCam displays images from the AI Gallery full-screen with aspect ratio preserved and advances every 30 seconds. If there are no AI images yet, it shows a clean fallback message. Camera and Mixed modes are available in settings but currently show placeholder screens until that rendering path is implemented. Select **Off** to disable the screensaver.
 
 ## WebUI user guide
 
@@ -117,7 +142,7 @@ Open the WebUI at:
 
 The WebUI home page contains:
 
-- Gemini API key field
+- Gemini/OpenAI API key and selected-provider controls
 - model selector
 - personality preset selector
 - prompt box
@@ -125,6 +150,7 @@ The WebUI home page contains:
 - Remote capture button
 - upload area
 - latest image preview
+- **Online Listings** button for the separate listing workspace
 
 ### WebUI prompt box
 
@@ -155,6 +181,34 @@ Each image card includes:
 - **Select for editing**
 - **Download**
 - **Delete**
+
+### Online Listings mode
+
+Online Listings is a separate browser page for anyone who runs an online store and needs to turn item photos into listing copy. It works for eBay listings, Etsy-style shops, or any store that needs clear item descriptions, titles, keywords, and shipping notes.
+
+Open it from the **Online Listings** button on the DaliCam home page, or go directly to:
+
+- `http://<device-ip>:8080/listings`
+
+#### Online Listings workflow
+
+1. **Upload an item image** — choose a PNG or JPEG photo of the item. You can preview it and clear it before generating.
+2. **Choose a listing style** — use a saved personality, or create, edit, and delete your own personalities. Built-in personalities include **eBay Listing - Standard** and **Hand Engraved Coins - Storyteller**.
+3. **Optional: edit custom listing instructions** — reusable extra rules that are appended to every listing request.
+4. **Tell me what you want** — add any seller notes or specific guidance, such as the item details, condition, or tone you want.
+5. **Click Run Request** — DaliCam sends the uploaded item image to the AI provider and model currently selected in DaliCam settings, along with the assembled prompt.
+
+**The AI views the uploaded image automatically.** The image is sent directly to the same provider/model selected in DaliCam settings; there is no separate listing model selector and no handoff to an image-description step. The **Tell me what you want** field is optional supporting context, not a description the AI requires. If you leave it blank, the AI still analyzes the image and uses the selected personality and custom instructions.
+
+Run Request **always generates a listing**, never an image. It removes the old intent-routing confusion where listing prompts could accidentally trigger image generation. The result is a copy-ready draft with sections for:
+
+1. Title
+2. Listing description
+3. What is included
+4. Shipping / notes
+5. Suggested search keywords
+
+Use **Copy Listing** or **Download Draft** to take the result into your store. DaliCam does not detect years, mint marks, denominations, or prices unless they are visible in the image or supplied in your notes.
 
 ### Remote capture
 
@@ -203,9 +257,12 @@ Typical paths:
 - `~/Pictures/DCIM/Camera/` — camera captures and the stock Camera app save location
 - `~/.local/share/DaliCam/settings.ini` — saved settings
 - `~/.local/share/DaliCam/input/uploads/` — browser-uploaded images
-- `~/.local/share/DaliCam/generated/` — Gemini output images
+- `~/.local/share/DaliCam/generated/` — Gemini/OpenAI output images
 - `~/.local/share/DaliCam/temp/` — temporary render files
 - `~/.local/share/DaliCam/logs/` — runtime logs
+- `~/.local/share/DaliCam/listings/uploads/` — Online Listings item images
+- `~/.local/share/DaliCam/listings/personalities.ini` — saved listing personalities
+- `~/.local/share/DaliCam/listings/state.ini` — active listing image, custom instructions, and last draft
 
 ## Installation
 
@@ -265,7 +322,8 @@ These are the next ideas being considered for later work:
 - better photo management tools
 - preview refresh interval control DONE. Does not work. PREVIEW needs work.
 - Chatbot using groq, deepseek, gemini and openai
-- Image to TEXT generation using set parameters for selling products
+- more listing personality templates for different store styles
+- camera and mixed screensaver rendering
 - Probably other things, maybe nothing. IF you see this then thanks. 
 - 
 
@@ -275,5 +333,6 @@ These are the next ideas being considered for later work:
 - The latest selected, captured, uploaded, or generated image remains available as the active thumbnail.
 - Generation may take up to about a minute depending on the selected model and provider.
 - The WebUI is meant for testing, administration, and image management while still keeping the device usable on its own.
+- Online Listings is browser-only; it uses the uploaded item image and the AI provider/model selected in DaliCam settings.
 - The repository is MIT licensed.
 - "Good artists copy; great artists steal”
