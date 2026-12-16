@@ -23,7 +23,7 @@ DaliCam currently provides:
 - auto-hiding gallery overlays that stay out of the way while browsing
 - compact scrollable settings with provider-aware API key and model controls
 - idle screensaver with a selectable timeout and an AI gallery slideshow
-- local camera FX filters (Solarize, Neon Edge, Thermal, Comic, Game Boy) that work offline and can feed filtered captures into AI generation
+- local camera FX filters (Solarize, Neon Edge, Thermal, Comic, Game Boy, VHS, Glitch, Noir, Bloom) that work offline and can feed filtered captures into AI generation
 - browser-based Online Listings mode for writing store listings from item photos
 
 ## Quick start
@@ -85,6 +85,10 @@ DaliCam includes a small local filter set that runs directly on the live camera 
 - **Thermal** — false-color heat map
 - **Comic** — saturated posterized colors
 - **Game Boy** — four-tone green palette with dithering
+- **VHS** — analog scanlines, chroma bleed, tracking wobble, and tape noise
+- **Glitch** — digital RGB split, block displacement, and corrupted bands
+- **Noir** — high-contrast black-and-white with film grain and vignette
+- **Bloom** — soft highlight glow with lifted shadows
 
 Open **Capture** for the live preview, then use **Left/Right** to cycle filters. The active filter is shown in the chip at the top of the preview and is saved in `settings.ini`. You can also pick the default filter from **Settings → FX Filter**.
 

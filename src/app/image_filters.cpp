@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <cstdlib>
 
 namespace app {
 namespace {
@@ -94,6 +95,14 @@ struct FilterTables {
 const FilterTables& filter_tables() {
     static const FilterTables tables;
     return tables;
+}
+
+std::uint32_t hash_u32(std::uint32_t x, std::uint32_t y, std::uint32_t seed) {
+    std::uint32_t h = x * 374761393u + y * 668265263u + seed * 2246822519u;
+    h ^= h >> 13;
+    h *= 1274126177u;
+    h ^= h >> 16;
+    return h;
 }
 
 int gameboy_block_size(int width, int height) {
@@ -246,6 +255,253 @@ void apply_neon_edge(std::vector<std::uint16_t>& pixels, int width, int height, 
     }
 }
 
+void apply_noir(std::vector<std::uint16_t>& pixels,
+                int width,
+                int height,
+                std::uint32_t frame_seed) {
+    for (int y = 0; y < height; ++y) {
+        const int dy = height > 1 ? std::abs(2 * y - height + 1) * 256 / height : 0;
+        for (int x = 0; x < width; ++x) {
+            const std::size_t index = static_cast<std::size_t>(y) * static_cast<std::size_t>(width) +
+                                      static_cast<std::size_t>(x);
+            std::uint8_t r = 0;
+            std::uint8_t g = 0;
+            std::uint8_t b = 0;
+            unpack_rgb565(pixels[index], r, g, b);
+            const int luma = luminance(r, g, b);
+            const int contrasted = (luma - 128) * 155 / 100 + 128;
+            const int grain = static_cast<int>(hash_u32(static_cast<std::uint32_t>(x),
+                                                        static_cast<std::uint32_t>(y),
+                                                        frame_seed) &
+                                               15u) -
+                              7;
+            const int dx = width > 1 ? std::abs(2 * x - width + 1) * 256 / width : 0;
+            const int vignette = std::max(180, 256 - (dx * dx + dy * dy) / 750);
+            const int gray = std::max(0, std::min(255, contrasted + grain)) * vignette / 256;
+            const auto packed = clamp_u8(gray);
+            pixels[index] = pack_rgb565(packed, packed, packed);
+        }
+    }
+}
+
+void apply_vhs(std::vector<std::uint16_t>& pixels,
+               int width,
+               int height,
+               std::uint32_t frame_seed) {
+    const auto source = pixels;
+    const std::uint32_t tracking_phase = frame_seed / 3u;
+    for (int y = 0; y < height; ++y) {
+        const int tracking =
+            ((static_cast<std::uint32_t>(y) + tracking_phase) % 37u) == 0u ? 10 : 0;
+        const int wave =
+            static_cast<int>(hash_u32(0u, static_cast<std::uint32_t>(y), frame_seed / 2u) % 3u) - 1;
+        const int shift = tracking + wave;
+        const bool scanline_dark = (y & 1) != 0;
+        for (int x = 0; x < width; ++x) {
+            const int sx = std::clamp(x + shift, 0, width - 1);
+            const int rx = std::clamp(sx - 2, 0, width - 1);
+            const int bx = std::clamp(sx + 2, 0, width - 1);
+            const std::size_t row = static_cast<std::size_t>(y) * static_cast<std::size_t>(width);
+            std::uint8_t cr = 0, cg = 0, cb = 0;
+            std::uint8_t rr = 0, rg = 0, rb = 0;
+            std::uint8_t br = 0, bg = 0, bb = 0;
+            unpack_rgb565(source[row + static_cast<std::size_t>(sx)], cr, cg, cb);
+            unpack_rgb565(source[row + static_cast<std::size_t>(rx)], rr, rg, rb);
+            unpack_rgb565(source[row + static_cast<std::size_t>(bx)], br, bg, bb);
+
+            int r = (static_cast<int>(cr) * 3 + static_cast<int>(rr)) / 4;
+            int g = cg;
+            int b = (static_cast<int>(cb) * 3 + static_cast<int>(bb)) / 4;
+            r = r * 85 / 100 + 18;
+            g = g * 85 / 100 + 18;
+            b = b * 88 / 100 + 24;
+
+            const int noise = static_cast<int>(hash_u32(static_cast<std::uint32_t>(x),
+                                                        static_cast<std::uint32_t>(y),
+                                                        frame_seed) &
+                                               31u) -
+                              16;
+            r += noise;
+            g += noise;
+            b += noise;
+            if (tracking > 0) {
+                r += 18;
+                g += 18;
+                b += 22;
+            }
+            if (scanline_dark) {
+                r = r * 80 / 100;
+                g = g * 80 / 100;
+                b = b * 80 / 100;
+            }
+            const std::size_t index = row + static_cast<std::size_t>(x);
+            pixels[index] = pack_rgb565(clamp_u8(r), clamp_u8(g), clamp_u8(b));
+        }
+    }
+}
+
+void apply_glitch(std::vector<std::uint16_t>& pixels,
+                  int width,
+                  int height,
+                  std::uint32_t frame_seed) {
+    const auto source = pixels;
+    const std::uint32_t band_phase = (frame_seed / 4u) % 97u;
+    for (int y = 0; y < height; ++y) {
+        const std::uint32_t band = (static_cast<std::uint32_t>(y) + band_phase) / 6u;
+        int band_shift = 0;
+        bool band_corrupt = false;
+        if ((hash_u32(band, 3u, frame_seed / 8u) % 11u) == 0u) {
+            band_shift = static_cast<int>(hash_u32(band, 7u, frame_seed) % 29u) - 14;
+            band_corrupt = (hash_u32(band, 13u, frame_seed) & 1u) != 0u;
+        }
+        int row_shift = 0;
+        if ((hash_u32(0u, static_cast<std::uint32_t>(y), frame_seed) % 29u) == 0u) {
+            row_shift = static_cast<int>(hash_u32(1u, static_cast<std::uint32_t>(y), frame_seed) % 41u) - 20;
+        }
+        const int shift = band_shift + row_shift;
+        const std::size_t row = static_cast<std::size_t>(y) * static_cast<std::size_t>(width);
+        for (int x = 0; x < width; ++x) {
+            const int rx = std::clamp(x + shift - 3, 0, width - 1);
+            const int gx = std::clamp(x + shift, 0, width - 1);
+            const int bx = std::clamp(x + shift + 3, 0, width - 1);
+            std::uint8_t r0 = 0, g0 = 0, b0 = 0;
+            std::uint8_t r1 = 0, g1 = 0, b1 = 0;
+            std::uint8_t r2 = 0, g2 = 0, b2 = 0;
+            unpack_rgb565(source[row + static_cast<std::size_t>(rx)], r0, g0, b0);
+            unpack_rgb565(source[row + static_cast<std::size_t>(gx)], r1, g1, b1);
+            unpack_rgb565(source[row + static_cast<std::size_t>(bx)], r2, g2, b2);
+            int r = r0;
+            int g = g1;
+            int b = b2;
+            if (band_corrupt) {
+                const int kind = static_cast<int>(hash_u32(static_cast<std::uint32_t>(x / 12),
+                                                           band,
+                                                           frame_seed) %
+                                                   3u);
+                if (kind == 0) {
+                    r += 90;
+                    g += 10;
+                    b += 80;
+                }
+                else if (kind == 1) {
+                    r += 10;
+                    g += 70;
+                    b += 90;
+                }
+                else {
+                    r = 255 - r;
+                    g = 255 - g;
+                    b = 255 - b;
+                }
+            }
+            const std::size_t index = row + static_cast<std::size_t>(x);
+            pixels[index] = pack_rgb565(clamp_u8(r), clamp_u8(g), clamp_u8(b));
+        }
+    }
+}
+
+void apply_bloom(std::vector<std::uint16_t>& pixels, int width, int height) {
+    constexpr int kBlock = 2;
+    const int gw = std::max(1, (width + kBlock - 1) / kBlock);
+    const int gh = std::max(1, (height + kBlock - 1) / kBlock);
+    std::vector<std::array<int, 3>> glow(static_cast<std::size_t>(gw) * static_cast<std::size_t>(gh));
+
+    for (int gy = 0; gy < gh; ++gy) {
+        for (int gx = 0; gx < gw; ++gx) {
+            int sum_r = 0, sum_g = 0, sum_b = 0, count = 0;
+            const int y0 = gy * kBlock;
+            const int x0 = gx * kBlock;
+            for (int y = y0; y < std::min(height, y0 + kBlock); ++y) {
+                for (int x = x0; x < std::min(width, x0 + kBlock); ++x) {
+                    std::uint8_t r = 0, g = 0, b = 0;
+                    unpack_rgb565(pixels[static_cast<std::size_t>(y) * static_cast<std::size_t>(width) +
+                                        static_cast<std::size_t>(x)],
+                                  r, g, b);
+                    sum_r += r;
+                    sum_g += g;
+                    sum_b += b;
+                    ++count;
+                }
+            }
+            const int avg_r = count > 0 ? sum_r / count : 0;
+            const int avg_g = count > 0 ? sum_g / count : 0;
+            const int avg_b = count > 0 ? sum_b / count : 0;
+            const int luma = luminance(static_cast<std::uint8_t>(avg_r),
+                                       static_cast<std::uint8_t>(avg_g),
+                                       static_cast<std::uint8_t>(avg_b));
+            const int weight = 35 + std::max(0, luma - 64) * 65 / 191;
+            glow[static_cast<std::size_t>(gy) * static_cast<std::size_t>(gw) + static_cast<std::size_t>(gx)] = {
+                std::max(0, avg_r - 48) * weight / 100,
+                std::max(0, avg_g - 48) * weight / 100,
+                std::max(0, avg_b - 48) * weight / 100,
+            };
+        }
+    }
+
+    const auto blur = [&](bool horizontal) {
+        const auto source = glow;
+        const int radius = 3;
+        for (int gy = 0; gy < gh; ++gy) {
+            for (int gx = 0; gx < gw; ++gx) {
+                int sum_r = 0, sum_g = 0, sum_b = 0, count = 0;
+                for (int d = -radius; d <= radius; ++d) {
+                    const int sx = horizontal ? std::clamp(gx + d, 0, gw - 1) : gx;
+                    const int sy = horizontal ? gy : std::clamp(gy + d, 0, gh - 1);
+                    const auto& value = source[static_cast<std::size_t>(sy) * static_cast<std::size_t>(gw) +
+                                               static_cast<std::size_t>(sx)];
+                    sum_r += value[0];
+                    sum_g += value[1];
+                    sum_b += value[2];
+                    ++count;
+                }
+                glow[static_cast<std::size_t>(gy) * static_cast<std::size_t>(gw) + static_cast<std::size_t>(gx)] = {
+                    sum_r / count,
+                    sum_g / count,
+                    sum_b / count,
+                };
+            }
+        }
+    };
+    blur(true);
+    blur(false);
+
+    for (int y = 0; y < height; ++y) {
+        const int sy_num = y * gh;
+        const int sy0 = sy_num / height;
+        const int sy1 = std::min(gh - 1, sy0 + 1);
+        const int wy = (sy_num % height) * 256 / height;
+        for (int x = 0; x < width; ++x) {
+            const int sx_num = x * gw;
+            const int sx0 = sx_num / width;
+            const int sx1 = std::min(gw - 1, sx0 + 1);
+            const int wx = (sx_num % width) * 256 / width;
+            const auto& c00 = glow[static_cast<std::size_t>(sy0) * static_cast<std::size_t>(gw) +
+                                   static_cast<std::size_t>(sx0)];
+            const auto& c10 = glow[static_cast<std::size_t>(sy0) * static_cast<std::size_t>(gw) +
+                                   static_cast<std::size_t>(sx1)];
+            const auto& c01 = glow[static_cast<std::size_t>(sy1) * static_cast<std::size_t>(gw) +
+                                   static_cast<std::size_t>(sx0)];
+            const auto& c11 = glow[static_cast<std::size_t>(sy1) * static_cast<std::size_t>(gw) +
+                                   static_cast<std::size_t>(sx1)];
+            const auto sample = [&](int channel) {
+                const int top = c00[static_cast<std::size_t>(channel)] * (256 - wx) +
+                                c10[static_cast<std::size_t>(channel)] * wx;
+                const int bottom = c01[static_cast<std::size_t>(channel)] * (256 - wx) +
+                                   c11[static_cast<std::size_t>(channel)] * wx;
+                return (top * (256 - wy) + bottom * wy) / (256 * 256);
+            };
+            const std::size_t index = static_cast<std::size_t>(y) * static_cast<std::size_t>(width) +
+                                      static_cast<std::size_t>(x);
+            std::uint8_t r = 0, g = 0, b = 0;
+            unpack_rgb565(pixels[index], r, g, b);
+            const int out_r = static_cast<int>(r) * 88 / 100 + 10 + sample(0) * 95 / 100;
+            const int out_g = static_cast<int>(g) * 88 / 100 + 10 + sample(1) * 95 / 100;
+            const int out_b = static_cast<int>(b) * 88 / 100 + 10 + sample(2) * 95 / 100;
+            pixels[index] = pack_rgb565(clamp_u8(out_r), clamp_u8(out_g), clamp_u8(out_b));
+        }
+    }
+}
+
 } // namespace
 
 std::string_view image_filter_id(ImageFilter filter) {
@@ -262,6 +518,14 @@ std::string_view image_filter_id(ImageFilter filter) {
             return "comic";
         case ImageFilter::GameBoy:
             return "gameboy";
+        case ImageFilter::Vhs:
+            return "vhs";
+        case ImageFilter::Glitch:
+            return "glitch";
+        case ImageFilter::Noir:
+            return "noir";
+        case ImageFilter::Bloom:
+            return "bloom";
         case ImageFilter::Count:
             break;
     }
@@ -282,6 +546,14 @@ std::string_view image_filter_label(ImageFilter filter) {
             return "COMIC";
         case ImageFilter::GameBoy:
             return "GAME BOY";
+        case ImageFilter::Vhs:
+            return "VHS";
+        case ImageFilter::Glitch:
+            return "GLITCH";
+        case ImageFilter::Noir:
+            return "NOIR";
+        case ImageFilter::Bloom:
+            return "BLOOM";
         case ImageFilter::Count:
             break;
     }
@@ -303,6 +575,18 @@ ImageFilter image_filter_from_id(std::string_view id) {
     }
     if (id == "gameboy" || id == "game-boy" || id == "game_boy") {
         return ImageFilter::GameBoy;
+    }
+    if (id == "vhs") {
+        return ImageFilter::Vhs;
+    }
+    if (id == "glitch") {
+        return ImageFilter::Glitch;
+    }
+    if (id == "noir") {
+        return ImageFilter::Noir;
+    }
+    if (id == "bloom" || id == "dream") {
+        return ImageFilter::Bloom;
     }
     return ImageFilter::Original;
 }
@@ -329,7 +613,8 @@ ImageFilter step_image_filter(ImageFilter filter, int direction) {
 void apply_image_filter_rgb565(std::vector<std::uint16_t>& pixels,
                                int width,
                                int height,
-                               ImageFilter filter) {
+                               ImageFilter filter,
+                               std::uint32_t frame_seed) {
     if (filter == ImageFilter::Original || filter == ImageFilter::Count || width <= 0 || height <= 0) {
         return;
     }
@@ -353,6 +638,18 @@ void apply_image_filter_rgb565(std::vector<std::uint16_t>& pixels,
             break;
         case ImageFilter::GameBoy:
             apply_gameboy(pixels, width, height);
+            break;
+        case ImageFilter::Vhs:
+            apply_vhs(pixels, width, height, frame_seed);
+            break;
+        case ImageFilter::Glitch:
+            apply_glitch(pixels, width, height, frame_seed);
+            break;
+        case ImageFilter::Noir:
+            apply_noir(pixels, width, height, frame_seed);
+            break;
+        case ImageFilter::Bloom:
+            apply_bloom(pixels, width, height);
             break;
         case ImageFilter::Original:
         case ImageFilter::Count:

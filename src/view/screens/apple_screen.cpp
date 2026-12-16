@@ -1177,7 +1177,7 @@ bool AppleScreen::capture_live_preview_frame() {
     }
 
     const auto filter = app::image_filter_from_id(settings_.camera_filter);
-    app::apply_image_filter_rgb565(frame, width, height, filter);
+    app::apply_image_filter_rgb565(frame, width, height, filter, ++filter_frame_seed_);
     set_live_preview_frame(frame, width, height);
     return true;
 }

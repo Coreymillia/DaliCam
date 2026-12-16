@@ -29,7 +29,8 @@ constexpr std::size_t kMaxApiKeyLength = 128;
 constexpr std::string_view kCustomPersonalityId = "custom";
 constexpr std::string_view kCustomPersonalityLabel = "Custom";
 constexpr std::string_view kProviderDropdownOptions = "Gemini\nOpenAI";
-constexpr std::string_view kCameraFilterOptions = "Original\nSolarize\nNeon Edge\nThermal\nComic\nGame Boy";
+constexpr std::string_view kCameraFilterOptions =
+    "Original\nSolarize\nNeon Edge\nThermal\nComic\nGame Boy\nVHS\nGlitch\nNoir\nBloom";
 constexpr std::string_view kScreensaverModeOptions = "Off\nAI\nCamera\nMixed";
 
 struct ScreensaverTimeoutOption {

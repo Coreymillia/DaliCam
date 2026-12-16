@@ -8,6 +8,7 @@
 
 #include "base_screen.h"
 
+#include <cstdint>
 #include <filesystem>
 #include <memory>
 #include <optional>
@@ -153,6 +154,7 @@ private:
     std::vector<uint16_t> live_preview_frame_;
     int live_preview_width_{0};
     int live_preview_height_{0};
+    std::uint32_t filter_frame_seed_{0};
     std::unique_ptr<platform::camera::PreviewSession> preview_session_;
     std::filesystem::path pending_confirm_source_path_;
     std::string action_status_;

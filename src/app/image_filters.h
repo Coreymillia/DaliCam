@@ -20,6 +20,10 @@ enum class ImageFilter : std::uint8_t {
     Thermal,
     Comic,
     GameBoy,
+    Vhs,
+    Glitch,
+    Noir,
+    Bloom,
     Count,
 };
 
@@ -35,6 +39,7 @@ ImageFilter step_image_filter(ImageFilter filter, int direction);
 void apply_image_filter_rgb565(std::vector<std::uint16_t>& pixels,
                                int width,
                                int height,
-                               ImageFilter filter);
+                               ImageFilter filter,
+                               std::uint32_t frame_seed = 0);
 
 } // namespace app
