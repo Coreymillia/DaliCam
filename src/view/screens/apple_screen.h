@@ -71,6 +71,8 @@ private:
 
     void build_content(lv_obj_t* content) override;
     void refresh_prompt_display();
+    void refresh_filter_label();
+    void cycle_camera_filter(int direction);
     void refresh_status_display();
     void refresh_focus_display();
     void show_prompt_mode();
@@ -124,6 +126,7 @@ private:
     lv_obj_t* preview_card_{nullptr};
     lv_obj_t* preview_hint_label_{nullptr};
     lv_obj_t* preview_image_{nullptr};
+    lv_obj_t* filter_label_{nullptr};
     lv_obj_t* confirm_label_{nullptr};
     lv_obj_t* toolbar_row_{nullptr};
     lv_obj_t* settings_button_{nullptr};

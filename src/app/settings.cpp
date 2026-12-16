@@ -6,6 +6,7 @@
 
 #include "settings.h"
 
+#include "image_filters.h"
 #include "prompt_presets.h"
 
 #include <algorithm>
@@ -306,6 +307,9 @@ bool Settings::load(const std::filesystem::path& path, std::string& error) {
                     return false;
                 }
             }
+            else if (key == "camera_filter") {
+                camera_filter = std::string(image_filter_id(image_filter_from_id(lowercase(trim(value)))));
+            }
             else if (key == "screensaver_mode") {
                 screensaver_mode = normalize_screensaver_mode(value);
             }
@@ -344,6 +348,7 @@ bool Settings::load(const std::filesystem::path& path, std::string& error) {
 
     generation_provider = normalize_provider(generation_provider);
     default_personality = normalize_personality(default_personality);
+    camera_filter = std::string(image_filter_id(image_filter_from_id(lowercase(trim(camera_filter)))));
     screensaver_mode = normalize_screensaver_mode(screensaver_mode);
     screensaver_idle_seconds = normalize_screensaver_idle_seconds(screensaver_idle_seconds);
 
@@ -395,6 +400,7 @@ bool Settings::save(const std::filesystem::path& path, std::string& error) const
     output << "preview_refresh_interval_ms=" << (preview_refresh_interval_ms == 0 ? kDefaultPreviewRefreshIntervalMs
                                                                                   : preview_refresh_interval_ms)
            << "\n";
+    output << "camera_filter=" << image_filter_id(image_filter_from_id(camera_filter)) << "\n";
     output << "screensaver_mode=" << normalize_screensaver_mode(screensaver_mode) << "\n";
     output << "screensaver_idle_seconds=" << normalize_screensaver_idle_seconds(screensaver_idle_seconds)
            << "\n\n";

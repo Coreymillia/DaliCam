@@ -9,6 +9,7 @@
 #include "asset_manager.h"
 #include "bindings.h"
 #include "gemini_client.h"
+#include "image_filters.h"
 #include "image_preview.h"
 #include "linux_input.h"
 #include "logger.h"
@@ -229,6 +230,19 @@ void AppleScreen::build_content(lv_obj_t* content) {
                          LV_COLOR_FORMAT_ARGB8888);
     lv_canvas_fill_bg(preview_image_, lv_color_black(), LV_OPA_COVER);
     lv_obj_add_flag(preview_image_, LV_OBJ_FLAG_HIDDEN);
+
+    filter_label_ = lv_label_create(panel);
+    lv_label_set_text(filter_label_, "<  ORIGINAL  >");
+    lv_obj_align(filter_label_, LV_ALIGN_TOP_MID, 0, kOverlayMargin);
+    lv_obj_set_style_bg_color(filter_label_, lv_color_black(), 0);
+    lv_obj_set_style_bg_opa(filter_label_, LV_OPA_60, 0);
+    lv_obj_set_style_text_color(filter_label_, lv_color_white(), 0);
+    lv_obj_set_style_radius(filter_label_, 8, 0);
+    lv_obj_set_style_pad_hor(filter_label_, 8, 0);
+    lv_obj_set_style_pad_ver(filter_label_, 3, 0);
+    auto* filter_font = assets().load_standard_font(9, app::StandardFontWeight::Bold);
+    lv_obj_set_style_text_font(filter_label_, filter_font ? filter_font : &lv_font_montserrat_10, 0);
+    lv_obj_add_flag(filter_label_, LV_OBJ_FLAG_HIDDEN);
 
     prompt_card_ = lv_obj_create(panel);
     lv_obj_remove_style_all(prompt_card_);
@@ -572,6 +586,11 @@ bool AppleScreen::handle_key(uint32_t key, bool long_pressed) {
     }
 
     if (mode_ == ScreenMode::Preview) {
+        if (key == LV_KEY_LEFT || key == LV_KEY_RIGHT) {
+            cycle_camera_filter(key == LV_KEY_RIGHT ? 1 : -1);
+            return true;
+        }
+
         if (key == LV_KEY_ESC) {
             confirm_action_ = ConfirmAction::None;
             action_status_.clear();
@@ -763,6 +782,32 @@ void AppleScreen::refresh_prompt_display() {
     lv_textarea_set_cursor_pos(prompt_textarea_, LV_TEXTAREA_CURSOR_LAST);
 }
 
+void AppleScreen::refresh_filter_label() {
+    if (!filter_label_) {
+        return;
+    }
+
+    const auto filter = app::image_filter_from_id(settings_.camera_filter);
+    const std::string text = std::string("<  ") + std::string(app::image_filter_label(filter)) + "  >";
+    lv_label_set_text(filter_label_, text.c_str());
+}
+
+void AppleScreen::cycle_camera_filter(int direction) {
+    const auto current = app::image_filter_from_id(settings_.camera_filter);
+    const auto next = app::step_image_filter(current, direction);
+    settings_.camera_filter = std::string(app::image_filter_id(next));
+
+    std::string error;
+    if (!settings_.save(paths_.settings_file(), error)) {
+        LOG_WARN("could not save camera filter: {}", error);
+    }
+
+    refresh_filter_label();
+    if (mode_ == ScreenMode::Preview) {
+        capture_live_preview_frame();
+    }
+}
+
 void AppleScreen::refresh_status_display() {
     const std::string compact_meta = "M:" + compact_model_label() + " • P:" + compact_personality_label();
     if (action_status_.empty()) {
@@ -945,6 +990,9 @@ void AppleScreen::show_prompt_mode() {
     if (toolbar_row_) {
         lv_obj_remove_flag(toolbar_row_, LV_OBJ_FLAG_HIDDEN);
     }
+    if (filter_label_) {
+        lv_obj_add_flag(filter_label_, LV_OBJ_FLAG_HIDDEN);
+    }
     if (confirm_label_) {
         lv_obj_add_flag(confirm_label_, LV_OBJ_FLAG_HIDDEN);
     }
@@ -995,6 +1043,10 @@ void AppleScreen::show_preview_mode() {
     if (toolbar_row_) {
         lv_obj_add_flag(toolbar_row_, LV_OBJ_FLAG_HIDDEN);
     }
+    refresh_filter_label();
+    if (filter_label_) {
+        lv_obj_remove_flag(filter_label_, LV_OBJ_FLAG_HIDDEN);
+    }
     if (confirm_label_) {
         lv_obj_add_flag(confirm_label_, LV_OBJ_FLAG_HIDDEN);
     }
@@ -1018,6 +1070,9 @@ void AppleScreen::show_capture_confirm_mode() {
     }
     if (gallery_card_) {
         lv_obj_add_flag(gallery_card_, LV_OBJ_FLAG_HIDDEN);
+    }
+    if (filter_label_) {
+        lv_obj_add_flag(filter_label_, LV_OBJ_FLAG_HIDDEN);
     }
     if (confirm_label_) {
         const char* label_text = "Confirm? Y / N";
@@ -1121,6 +1176,8 @@ bool AppleScreen::capture_live_preview_frame() {
         return false;
     }
 
+    const auto filter = app::image_filter_from_id(settings_.camera_filter);
+    app::apply_image_filter_rgb565(frame, width, height, filter);
     set_live_preview_frame(frame, width, height);
     return true;
 }
@@ -1211,6 +1268,9 @@ void AppleScreen::open_gallery(GalleryKind kind) {
     }
     if (toolbar_row_) {
         lv_obj_add_flag(toolbar_row_, LV_OBJ_FLAG_HIDDEN);
+    }
+    if (filter_label_) {
+        lv_obj_add_flag(filter_label_, LV_OBJ_FLAG_HIDDEN);
     }
     if (confirm_label_) {
         lv_obj_add_flag(confirm_label_, LV_OBJ_FLAG_HIDDEN);

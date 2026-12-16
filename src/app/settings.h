@@ -25,6 +25,7 @@ public:
     std::string default_personality = "dali-dream";
     std::string custom_personality_prompt;
     std::uint32_t preview_refresh_interval_ms = 2000;
+    std::string camera_filter = "original";
     std::string screensaver_mode = "off";
     std::uint32_t screensaver_idle_seconds = 60;
     bool allow_text_only_generation = true;

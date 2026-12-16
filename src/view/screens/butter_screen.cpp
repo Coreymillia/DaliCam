@@ -8,6 +8,7 @@
 
 #include "asset_manager.h"
 #include "bindings.h"
+#include "image_filters.h"
 #include "linux_input.h"
 #include "paths.h"
 #include "prompt_presets.h"
@@ -28,6 +29,7 @@ constexpr std::size_t kMaxApiKeyLength = 128;
 constexpr std::string_view kCustomPersonalityId = "custom";
 constexpr std::string_view kCustomPersonalityLabel = "Custom";
 constexpr std::string_view kProviderDropdownOptions = "Gemini\nOpenAI";
+constexpr std::string_view kCameraFilterOptions = "Original\nSolarize\nNeon Edge\nThermal\nComic\nGame Boy";
 constexpr std::string_view kScreensaverModeOptions = "Off\nAI\nCamera\nMixed";
 
 struct ScreensaverTimeoutOption {
@@ -117,12 +119,14 @@ ButterScreen::ButterScreen(viewmodel::BaseViewModel& view_model,
       selected_gemini_model_index_(gemini_model_index_for(settings.gemini_model)),
       selected_openai_model_index_(openai_model_index_for(settings.openai_model)),
       selected_personality_index_(personality_index_for(settings.default_personality)),
+      selected_camera_filter_index_(app::image_filter_index(app::image_filter_from_id(settings.camera_filter))),
       selected_screensaver_mode_index_(screensaver_mode_index_for(settings.screensaver_mode)),
       selected_screensaver_timeout_index_(screensaver_timeout_index_for(settings.screensaver_idle_seconds)) {
     settings_.generation_provider = std::string(app::provider_to_string(selected_provider()));
     settings_.gemini_model = std::string(selected_gemini_model());
     settings_.openai_model = std::string(selected_openai_model());
     settings_.default_personality = std::string(selected_personality_id());
+    settings_.camera_filter = std::string(app::image_filter_id(app::image_filter_from_index(selected_camera_filter_index_)));
     settings_.screensaver_mode = std::string(selected_screensaver_mode_id());
     settings_.screensaver_idle_seconds = selected_screensaver_idle_seconds();
     init();
@@ -237,6 +241,12 @@ void ButterScreen::build_content(lv_obj_t* content) {
     lv_dropdown_set_options(personality_dropdown_, personality_options.c_str());
     lv_obj_add_event_cb(personality_dropdown_, personality_dropdown_changed_cb, LV_EVENT_VALUE_CHANGED, this);
 
+    camera_filter_row_ = make_row("FX Filter");
+    camera_filter_dropdown_ = lv_dropdown_create(camera_filter_row_);
+    style_control(camera_filter_dropdown_);
+    lv_dropdown_set_options(camera_filter_dropdown_, kCameraFilterOptions.data());
+    lv_obj_add_event_cb(camera_filter_dropdown_, camera_filter_dropdown_changed_cb, LV_EVENT_VALUE_CHANGED, this);
+
     screensaver_row_ = make_row("Screensaver");
     screensaver_mode_dropdown_ = lv_dropdown_create(screensaver_row_);
     style_control(screensaver_mode_dropdown_);
@@ -254,6 +264,7 @@ void ButterScreen::build_content(lv_obj_t* content) {
     refresh_active_api_key_display();
     refresh_active_model_display();
     refresh_personality_display();
+    refresh_camera_filter_display();
     refresh_screensaver_mode_display();
     refresh_screensaver_timeout_display();
     refresh_focus_display();
@@ -297,6 +308,9 @@ bool ButterScreen::handle_key(uint32_t key, bool long_pressed) {
             case FocusField::Personality:
                 select_previous_personality();
                 return true;
+            case FocusField::CameraFilter:
+                select_previous_camera_filter();
+                return true;
             case FocusField::Screensaver:
                 select_previous_screensaver_mode();
                 return true;
@@ -318,6 +332,9 @@ bool ButterScreen::handle_key(uint32_t key, bool long_pressed) {
                 return true;
             case FocusField::Personality:
                 select_next_personality();
+                return true;
+            case FocusField::CameraFilter:
+                select_next_camera_filter();
                 return true;
             case FocusField::Screensaver:
                 select_next_screensaver_mode();
@@ -405,6 +422,13 @@ void ButterScreen::refresh_personality_display() {
     lv_dropdown_set_selected(personality_dropdown_, static_cast<uint16_t>(selected_personality_index_));
 }
 
+void ButterScreen::refresh_camera_filter_display() {
+    if (!camera_filter_dropdown_) {
+        return;
+    }
+    lv_dropdown_set_selected(camera_filter_dropdown_, static_cast<uint16_t>(selected_camera_filter_index_));
+}
+
 void ButterScreen::refresh_screensaver_mode_display() {
     if (!screensaver_mode_dropdown_) {
         return;
@@ -445,6 +469,7 @@ void ButterScreen::refresh_focus_display() {
     set_row_style(api_key_row_, focus_ == FocusField::ApiKey);
     set_row_style(model_row_, focus_ == FocusField::Model);
     set_row_style(personality_row_, focus_ == FocusField::Personality);
+    set_row_style(camera_filter_row_, focus_ == FocusField::CameraFilter);
     set_row_style(screensaver_row_, focus_ == FocusField::Screensaver);
     set_row_style(screensaver_timeout_row_, focus_ == FocusField::ScreensaverTimeout);
 
@@ -467,6 +492,10 @@ void ButterScreen::refresh_focus_display() {
             focus_row = personality_row_;
             focus_widget = personality_dropdown_;
             break;
+        case FocusField::CameraFilter:
+            focus_row = camera_filter_row_;
+            focus_widget = camera_filter_dropdown_;
+            break;
         case FocusField::Screensaver:
             focus_row = screensaver_row_;
             focus_widget = screensaver_mode_dropdown_;
@@ -477,11 +506,12 @@ void ButterScreen::refresh_focus_display() {
             break;
     }
 
-    const std::array<lv_obj_t*, 6> widgets = {
+    const std::array<lv_obj_t*, 7> widgets = {
         provider_dropdown_,
         api_key_textarea_,
         model_dropdown_,
         personality_dropdown_,
+        camera_filter_dropdown_,
         screensaver_mode_dropdown_,
         screensaver_timeout_dropdown_,
     };
@@ -518,8 +548,11 @@ void ButterScreen::focus_previous() {
         case FocusField::Personality:
             set_focus(FocusField::Model);
             break;
-        case FocusField::Screensaver:
+        case FocusField::CameraFilter:
             set_focus(FocusField::Personality);
+            break;
+        case FocusField::Screensaver:
+            set_focus(FocusField::CameraFilter);
             break;
         case FocusField::ScreensaverTimeout:
             set_focus(FocusField::Screensaver);
@@ -539,6 +572,9 @@ void ButterScreen::focus_next() {
             set_focus(FocusField::Personality);
             break;
         case FocusField::Personality:
+            set_focus(FocusField::CameraFilter);
+            break;
+        case FocusField::CameraFilter:
             set_focus(FocusField::Screensaver);
             break;
         case FocusField::Screensaver:
@@ -682,6 +718,40 @@ void ButterScreen::select_personality_by_index(std::size_t index) {
     refresh_status_display();
 }
 
+void ButterScreen::select_previous_camera_filter() {
+    selected_camera_filter_index_ =
+        (selected_camera_filter_index_ + app::kImageFilterCount - 1) % app::kImageFilterCount;
+    settings_.camera_filter = std::string(app::image_filter_id(
+        app::image_filter_from_index(selected_camera_filter_index_)));
+    dirty_ = true;
+    action_status_.clear();
+    refresh_camera_filter_display();
+    refresh_status_display();
+}
+
+void ButterScreen::select_next_camera_filter() {
+    selected_camera_filter_index_ = (selected_camera_filter_index_ + 1) % app::kImageFilterCount;
+    settings_.camera_filter = std::string(app::image_filter_id(
+        app::image_filter_from_index(selected_camera_filter_index_)));
+    dirty_ = true;
+    action_status_.clear();
+    refresh_camera_filter_display();
+    refresh_status_display();
+}
+
+void ButterScreen::select_camera_filter_by_index(std::size_t index) {
+    if (index >= app::kImageFilterCount) {
+        return;
+    }
+    selected_camera_filter_index_ = index;
+    settings_.camera_filter = std::string(app::image_filter_id(
+        app::image_filter_from_index(selected_camera_filter_index_)));
+    dirty_ = true;
+    action_status_.clear();
+    refresh_camera_filter_display();
+    refresh_status_display();
+}
+
 void ButterScreen::select_previous_screensaver_mode() {
     const std::size_t total = kScreensaverModeIds.size();
     selected_screensaver_mode_index_ = (selected_screensaver_mode_index_ + total - 1) % total;
@@ -784,6 +854,8 @@ bool ButterScreen::save_settings() {
     settings_.openai_api_key = openai_api_key_buffer_;
     settings_.openai_model = std::string(selected_openai_model());
     settings_.default_personality = std::string(selected_personality_id());
+    settings_.camera_filter = std::string(app::image_filter_id(
+        app::image_filter_from_index(selected_camera_filter_index_)));
     settings_.screensaver_mode = std::string(selected_screensaver_mode_id());
     settings_.screensaver_idle_seconds = selected_screensaver_idle_seconds();
 
@@ -902,6 +974,16 @@ void ButterScreen::personality_dropdown_changed_cb(lv_event_t* event) {
     const auto selected = lv_dropdown_get_selected(screen->personality_dropdown_);
     screen->set_focus(FocusField::Personality);
     screen->select_personality_by_index(selected);
+}
+
+void ButterScreen::camera_filter_dropdown_changed_cb(lv_event_t* event) {
+    auto* screen = static_cast<ButterScreen*>(lv_event_get_user_data(event));
+    if (!screen || !screen->camera_filter_dropdown_) {
+        return;
+    }
+    const auto selected = lv_dropdown_get_selected(screen->camera_filter_dropdown_);
+    screen->set_focus(FocusField::CameraFilter);
+    screen->select_camera_filter_by_index(selected);
 }
 
 void ButterScreen::screensaver_mode_dropdown_changed_cb(lv_event_t* event) {

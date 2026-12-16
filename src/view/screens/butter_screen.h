@@ -36,6 +36,7 @@ private:
         ApiKey,
         Model,
         Personality,
+        CameraFilter,
         Screensaver,
         ScreensaverTimeout,
     };
@@ -46,6 +47,7 @@ private:
     void refresh_active_api_key_display();
     void refresh_active_model_display();
     void refresh_personality_display();
+    void refresh_camera_filter_display();
     void refresh_screensaver_mode_display();
     void refresh_screensaver_timeout_display();
     void refresh_status_display();
@@ -62,6 +64,9 @@ private:
     void select_previous_personality();
     void select_next_personality();
     void select_personality_by_index(std::size_t index);
+    void select_previous_camera_filter();
+    void select_next_camera_filter();
+    void select_camera_filter_by_index(std::size_t index);
     void select_previous_screensaver_mode();
     void select_next_screensaver_mode();
     void select_screensaver_mode_by_index(std::size_t index);
@@ -85,6 +90,7 @@ private:
     static void provider_dropdown_changed_cb(lv_event_t* event);
     static void model_dropdown_changed_cb(lv_event_t* event);
     static void personality_dropdown_changed_cb(lv_event_t* event);
+    static void camera_filter_dropdown_changed_cb(lv_event_t* event);
     static void screensaver_mode_dropdown_changed_cb(lv_event_t* event);
     static void screensaver_timeout_dropdown_changed_cb(lv_event_t* event);
 
@@ -96,6 +102,7 @@ private:
     std::size_t selected_gemini_model_index_{0};
     std::size_t selected_openai_model_index_{0};
     std::size_t selected_personality_index_{0};
+    std::size_t selected_camera_filter_index_{0};
     std::size_t selected_screensaver_mode_index_{0};
     std::size_t selected_screensaver_timeout_index_{1};
     FocusField focus_{FocusField::Provider};
@@ -108,12 +115,14 @@ private:
     lv_obj_t* api_key_row_{nullptr};
     lv_obj_t* model_row_{nullptr};
     lv_obj_t* personality_row_{nullptr};
+    lv_obj_t* camera_filter_row_{nullptr};
     lv_obj_t* screensaver_row_{nullptr};
     lv_obj_t* screensaver_timeout_row_{nullptr};
     lv_obj_t* provider_dropdown_{nullptr};
     lv_obj_t* api_key_textarea_{nullptr};
     lv_obj_t* model_dropdown_{nullptr};
     lv_obj_t* personality_dropdown_{nullptr};
+    lv_obj_t* camera_filter_dropdown_{nullptr};
     lv_obj_t* screensaver_mode_dropdown_{nullptr};
     lv_obj_t* screensaver_timeout_dropdown_{nullptr};
     std::string action_status_;
