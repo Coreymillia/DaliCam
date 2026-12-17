@@ -24,6 +24,7 @@ DaliCam currently provides:
 - compact scrollable settings with provider-aware API key and model controls
 - idle screensaver with selectable timeout, an AI gallery slideshow, and procedural Scope, Rain, Orbit, Pulse, and CRT animations
 - local camera FX filters (Solarize, Neon Edge, Thermal, Comic, Game Boy, VHS, Glitch, Noir, Bloom) that work offline and can feed filtered captures into AI generation
+- in-process JPEG/PNG preview rendering with thumbnail caching for faster gallery, preview, and screensaver updates
 - browser-based Online Listings mode for writing store listings from item photos
 
 ## Quick start

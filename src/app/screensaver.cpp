@@ -229,13 +229,11 @@ bool Screensaver::show_slide_at(std::size_t start_index) {
         return false;
     }
 
-    const auto preview_file = paths_.temp_dir() / "screensaver-preview.raw";
     for (std::size_t attempt = 0; attempt < slide_paths_.size(); ++attempt) {
         const std::size_t index = (start_index + attempt) % slide_paths_.size();
         std::vector<uint8_t> rendered;
         std::string error;
         if (!render_letterboxed_preview(slide_paths_[index],
-                                        preview_file,
                                         kSlideCanvasWidth,
                                         kSlideCanvasHeight,
                                         rendered,

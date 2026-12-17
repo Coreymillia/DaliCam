@@ -98,7 +98,6 @@ std::string compact_filename_label(const std::filesystem::path& path, std::strin
 }
 
 bool load_canvas_preview(const std::filesystem::path& image_path,
-                         const std::filesystem::path& preview_file,
                          int canvas_width,
                          int canvas_height,
                          std::vector<uint8_t>& buffer,
@@ -106,7 +105,6 @@ bool load_canvas_preview(const std::filesystem::path& image_path,
                          lv_obj_t* hint_label,
                          std::string& error) {
     if (!app::render_letterboxed_preview(image_path,
-                                         preview_file,
                                          canvas_width,
                                          canvas_height,
                                          buffer,
@@ -1737,10 +1735,8 @@ void AppleScreen::set_preview_image(const std::filesystem::path& image_path) {
     preview_path_ = image_path.string();
     selected_source_path_ = image_path;
 
-    const auto preview_file = paths_.temp_dir() / "latest-preview.raw";
     std::string preview_error;
     if (!load_canvas_preview(image_path,
-                             preview_file,
                              kPreviewCanvasWidth,
                              kPreviewCanvasHeight,
                              preview_canvas_buffer_,
@@ -1839,10 +1835,8 @@ void AppleScreen::set_live_preview_frame(const std::vector<uint16_t>& frame, int
 void AppleScreen::set_gallery_preview_image(const std::filesystem::path& image_path) {
     gallery_preview_path_ = image_path.string();
 
-    const auto preview_file = paths_.temp_dir() / "gallery-preview.raw";
     std::string preview_error;
     if (!load_canvas_preview(image_path,
-                             preview_file,
                              kGalleryCanvasWidth,
                              kGalleryCanvasHeight,
                              gallery_canvas_buffer_,
