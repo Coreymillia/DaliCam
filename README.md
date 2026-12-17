@@ -22,6 +22,7 @@ DaliCam currently provides:
 - compact camera-first device layout with a letterboxed preview and clean preview cancellation
 - auto-hiding gallery overlays that stay out of the way while browsing
 - compact scrollable settings with provider-aware API key and model controls
+- QR code overlay in device settings for the eBay store and YouTube channel
 - idle screensaver with selectable timeout, an AI gallery slideshow, and procedural Scope, Rain, Orbit, Pulse, and CRT animations
 - local camera FX filters (Solarize, Neon Edge, Thermal, Comic, Game Boy, VHS, Glitch, Noir, Bloom) that work offline and can feed filtered captures into AI generation
 - in-process JPEG/PNG preview rendering with thumbnail caching for faster gallery, preview, and screensaver updates
@@ -148,8 +149,9 @@ The settings screen uses a compact scrollable row layout:
 - **Personality** — image generation preset
 - **Screensaver** — Off, AI, Camera, Mixed, Scope, Rain, Orbit, Pulse, or CRT
 - **Timeout** — 30 seconds through 3 minutes in 30-second steps
+- **QR Codes** — opens a full-screen overlay with QR codes for the eBay store and YouTube channel
 
-Up/Down moves between rows, Left/Right changes values, typing edits the active API key, Enter saves, and Esc returns.
+Up/Down moves between rows, Left/Right changes values, typing edits the active API key, Enter saves, and Esc returns. Select **QR Codes** and press Enter/Right (or click it) to open the QR overlay; press Esc/Back or click the backdrop to close it.
 
 ### Screensaver
 

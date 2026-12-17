@@ -26,6 +26,10 @@ namespace screen {
 namespace {
 
 constexpr std::size_t kMaxApiKeyLength = 128;
+constexpr std::string_view kEbayStoreUrl =
+    "https://www.ebay.com/str/coreymillia2012?_trksid=p4429486.m168239.l149086";
+constexpr std::string_view kYouTubeChannelUrl =
+    "https://www.youtube.com/@coreymillia";
 constexpr std::string_view kCustomPersonalityId = "custom";
 constexpr std::string_view kCustomPersonalityLabel = "Custom";
 constexpr std::string_view kProviderDropdownOptions = "Gemini\nOpenAI\nMeta";
@@ -272,6 +276,18 @@ void ButterScreen::build_content(lv_obj_t* content) {
     lv_dropdown_set_options(screensaver_timeout_dropdown_, screensaver_timeout_options.c_str());
     lv_obj_add_event_cb(screensaver_timeout_dropdown_, screensaver_timeout_dropdown_changed_cb, LV_EVENT_VALUE_CHANGED, this);
 
+    qr_row_ = make_row("QR Codes");
+    lv_obj_add_flag(qr_row_, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(qr_row_, qr_row_clicked_cb, LV_EVENT_CLICKED, this);
+    qr_hint_label_ = lv_label_create(qr_row_);
+    lv_label_set_text(qr_hint_label_, "eBay / YouTube");
+    lv_obj_set_width(qr_hint_label_, 210);
+    lv_label_set_long_mode(qr_hint_label_, LV_LABEL_LONG_CLIP);
+    lv_obj_set_style_text_align(qr_hint_label_, LV_TEXT_ALIGN_RIGHT, 0);
+    auto* qr_hint_font = assets().load_standard_font(9, app::StandardFontWeight::Regular);
+    lv_obj_set_style_text_font(qr_hint_label_, qr_hint_font ? qr_hint_font : &lv_font_montserrat_10, 0);
+    reactive::bind_theme(qr_hint_label_, view_model().dark_mode_subject(), reactive::ThemeRole::Text);
+
     refresh_provider_display();
     refresh_active_api_key_display();
     refresh_active_model_display();
@@ -281,11 +297,77 @@ void ButterScreen::build_content(lv_obj_t* content) {
     refresh_screensaver_timeout_display();
     refresh_focus_display();
     refresh_status_display();
+
+    qr_overlay_ = lv_obj_create(root());
+    lv_obj_remove_style_all(qr_overlay_);
+    lv_obj_set_size(qr_overlay_, view::kScreenWidth, view::kScreenHeight);
+    lv_obj_set_pos(qr_overlay_, 0, 0);
+    reactive::bind_theme(qr_overlay_, view_model().dark_mode_subject(), reactive::ThemeRole::Screen);
+    lv_obj_clear_flag(qr_overlay_, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(qr_overlay_, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(qr_overlay_, qr_overlay_clicked_cb, LV_EVENT_CLICKED, this);
+
+    auto* qr_title = lv_label_create(qr_overlay_);
+    lv_label_set_text(qr_title, "Scan to visit");
+    auto* qr_title_font = assets().load_standard_font(12, app::StandardFontWeight::Bold);
+    lv_obj_set_style_text_font(qr_title, qr_title_font ? qr_title_font : &lv_font_montserrat_12, 0);
+    lv_obj_align(qr_title, LV_ALIGN_TOP_LEFT, 8, 4);
+    reactive::bind_theme(qr_title, view_model().dark_mode_subject(), reactive::ThemeRole::Text);
+
+    auto* qr_close_hint = lv_label_create(qr_overlay_);
+    lv_label_set_text(qr_close_hint, "ESC / Back: Close");
+    auto* qr_close_font = assets().load_standard_font(9, app::StandardFontWeight::Regular);
+    lv_obj_set_style_text_font(qr_close_hint, qr_close_font ? qr_close_font : &lv_font_montserrat_10, 0);
+    lv_obj_align(qr_close_hint, LV_ALIGN_TOP_RIGHT, -8, 5);
+    reactive::bind_theme(qr_close_hint, view_model().dark_mode_subject(), reactive::ThemeRole::Text);
+
+    const auto make_qr_panel = [&](const char* label_text, std::string_view url) {
+        auto* panel = lv_obj_create(qr_overlay_);
+        lv_obj_remove_style_all(panel);
+        reactive::bind_theme(panel, view_model().dark_mode_subject(), reactive::ThemeRole::Button);
+        lv_obj_set_size(panel, 154, 136);
+        lv_obj_set_style_radius(panel, 6, 0);
+        lv_obj_set_style_pad_all(panel, 0, 0);
+        lv_obj_clear_flag(panel, LV_OBJ_FLAG_SCROLLABLE);
+
+        auto* qr = lv_qrcode_create(panel);
+        lv_obj_set_style_border_width(qr, 0, 0);
+        lv_obj_set_style_pad_all(qr, 0, 0);
+        lv_qrcode_set_size(qr, 116);
+        lv_qrcode_set_dark_color(qr, lv_color_black());
+        lv_qrcode_set_light_color(qr, lv_color_white());
+        lv_qrcode_set_quiet_zone(qr, true);
+        lv_obj_align(qr, LV_ALIGN_TOP_MID, 0, 2);
+        (void) lv_qrcode_update(qr, url.data(), static_cast<uint32_t>(url.size()));
+
+        auto* label = lv_label_create(panel);
+        lv_label_set_text(label, label_text);
+        auto* label_font = assets().load_standard_font(10, app::StandardFontWeight::Bold);
+        lv_obj_set_style_text_font(label, label_font ? label_font : &lv_font_montserrat_10, 0);
+        lv_obj_align(label, LV_ALIGN_BOTTOM_MID, 0, -3);
+        reactive::bind_theme(label, view_model().dark_mode_subject(), reactive::ThemeRole::Text);
+        return panel;
+    };
+
+    auto* ebay_panel = make_qr_panel("eBay Store", kEbayStoreUrl);
+    lv_obj_align(ebay_panel, LV_ALIGN_TOP_LEFT, 4, 22);
+    auto* youtube_panel = make_qr_panel("YouTube", kYouTubeChannelUrl);
+    lv_obj_align(youtube_panel, LV_ALIGN_TOP_RIGHT, -4, 22);
+
+    lv_obj_add_flag(qr_overlay_, LV_OBJ_FLAG_HIDDEN);
 }
 
 bool ButterScreen::handle_key(uint32_t key, bool long_pressed) {
     if (key == platform::kKeyPrintScreen) {
         return false;
+    }
+
+    if (qr_overlay_visible()) {
+        if (key == platform::kKeyHelp) {
+            return false;
+        }
+        close_qr_overlay();
+        return true;
     }
 
     if (key == LV_KEY_ESC) {
@@ -329,6 +411,8 @@ bool ButterScreen::handle_key(uint32_t key, bool long_pressed) {
             case FocusField::ScreensaverTimeout:
                 select_previous_screensaver_timeout();
                 return true;
+            case FocusField::QrCodes:
+                return true;
         }
     }
 
@@ -354,10 +438,17 @@ bool ButterScreen::handle_key(uint32_t key, bool long_pressed) {
             case FocusField::ScreensaverTimeout:
                 select_next_screensaver_timeout();
                 return true;
+            case FocusField::QrCodes:
+                open_qr_overlay();
+                return true;
         }
     }
 
     if (key == LV_KEY_ENTER || key == '\r' || key == '\n') {
+        if (focus_ == FocusField::QrCodes) {
+            open_qr_overlay();
+            return true;
+        }
         return save_settings();
     }
 
@@ -494,6 +585,7 @@ void ButterScreen::refresh_focus_display() {
     set_row_style(camera_filter_row_, focus_ == FocusField::CameraFilter);
     set_row_style(screensaver_row_, focus_ == FocusField::Screensaver);
     set_row_style(screensaver_timeout_row_, focus_ == FocusField::ScreensaverTimeout);
+    set_row_style(qr_row_, focus_ == FocusField::QrCodes);
 
     lv_obj_t* focus_row = nullptr;
     lv_obj_t* focus_widget = nullptr;
@@ -525,6 +617,9 @@ void ButterScreen::refresh_focus_display() {
         case FocusField::ScreensaverTimeout:
             focus_row = screensaver_timeout_row_;
             focus_widget = screensaver_timeout_dropdown_;
+            break;
+        case FocusField::QrCodes:
+            focus_row = qr_row_;
             break;
     }
 
@@ -559,7 +654,7 @@ void ButterScreen::set_focus(FocusField field) {
 void ButterScreen::focus_previous() {
     switch (focus_) {
         case FocusField::Provider:
-            set_focus(FocusField::ScreensaverTimeout);
+            set_focus(FocusField::QrCodes);
             break;
         case FocusField::ApiKey:
             set_focus(FocusField::Provider);
@@ -578,6 +673,9 @@ void ButterScreen::focus_previous() {
             break;
         case FocusField::ScreensaverTimeout:
             set_focus(FocusField::Screensaver);
+            break;
+        case FocusField::QrCodes:
+            set_focus(FocusField::ScreensaverTimeout);
             break;
     }
 }
@@ -603,6 +701,9 @@ void ButterScreen::focus_next() {
             set_focus(FocusField::ScreensaverTimeout);
             break;
         case FocusField::ScreensaverTimeout:
+            set_focus(FocusField::QrCodes);
+            break;
+        case FocusField::QrCodes:
             set_focus(FocusField::Provider);
             break;
     }
@@ -880,6 +981,25 @@ std::size_t ButterScreen::screensaver_timeout_index_for(std::uint32_t seconds) {
     return 1;
 }
 
+void ButterScreen::open_qr_overlay() {
+    if (!qr_overlay_ || !lv_obj_is_valid(qr_overlay_)) {
+        return;
+    }
+    lv_obj_move_foreground(qr_overlay_);
+    lv_obj_remove_flag(qr_overlay_, LV_OBJ_FLAG_HIDDEN);
+}
+
+void ButterScreen::close_qr_overlay() {
+    if (qr_overlay_ && lv_obj_is_valid(qr_overlay_)) {
+        lv_obj_add_flag(qr_overlay_, LV_OBJ_FLAG_HIDDEN);
+    }
+}
+
+bool ButterScreen::qr_overlay_visible() const {
+    return qr_overlay_ && lv_obj_is_valid(qr_overlay_) &&
+           !lv_obj_has_flag(qr_overlay_, LV_OBJ_FLAG_HIDDEN);
+}
+
 bool ButterScreen::save_settings() {
     settings_.generation_provider = std::string(app::provider_to_string(selected_provider()));
     settings_.gemini_api_key = gemini_api_key_buffer_;
@@ -1076,6 +1196,23 @@ void ButterScreen::screensaver_timeout_dropdown_changed_cb(lv_event_t* event) {
     const auto selected = lv_dropdown_get_selected(screen->screensaver_timeout_dropdown_);
     screen->set_focus(FocusField::ScreensaverTimeout);
     screen->select_screensaver_timeout_by_index(selected);
+}
+
+void ButterScreen::qr_row_clicked_cb(lv_event_t* event) {
+    auto* screen = static_cast<ButterScreen*>(lv_event_get_user_data(event));
+    if (!screen) {
+        return;
+    }
+    screen->set_focus(FocusField::QrCodes);
+    screen->open_qr_overlay();
+}
+
+void ButterScreen::qr_overlay_clicked_cb(lv_event_t* event) {
+    auto* screen = static_cast<ButterScreen*>(lv_event_get_user_data(event));
+    if (!screen || lv_event_get_target(event) != screen->qr_overlay_) {
+        return;
+    }
+    screen->close_qr_overlay();
 }
 
 } // namespace screen

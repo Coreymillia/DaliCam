@@ -39,6 +39,7 @@ private:
         CameraFilter,
         Screensaver,
         ScreensaverTimeout,
+        QrCodes,
     };
 
     void build_content(lv_obj_t* content) override;
@@ -52,6 +53,9 @@ private:
     void refresh_screensaver_timeout_display();
     void refresh_status_display();
     void refresh_focus_display();
+    void open_qr_overlay();
+    void close_qr_overlay();
+    bool qr_overlay_visible() const;
     void set_focus(FocusField field);
     void focus_previous();
     void focus_next();
@@ -95,6 +99,8 @@ private:
     static void camera_filter_dropdown_changed_cb(lv_event_t* event);
     static void screensaver_mode_dropdown_changed_cb(lv_event_t* event);
     static void screensaver_timeout_dropdown_changed_cb(lv_event_t* event);
+    static void qr_row_clicked_cb(lv_event_t* event);
+    static void qr_overlay_clicked_cb(lv_event_t* event);
 
     app::Settings& settings_;
     const app::Paths& paths_;
@@ -122,6 +128,9 @@ private:
     lv_obj_t* camera_filter_row_{nullptr};
     lv_obj_t* screensaver_row_{nullptr};
     lv_obj_t* screensaver_timeout_row_{nullptr};
+    lv_obj_t* qr_row_{nullptr};
+    lv_obj_t* qr_hint_label_{nullptr};
+    lv_obj_t* qr_overlay_{nullptr};
     lv_obj_t* provider_dropdown_{nullptr};
     lv_obj_t* api_key_textarea_{nullptr};
     lv_obj_t* model_dropdown_{nullptr};

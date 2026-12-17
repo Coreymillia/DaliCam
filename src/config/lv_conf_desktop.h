@@ -169,6 +169,7 @@
 #define LV_USE_LABEL                       1
 #define LV_USE_BUTTON                      1
 #define LV_USE_IMAGE                       1
+#define LV_USE_QRCODE                      1
 #define LV_USE_LIST                        1
 #define LV_USE_TEXTAREA                    1
 #define LV_USE_KEYBOARD                    1
