@@ -950,6 +950,7 @@ void AppleScreen::show_prompt_mode() {
     const bool had_live_preview =
         live_preview_active_ || mode_ == ScreenMode::Preview || mode_ == ScreenMode::CaptureConfirm;
     mode_ = ScreenMode::Prompt;
+    view_model().set_camera_capture_active(false);
     if (preview_session_) {
         preview_session_->stop();
     }
@@ -1004,6 +1005,7 @@ void AppleScreen::show_prompt_mode() {
 
 void AppleScreen::show_preview_mode() {
     mode_ = ScreenMode::Preview;
+    view_model().set_camera_capture_active(true);
     reload_settings_from_disk();
     update_preview_refresh_timer_period();
     if (preview_session_) {
@@ -1057,6 +1059,7 @@ void AppleScreen::show_preview_mode() {
 
 void AppleScreen::show_capture_confirm_mode() {
     mode_ = ScreenMode::CaptureConfirm;
+    view_model().set_camera_capture_active(confirm_action_ == ConfirmAction::Capture);
     if (preview_card_) {
         lv_obj_set_size(preview_card_, LV_PCT(100), LV_PCT(100));
         lv_obj_clear_flag(preview_card_, LV_OBJ_FLAG_SCROLLABLE);
@@ -1260,6 +1263,7 @@ void AppleScreen::show_gallery_mode(GalleryKind kind) {
 void AppleScreen::open_gallery(GalleryKind kind) {
     gallery_kind_ = kind;
     mode_ = ScreenMode::Gallery;
+    view_model().set_camera_capture_active(false);
     if (preview_card_) {
         lv_obj_add_flag(preview_card_, LV_OBJ_FLAG_HIDDEN);
     }

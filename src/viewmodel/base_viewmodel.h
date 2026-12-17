@@ -37,6 +37,8 @@ public:
     void set_header_status(const char* text);
 
     model::AppPage current_page() const;
+    bool camera_capture_active() const;
+    void set_camera_capture_active(bool active);
     void show_apple_page();
     void show_butter_page();
     void toggle_page();

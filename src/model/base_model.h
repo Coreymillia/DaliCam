@@ -26,9 +26,13 @@ public:
     void set_current_page(AppPage page);
     void toggle_page();
 
+    bool camera_capture_active() const;
+    void set_camera_capture_active(bool active);
+
 private:
     bool dark_mode_ = false;
     AppPage current_page_ = AppPage::Apple;
+    bool camera_capture_active_ = false;
 };
 
 } // namespace model

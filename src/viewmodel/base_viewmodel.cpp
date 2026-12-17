@@ -86,6 +86,14 @@ model::AppPage BaseViewModel::current_page() const {
     return model_.current_page();
 }
 
+bool BaseViewModel::camera_capture_active() const {
+    return model_.camera_capture_active();
+}
+
+void BaseViewModel::set_camera_capture_active(bool active) {
+    model_.set_camera_capture_active(active);
+}
+
 void BaseViewModel::show_apple_page() {
     model_.set_current_page(model::AppPage::Apple);
     publish_all();

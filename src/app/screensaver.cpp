@@ -7,6 +7,7 @@
 #include "screensaver.h"
 
 #include "asset_manager.h"
+#include "base_viewmodel.h"
 #include "image_preview.h"
 #include "logger.h"
 #include "paths.h"
@@ -289,7 +290,7 @@ void Screensaver::advance_slide() {
 }
 
 void Screensaver::activate() {
-    if (active_) {
+    if (active_ || view_model_.camera_capture_active()) {
         return;
     }
 
@@ -326,6 +327,14 @@ void Screensaver::activate() {
 void Screensaver::timer_cb(lv_timer_t* timer) {
     auto* screensaver = static_cast<Screensaver*>(lv_timer_get_user_data(timer));
     if (!screensaver) {
+        return;
+    }
+
+    if (screensaver->view_model_.camera_capture_active()) {
+        if (screensaver->active_) {
+            screensaver->wake();
+        }
+        screensaver->last_activity_ms_ = lv_tick_get();
         return;
     }
 

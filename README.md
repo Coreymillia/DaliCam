@@ -150,7 +150,7 @@ Up/Down moves between rows, Left/Right changes values, typing edits the active A
 
 ### Screensaver
 
-When DaliCam is idle for the configured timeout, the screensaver activates and consumes the next key press or click to wake. In **AI** mode, DaliCam displays images from the AI Gallery full-screen with aspect ratio preserved and advances every 30 seconds. If there are no AI images yet, it shows a clean fallback message. Camera and Mixed modes are available in settings but currently show placeholder screens until that rendering path is implemented. Select **Off** to disable the screensaver.
+When DaliCam is idle for the configured timeout, the screensaver activates and consumes the next key press or click to wake. Screensaver activation is paused during live camera preview/capture, and the idle timer starts fresh after leaving the camera. In **AI** mode, DaliCam displays images from the AI Gallery full-screen with aspect ratio preserved and advances every 30 seconds. If there are no AI images yet, it shows a clean fallback message. Camera and Mixed modes are available in settings but currently show placeholder screens until that rendering path is implemented. Select **Off** to disable the screensaver.
 
 ## WebUI user guide
 
@@ -280,6 +280,20 @@ Style presets:
 - Mexican Muralism
 - Ndebele Art
 - Australian Aboriginal Dot Painting
+
+Reality Lab presets:
+
+- Gravity Failure
+- Broken Reflection
+- Scale Anomaly
+- Impossible Architecture
+- Double Exposure
+- Liquid Chrome
+- Infrared Vision
+- Glass Distortion
+- Bioluminescence
+- Alien Horizon
+- Frozen Moment
 
 The preset selector is available on both the device and the WebUI.
 

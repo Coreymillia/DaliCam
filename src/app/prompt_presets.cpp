@@ -15,6 +15,15 @@
 namespace app {
 namespace {
 
+constexpr std::string_view kRealityLabSharedRules = R"PROMPT(Shared subject preservation rules:
+- Use the supplied photograph as the actual foundation of the final image, not merely as inspiration.
+- Preserve the identity, facial features, body shape, pose, clothing, recognizable objects, and original photographic details of the main subject.
+- Do not unnecessarily redraw, replace, beautify, or reinterpret the subject.
+- Preserve existing textures and details wherever possible.
+- Apply the requested transformation selectively to the environment, materials, lighting, atmosphere, perspective, or individual objects.
+- Maintain the original photographic composition and recognizable scene.
+- The final result must look like a real photograph of an extraordinary or physically impossible event, not a painting, cartoon, illustration, or digital drawing.)PROMPT";
+
 const std::array<PromptPreset, kPromptPresetCount> kPresets{{
     {
         "dali-dream",
@@ -134,6 +143,83 @@ ABSOLUTE CONSTRAINTS: Zero color, zero grayscale, zero gradients, zero photoreal
         R"PROMPT(Restyle the photo as contemporary Australian Aboriginal dot painting inspired by Central and Western Desert art traditions: intricate concentric dot patterns, rhythmic dotted lines and fields, an aerial landscape-like composition, and an earth ochre palette with vibrant contemporary accents. Preserve the original subject and main composition while translating forms into a dense dot-pattern visual language. Be respectful: do not copy specific sacred or ceremonial designs, Dreaming stories, cultural symbols, or artist-specific works, and do not invent cultural symbols or add fake text, signatures, or watermarks. Present this as a respectful stylistic interpretation, not authentic cultural authorship, and do not mix in unrelated styles.)PROMPT",
         R"PROMPT(Transform the image into a contemporary Australian Aboriginal dot painting with intricate concentric dot patterns, rhythmic dotted fields, aerial landscape-like composition, and earth ochre colors with vibrant accents while preserving the main subject and composition.)PROMPT",
     },
+    {
+        "gravity-failure",
+        "Gravity Failure",
+        R"PROMPT(Transform the surrounding environment into a photorealistic gravity-defying scene. Allow nearby objects to float, tilt, bend, or suspend in midair. Introduce subtle impossible physics while retaining realistic materials, natural shadows, and photographic lighting. Preserve the original subject, identity, facial features, clothing, objects, and composition. The result should look like an actual photograph of an impossible event, not a painting, illustration, or cartoon.)PROMPT",
+        R"PROMPT(Create a photorealistic gravity-defying version of the image where nearby objects float or suspend in midair with realistic materials, natural shadows, and photographic lighting while preserving the original subject and composition.)PROMPT",
+        kRealityLabSharedRules,
+    },
+    {
+        "broken-reflection",
+        "Broken Reflection",
+        R"PROMPT(Keep the original subject and photograph recognizable and realistic. Alter reflective surfaces to show an alternate version of the scene. Mirrors may reveal different surroundings, reflections may contain unexpected objects, and reflective water may show an impossible sky or landscape. Preserve the actual subject outside the reflections. Use convincing real-world reflections, photographic detail, and natural lighting. Avoid painterly or illustrated effects.)PROMPT",
+        R"PROMPT(Keep the original subject realistic and alter reflective surfaces to show an alternate scene or impossible reflection with convincing photographic detail, natural lighting, and no painterly or illustrated effects.)PROMPT",
+        kRealityLabSharedRules,
+    },
+    {
+        "scale-anomaly",
+        "Scale Anomaly",
+        R"PROMPT(Retain the original photograph and its primary subject. Introduce dramatic changes in the relative scale of selected objects and environmental elements. Make ordinary items appear enormous or unusually miniature while maintaining realistic material textures, perspective, shadows, and depth of field. Do not arbitrarily replace the main subject. Create the appearance of a physically photographed world where scale has become impossible.)PROMPT",
+        R"PROMPT(Create a photorealistic scene with dramatic impossible scale changes to selected objects while keeping the main subject, materials, perspective, shadows, and depth of field realistic.)PROMPT",
+        kRealityLabSharedRules,
+    },
+    {
+        "impossible-architecture",
+        "Impossible Architecture",
+        R"PROMPT(Preserve the original subject, people, and recognizable objects. Distort the surrounding architecture and environment using impossible perspective, curved walls, folding surfaces, looping hallways, and unusual spatial geometry. Maintain realistic construction materials, photographic lighting, and believable shadows. The scene should feel like a photograph taken inside an architecturally impossible space.)PROMPT",
+        R"PROMPT(Place the preserved subject in a photorealistic impossible architectural space with curved walls, folding surfaces, looping geometry, realistic materials, and natural photographic lighting.)PROMPT",
+        kRealityLabSharedRules,
+    },
+    {
+        "double-exposure",
+        "Double Exposure",
+        R"PROMPT(Preserve the original subject's identity, shape, and photographic appearance. Introduce a sophisticated analog double-exposure photographic effect. Blend a secondary landscape, natural environment, or architectural scene selectively within the subject's silhouette and portions of the background. Retain visible original details and realistic photographic textures. Use natural transitions rather than cartoon-like outlines or painted effects.)PROMPT",
+        R"PROMPT(Create a sophisticated analog double-exposure photograph blending a secondary landscape or architectural scene into the preserved subject and background with natural transitions and realistic photographic texture.)PROMPT",
+        kRealityLabSharedRules,
+    },
+    {
+        "liquid-chrome",
+        "Liquid Chrome",
+        R"PROMPT(Maintain the original photograph, subject identity, and composition. Selectively transform portions of nearby objects or nonessential environmental surfaces into flowing liquid chrome and polished reflective metal. Allow metallic surfaces to stretch, drip, ripple, and deform naturally while preserving untouched portions of the photograph. Create convincing reflections, realistic highlights, and physical material detail. Avoid turning the entire image into metal.)PROMPT",
+        R"PROMPT(Selectively transform portions of nearby objects or nonessential environmental surfaces into flowing liquid chrome with realistic reflections and highlights while preserving the main subject and untouched parts of the photograph.)PROMPT",
+        kRealityLabSharedRules,
+    },
+    {
+        "infrared-vision",
+        "Infrared Vision",
+        R"PROMPT(Preserve the original photograph's subject, objects, and composition. Reinterpret the scene as an authentic infrared photograph captured with a modified infrared camera. Transform vegetation into luminous white and pale tones, deepen skies and shadows, and introduce unusual infrared color responses across natural materials. Preserve realistic photographic detail, recognizable faces, surface textures, and physical objects. Do not convert the image into an illustration.)PROMPT",
+        R"PROMPT(Reinterpret the image as an authentic infrared photograph with luminous white and pale vegetation, deeper skies and shadows, unusual infrared color responses, and realistic photographic detail while preserving the subject and composition.)PROMPT",
+        kRealityLabSharedRules,
+    },
+    {
+        "glass-distortion",
+        "Glass Distortion",
+        R"PROMPT(Retain the original photograph and main subject. Introduce selective optical distortions using transparent glass, crystal, and refractive surfaces. Allow portions of the background and nearby objects to bend, stretch, split into subtle spectral colors, or appear magnified through invisible glass lenses. Keep the main subject recognizable and mostly undistorted. Use physically convincing refraction, realistic highlights, and natural photographic detail.)PROMPT",
+        R"PROMPT(Add selective optical distortion through transparent glass or crystal that bends and refracts background elements with subtle spectral highlights while keeping the main subject recognizable and mostly undistorted.)PROMPT",
+        kRealityLabSharedRules,
+    },
+    {
+        "bioluminescence",
+        "Bioluminescence",
+        R"PROMPT(Preserve the original photograph and its recognizable subject. Transform selected natural elements and environmental surfaces into bioluminescent materials. Introduce organic glowing veins, luminous edges, subtle colored light emissions, and glowing particles. Existing objects should remain recognizable beneath their altered appearance. Add realistic light spill onto surrounding surfaces and believable illumination without turning the photograph into fantasy artwork or a cartoon.)PROMPT",
+        R"PROMPT(Add bioluminescent organic glowing veins, luminous edges, particles, and realistic light spill to selected natural elements while preserving the original subject and photographic realism.)PROMPT",
+        kRealityLabSharedRules,
+    },
+    {
+        "alien-horizon",
+        "Alien Horizon",
+        R"PROMPT(Preserve the original foreground, primary subject, and recognizable objects. Transform the distant environment and sky into an extraordinary extraterrestrial landscape. Introduce enormous celestial bodies, unfamiliar atmospheric colors, unusual cloud formations, distant planetary terrain, and strange atmospheric phenomena. Keep the foreground photographic and grounded in the original image. Blend the altered environment naturally with realistic light and shadows.)PROMPT",
+        R"PROMPT(Replace the distant environment and sky with an extraordinary photorealistic alien landscape featuring enormous celestial bodies, unusual atmospheric colors, and strange phenomena while keeping the foreground subject grounded in the original image.)PROMPT",
+        kRealityLabSharedRules,
+    },
+    {
+        "frozen-moment",
+        "Frozen Moment",
+        R"PROMPT(Preserve the original subject and photograph. Create the illusion that time has suddenly stopped. Suspend appropriate moving elements such as water droplets, dust, leaves, fabric, rain, or airborne objects in precise mid-motion. Keep static objects and the primary subject intact. Use ultra-detailed high-speed photography aesthetics, realistic motion details, natural lighting, and convincing depth. Do not invent unnecessary objects when the photograph already contains suitable elements.)PROMPT",
+        R"PROMPT(Create the illusion that time has stopped by suspending appropriate moving elements like water droplets, dust, leaves, fabric, rain, or airborne objects in precise mid-motion with ultra-detailed high-speed photographic realism.)PROMPT",
+        kRealityLabSharedRules,
+    },
 }};
 
 std::string trim(std::string value) {
@@ -168,15 +254,28 @@ const PromptPreset& default_prompt_preset() {
 
 std::string build_prompt(const PromptPreset& preset, std::string_view user_prompt) {
     const auto trimmed = trim(std::string(user_prompt));
-    if (trimmed.empty()) {
-        return std::string(preset.fallback_prompt);
-    }
+    const auto append = [](std::string& output, std::string_view part) {
+        if (part.empty()) {
+            return;
+        }
+        if (!output.empty()) {
+            output.append("\n\n");
+        }
+        output.append(part);
+    };
 
     std::string prompt;
-    prompt.reserve(preset.style_prompt.size() + trimmed.size() + 2);
-    prompt.append(preset.style_prompt);
-    prompt.append("\n\n");
-    prompt.append(trimmed);
+    if (trimmed.empty()) {
+        prompt.reserve(preset.fallback_prompt.size() + preset.shared_rules.size() + 2);
+        append(prompt, preset.fallback_prompt);
+        append(prompt, preset.shared_rules);
+        return prompt;
+    }
+
+    prompt.reserve(preset.style_prompt.size() + preset.shared_rules.size() + trimmed.size() + 4);
+    append(prompt, preset.style_prompt);
+    append(prompt, preset.shared_rules);
+    append(prompt, trimmed);
     return prompt;
 }
 

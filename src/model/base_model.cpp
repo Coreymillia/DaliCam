@@ -41,4 +41,12 @@ void BaseModel::toggle_page() {
     current_page_ = current_page_ == AppPage::Apple ? AppPage::Butter : AppPage::Apple;
 }
 
+bool BaseModel::camera_capture_active() const {
+    return camera_capture_active_;
+}
+
+void BaseModel::set_camera_capture_active(bool active) {
+    camera_capture_active_ = active;
+}
+
 } // namespace model
