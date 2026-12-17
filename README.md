@@ -266,6 +266,21 @@ Current presets include:
 - M.C. Escher
 - Vector Sheet
 
+Style presets:
+
+- Chinese Ink Wash
+- Chinese Gongbi Painting
+- Blue-Green Chinese Landscape
+- Japanese Ukiyo-e
+- Madhubani
+- Warli Tribal Art
+- Gond Art
+- Mughal Miniature
+- Persian Miniature
+- Mexican Muralism
+- Ndebele Art
+- Australian Aboriginal Dot Painting
+
 The preset selector is available on both the device and the WebUI.
 
 ## Storage layout
