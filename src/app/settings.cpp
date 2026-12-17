@@ -148,7 +148,9 @@ std::string unescape_multiline(std::string value) {
 
 std::string normalize_screensaver_mode(std::string value) {
     value = lowercase(trim(std::move(value)));
-    if (value == "ai" || value == "camera" || value == "mixed") {
+    if (value == "ai" || value == "camera" || value == "mixed" ||
+        value == "scope" || value == "rain" || value == "orbit" ||
+        value == "pulse" || value == "crt") {
         return value;
     }
     return "off";

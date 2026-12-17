@@ -65,12 +65,20 @@ Screensaver::Screensaver(viewmodel::BaseViewModel& view_model,
       paths_(paths) {
     last_activity_ms_ = lv_tick_get();
     timer_ = lv_timer_create(timer_cb, kTimerPeriodMs, this);
+    animation_timer_ = lv_timer_create(animation_timer_cb, 33, this);
+    if (animation_timer_) {
+        lv_timer_pause(animation_timer_);
+    }
 }
 
 Screensaver::~Screensaver() {
     if (timer_) {
         lv_timer_delete(timer_);
         timer_ = nullptr;
+    }
+    if (animation_timer_) {
+        lv_timer_delete(animation_timer_);
+        animation_timer_ = nullptr;
     }
     if (overlay_ && lv_obj_is_valid(overlay_)) {
         lv_obj_delete(overlay_);
@@ -92,6 +100,10 @@ void Screensaver::wake() {
         return;
     }
     active_ = false;
+    if (animation_timer_) {
+        lv_timer_pause(animation_timer_);
+    }
+    animation_ = ScreensaverAnimation::None;
     if (overlay_ && lv_obj_is_valid(overlay_)) {
         lv_obj_add_flag(overlay_, LV_OBJ_FLAG_HIDDEN);
     }
@@ -127,6 +139,24 @@ void Screensaver::build_overlay() {
     lv_obj_add_flag(image_canvas_, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(image_canvas_, overlay_clicked_cb, LV_EVENT_CLICKED, this);
     lv_obj_add_flag(image_canvas_, LV_OBJ_FLAG_HIDDEN);
+
+    animation_buffer_.assign(
+        static_cast<std::size_t>(kScreensaverAnimationWidth) *
+            static_cast<std::size_t>(kScreensaverAnimationHeight),
+        0);
+    animation_canvas_ = lv_canvas_create(overlay_);
+    lv_obj_remove_style_all(animation_canvas_);
+    lv_obj_set_size(animation_canvas_, kScreensaverAnimationWidth, kScreensaverAnimationHeight);
+    lv_obj_align(animation_canvas_, LV_ALIGN_TOP_LEFT, 0, 0);
+    lv_obj_clear_flag(animation_canvas_, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(animation_canvas_, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(animation_canvas_, overlay_clicked_cb, LV_EVENT_CLICKED, this);
+    lv_canvas_set_buffer(animation_canvas_,
+                         animation_buffer_.data(),
+                         kScreensaverAnimationWidth,
+                         kScreensaverAnimationHeight,
+                         LV_COLOR_FORMAT_RGB565);
+    lv_obj_add_flag(animation_canvas_, LV_OBJ_FLAG_HIDDEN);
 
     title_label_ = lv_label_create(overlay_);
     lv_label_set_text(title_label_, "Screensaver");
@@ -228,6 +258,9 @@ bool Screensaver::show_slide_at(std::size_t start_index) {
         slide_index_ = index;
         next_slide_ms_ = lv_tick_get();
 
+        if (animation_canvas_) {
+            lv_obj_add_flag(animation_canvas_, LV_OBJ_FLAG_HIDDEN);
+        }
         if (title_label_) {
             lv_obj_add_flag(title_label_, LV_OBJ_FLAG_HIDDEN);
         }
@@ -251,6 +284,9 @@ bool Screensaver::show_slide_at(std::size_t start_index) {
 void Screensaver::show_placeholder(const std::string& mode, bool no_images) {
     if (image_canvas_) {
         lv_obj_add_flag(image_canvas_, LV_OBJ_FLAG_HIDDEN);
+    }
+    if (animation_canvas_) {
+        lv_obj_add_flag(animation_canvas_, LV_OBJ_FLAG_HIDDEN);
     }
     if (title_label_) {
         if (no_images && mode == "ai") {
@@ -301,8 +337,32 @@ void Screensaver::activate() {
 
     build_overlay();
     next_slide_ms_ = lv_tick_get();
+    if (animation_timer_) {
+        lv_timer_pause(animation_timer_);
+    }
+    animation_ = ScreensaverAnimation::None;
 
-    if (mode == "ai") {
+    if (is_procedural_screensaver_mode(mode)) {
+        slide_paths_.clear();
+        animation_ = screensaver_animation_from_mode(mode);
+        animation_start_ms_ = lv_tick_get();
+        if (image_canvas_) {
+            lv_obj_add_flag(image_canvas_, LV_OBJ_FLAG_HIDDEN);
+        }
+        if (title_label_) {
+            lv_obj_add_flag(title_label_, LV_OBJ_FLAG_HIDDEN);
+        }
+        if (hint_label_) {
+            lv_obj_add_flag(hint_label_, LV_OBJ_FLAG_HIDDEN);
+        }
+        if (animation_canvas_) {
+            render_screensaver_animation(animation_, animation_buffer_, 0.0f);
+            lv_obj_invalidate(animation_canvas_);
+            lv_obj_remove_flag(animation_canvas_, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_move_foreground(animation_canvas_);
+        }
+    }
+    else if (mode == "ai") {
         collect_slides();
         slide_index_ = 0;
         if (show_slide_at(0)) {
@@ -321,6 +381,9 @@ void Screensaver::activate() {
         lv_obj_remove_flag(overlay_, LV_OBJ_FLAG_HIDDEN);
     }
     active_ = true;
+    if (animation_ != ScreensaverAnimation::None && animation_timer_) {
+        lv_timer_resume(animation_timer_);
+    }
     LOG_INFO("screensaver activated mode={} slides={}", mode, slide_paths_.size());
 }
 
@@ -354,6 +417,24 @@ void Screensaver::timer_cb(lv_timer_t* timer) {
 
     if (lv_tick_elaps(screensaver->last_activity_ms_) >= configured_timeout_ms(screensaver->settings_)) {
         screensaver->activate();
+    }
+}
+
+void Screensaver::animation_timer_cb(lv_timer_t* timer) {
+    auto* screensaver = static_cast<Screensaver*>(lv_timer_get_user_data(timer));
+    if (!screensaver || !screensaver->active_ ||
+        screensaver->animation_ == ScreensaverAnimation::None) {
+        if (timer) {
+            lv_timer_pause(timer);
+        }
+        return;
+    }
+
+    const float seconds =
+        static_cast<float>(lv_tick_elaps(screensaver->animation_start_ms_)) / 1000.0f;
+    render_screensaver_animation(screensaver->animation_, screensaver->animation_buffer_, seconds);
+    if (screensaver->animation_canvas_) {
+        lv_obj_invalidate(screensaver->animation_canvas_);
     }
 }
 

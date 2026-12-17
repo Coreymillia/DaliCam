@@ -31,18 +31,24 @@ constexpr std::string_view kCustomPersonalityLabel = "Custom";
 constexpr std::string_view kProviderDropdownOptions = "Gemini\nOpenAI";
 constexpr std::string_view kCameraFilterOptions =
     "Original\nSolarize\nNeon Edge\nThermal\nComic\nGame Boy\nVHS\nGlitch\nNoir\nBloom";
-constexpr std::string_view kScreensaverModeOptions = "Off\nAI\nCamera\nMixed";
+constexpr std::string_view kScreensaverModeOptions =
+    "Off\nAI\nCamera\nMixed\nScope\nRain\nOrbit\nPulse\nCRT";
 
 struct ScreensaverTimeoutOption {
     const char* label;
     std::uint32_t seconds;
 };
 
-constexpr std::array<std::string_view, 4> kScreensaverModeIds = {{
+constexpr std::array<std::string_view, 9> kScreensaverModeIds = {{
     "off",
     "ai",
     "camera",
     "mixed",
+    "scope",
+    "rain",
+    "orbit",
+    "pulse",
+    "crt",
 }};
 
 constexpr std::array<ScreensaverTimeoutOption, 6> kScreensaverTimeoutOptions = {{

@@ -1,0 +1,524 @@
+/*
+ * SPDX-FileCopyrightText: 2026 M5Stack Technology CO LTD
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * Procedural screensaver drawing routines adapted from OTRZero's
+ * Scope, Rain, Orbit, Pulse, and CRT screensaver effects.
+ */
+
+#include "screensaver_animations.h"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <cstdlib>
+
+namespace app {
+namespace {
+
+constexpr int kScreenWidth = kScreensaverAnimationWidth;
+constexpr int kScreenHeight = kScreensaverAnimationHeight;
+
+struct ThemeColors {
+    std::uint32_t background;
+    std::uint32_t accent;
+    std::uint32_t text;
+    std::uint32_t subdued;
+};
+
+constexpr ThemeColors kTheme{
+    0x18110d,
+    0xd8a24a,
+    0xf4e7cf,
+    0xc0a17c,
+};
+
+struct ScreenRgb {
+    int r{0};
+    int g{0};
+    int b{0};
+};
+
+ScreenRgb rgb_from_hex(std::uint32_t hex) {
+    return {
+        static_cast<int>((hex >> 16) & 0xFFu),
+        static_cast<int>((hex >> 8) & 0xFFu),
+        static_cast<int>(hex & 0xFFu),
+    };
+}
+
+ScreenRgb scale_rgb(const ScreenRgb& color, float factor) {
+    const auto clamp_channel = [](float value) {
+        return static_cast<int>(std::clamp(value, 0.0f, 255.0f) + 0.5f);
+    };
+    return {
+        clamp_channel(static_cast<float>(color.r) * factor),
+        clamp_channel(static_cast<float>(color.g) * factor),
+        clamp_channel(static_cast<float>(color.b) * factor),
+    };
+}
+
+std::uint16_t to_rgb565(const ScreenRgb& color) {
+    return static_cast<std::uint16_t>(
+        ((color.r & 0xF8) << 8) | ((color.g & 0xFC) << 3) | (color.b >> 3));
+}
+
+std::uint16_t scaled_color565(const ScreenRgb& color, float factor) {
+    return to_rgb565(scale_rgb(color, factor));
+}
+
+float hash01(int seed) {
+    const float value =
+        std::sin(static_cast<float>(seed) * 12.9898f + 78.233f) * 43758.5453f;
+    return value - std::floor(value);
+}
+
+float triangle_wave(float value) {
+    float wrapped = std::fmod(value, 2.0f);
+    if (wrapped < 0.0f) {
+        wrapped += 2.0f;
+    }
+    return wrapped < 1.0f ? wrapped : 2.0f - wrapped;
+}
+
+void put_pixel(std::uint16_t* pixels, int x, int y, std::uint16_t color) {
+    if (static_cast<unsigned int>(x) < static_cast<unsigned int>(kScreenWidth) &&
+        static_cast<unsigned int>(y) < static_cast<unsigned int>(kScreenHeight)) {
+        pixels[y * kScreenWidth + x] = color;
+    }
+}
+
+void draw_line(std::uint16_t* pixels,
+               int x0,
+               int y0,
+               int x1,
+               int y1,
+               std::uint16_t color) {
+    const int dx = std::abs(x1 - x0);
+    const int dy = -std::abs(y1 - y0);
+    const int sx = x0 < x1 ? 1 : -1;
+    const int sy = y0 < y1 ? 1 : -1;
+    int error = dx + dy;
+
+    while (true) {
+        put_pixel(pixels, x0, y0, color);
+        if (x0 == x1 && y0 == y1) {
+            break;
+        }
+        const int e2 = 2 * error;
+        if (e2 >= dy) {
+            error += dy;
+            x0 += sx;
+        }
+        if (e2 <= dx) {
+            error += dx;
+            y0 += sy;
+        }
+    }
+}
+
+void draw_filled_rect(std::uint16_t* pixels,
+                      int x,
+                      int y,
+                      int w,
+                      int h,
+                      std::uint16_t color) {
+    for (int yy = y; yy < y + h; ++yy) {
+        for (int xx = x; xx < x + w; ++xx) {
+            put_pixel(pixels, xx, yy, color);
+        }
+    }
+}
+
+void draw_ellipse_outline(std::uint16_t* pixels,
+                          int cx,
+                          int cy,
+                          int rx,
+                          int ry,
+                          std::uint16_t color) {
+    constexpr float kPi = 3.14159265f;
+    const int steps = std::max(64, static_cast<int>(static_cast<float>(std::max(rx, ry)) * 6.0f));
+    for (int i = 0; i < steps; ++i) {
+        const float angle = (static_cast<float>(i) / static_cast<float>(steps)) * 2.0f * kPi;
+        const int x = cx + static_cast<int>(std::cos(angle) * static_cast<float>(rx));
+        const int y = cy + static_cast<int>(std::sin(angle) * static_cast<float>(ry));
+        put_pixel(pixels, x, y, color);
+    }
+}
+
+void fill_screen(std::uint16_t* pixels, std::uint16_t color) {
+    std::fill(pixels, pixels + kScreenWidth * kScreenHeight, color);
+}
+
+void draw_scope(std::uint16_t* pixels, const ThemeColors& theme, float seconds) {
+    const ScreenRgb bg = rgb_from_hex(theme.background);
+    const ScreenRgb accent = rgb_from_hex(theme.accent);
+    const ScreenRgb text = rgb_from_hex(theme.text);
+    const ScreenRgb subdued = rgb_from_hex(theme.subdued);
+    fill_screen(pixels, to_rgb565(bg));
+
+    const std::uint16_t grid_color = scaled_color565(subdued, 0.18f);
+    for (int y = 20; y < kScreenHeight; y += 20) {
+        draw_line(pixels, 0, y, kScreenWidth - 1, y, grid_color);
+    }
+    for (int x = 40; x < kScreenWidth; x += 40) {
+        draw_line(pixels, x, 0, x, kScreenHeight - 1, grid_color);
+    }
+    draw_line(pixels,
+              0,
+              kScreenHeight / 2,
+              kScreenWidth - 1,
+              kScreenHeight / 2,
+              scaled_color565(subdued, 0.45f));
+
+    struct WaveLayer {
+        float amplitude;
+        float cycles;
+        float speed;
+        float phase;
+        ScreenRgb color;
+    };
+    const std::array<WaveLayer, 3> layers{{
+        {68.0f, 1.25f, 1.7f, 0.0f, accent},
+        {44.0f, 2.1f, -2.2f, 1.3f, text},
+        {26.0f, 3.1f, 2.8f, 2.6f, subdued},
+    }};
+
+    constexpr float kPi = 3.14159265f;
+    for (const WaveLayer& layer : layers) {
+        const std::uint16_t main_color = to_rgb565(layer.color);
+        const std::uint16_t glow_color = scaled_color565(layer.color, 0.28f);
+        int prev_y = kScreenHeight / 2;
+        for (int x = 0; x < kScreenWidth; ++x) {
+            const float t = static_cast<float>(x) / static_cast<float>(kScreenWidth - 1);
+            const float modulation =
+                0.72f + 0.28f * std::sin(seconds * 0.8f + t * 6.0f + layer.phase);
+            const float primary =
+                std::sin(t * 2.0f * kPi * layer.cycles + seconds * layer.speed + layer.phase);
+            const float secondary =
+                std::sin(t * 2.0f * kPi * layer.cycles * 0.5f - seconds * layer.speed * 0.6f);
+            const float y_value = static_cast<float>(kScreenHeight / 2) +
+                                  primary * layer.amplitude * modulation +
+                                  secondary * layer.amplitude * 0.16f;
+            const int y =
+                std::clamp(static_cast<int>(std::lround(y_value)), 1, kScreenHeight - 2);
+            if (x > 0) {
+                draw_line(pixels, x - 1, prev_y, x, y, main_color);
+                draw_line(pixels, x - 1, prev_y - 1, x, y - 1, glow_color);
+                draw_line(pixels, x - 1, prev_y + 1, x, y + 1, glow_color);
+            }
+            else {
+                put_pixel(pixels, x, y, main_color);
+                put_pixel(pixels, x, y - 1, glow_color);
+                put_pixel(pixels, x, y + 1, glow_color);
+            }
+            prev_y = y;
+        }
+    }
+
+    const int sweep_x =
+        static_cast<int>(std::fmod(seconds * 78.0f, static_cast<float>(kScreenWidth)));
+    draw_line(pixels, sweep_x, 0, sweep_x, kScreenHeight - 1, scaled_color565(accent, 0.18f));
+    if (sweep_x + 1 < kScreenWidth) {
+        draw_line(pixels,
+                  sweep_x + 1,
+                  0,
+                  sweep_x + 1,
+                  kScreenHeight - 1,
+                  scaled_color565(accent, 0.09f));
+    }
+}
+
+void draw_rain(std::uint16_t* pixels, const ThemeColors& theme, float seconds) {
+    const ScreenRgb bg = rgb_from_hex(theme.background);
+    const ScreenRgb accent = rgb_from_hex(theme.accent);
+    const ScreenRgb text = rgb_from_hex(theme.text);
+    fill_screen(pixels, to_rgb565(bg));
+
+    constexpr int kColumns = 32;
+    for (int column = 0; column < kColumns; ++column) {
+        const float h1 = hash01(column * 13 + 1);
+        const float h2 = hash01(column * 7 + 3);
+        const float h3 = hash01(column * 5 + 5);
+        const int x = column * 10 + static_cast<int>(h1 * 5.0f);
+        const int width = h1 > 0.55f ? 2 : 1;
+        const float speed = 22.0f + h2 * 52.0f;
+        const float trail_length = 12.0f + h1 * 32.0f;
+        const float range = static_cast<float>(kScreenHeight) + trail_length;
+        const float head_y =
+            std::fmod(seconds * speed + h3 * range, range) - trail_length;
+        const int trail_pixels = static_cast<int>(trail_length);
+
+        for (int step = 0; step < trail_pixels; ++step) {
+            const int y = static_cast<int>(head_y) - step;
+            if (y < 0 || y >= kScreenHeight) {
+                continue;
+            }
+            const float ratio = 1.0f - (static_cast<float>(step) / trail_length);
+            ScreenRgb color;
+            if (step == 0) {
+                color = scale_rgb(text, 0.95f);
+            }
+            else if (step < 3) {
+                color = scale_rgb(accent, 0.8f);
+            }
+            else {
+                color = scale_rgb(accent, 0.08f + ratio * ratio * 0.7f);
+            }
+            const std::uint16_t color565 = to_rgb565(color);
+            put_pixel(pixels, x, y, color565);
+            if (width > 1) {
+                put_pixel(pixels, x + 1, y, color565);
+            }
+        }
+    }
+}
+
+void draw_orbit(std::uint16_t* pixels, const ThemeColors& theme, float seconds) {
+    const ScreenRgb bg = rgb_from_hex(theme.background);
+    const ScreenRgb accent = rgb_from_hex(theme.accent);
+    const ScreenRgb text = rgb_from_hex(theme.text);
+    const ScreenRgb subdued = rgb_from_hex(theme.subdued);
+    fill_screen(pixels, to_rgb565(bg));
+
+    const int cx = kScreenWidth / 2;
+    const int cy = kScreenHeight / 2;
+    const std::uint16_t ring_color = scaled_color565(subdued, 0.30f);
+    draw_ellipse_outline(pixels, cx, cy, 48, 25, ring_color);
+    draw_ellipse_outline(pixels, cx, cy, 95, 49, ring_color);
+    draw_ellipse_outline(pixels, cx, cy, 143, 74, ring_color);
+
+    for (int i = 0; i < 32; ++i) {
+        const int x =
+            static_cast<int>(hash01(i * 3 + 11) * static_cast<float>(kScreenWidth));
+        const int y =
+            static_cast<int>(hash01(i * 3 + 12) * static_cast<float>(kScreenHeight));
+        const float twinkle = 0.20f + 0.80f * (0.5f + 0.5f * std::sin(seconds * (0.7f + hash01(i * 3 + 13) * 1.8f) + i));
+        put_pixel(pixels,
+                  x,
+                  y,
+                  scaled_color565(i % 3 == 0 ? text : subdued,
+                                  0.18f + twinkle * 0.6f));
+    }
+
+    for (int i = 0; i < 18; ++i) {
+        const float h1 = hash01(i * 17 + 101);
+        const float h2 = hash01(i * 17 + 102);
+        const float h3 = hash01(i * 17 + 103);
+        const float rx = 34.0f + h1 * 118.0f;
+        const float ry = 12.0f + h2 * 68.0f;
+        const float direction = (i % 2 == 0) ? 1.0f : -1.0f;
+        const float speed = direction * (0.35f + h3 * 0.9f);
+        const float angle = seconds * speed + h2 * 6.2831853f;
+        const ScreenRgb base = (i % 4 == 0) ? text : accent;
+
+        for (int trail = 0; trail < 9; ++trail) {
+            const float trail_angle =
+                angle - direction * 0.045f * static_cast<float>(trail);
+            const int x = cx + static_cast<int>(std::cos(trail_angle) * rx);
+            const int y = cy + static_cast<int>(std::sin(trail_angle) * ry);
+            const float fade = 1.0f - static_cast<float>(trail) / 9.0f;
+            const std::uint16_t color =
+                scaled_color565(base, 0.12f + fade * fade * 0.88f);
+            if (trail == 0) {
+                draw_filled_rect(pixels, x - 1, y - 1, 3, 3, color);
+            }
+            else if (trail < 3) {
+                draw_filled_rect(pixels, x, y, 2, 2, color);
+            }
+            else {
+                put_pixel(pixels, x, y, color);
+            }
+        }
+    }
+
+    const int pulse =
+        4 + static_cast<int>(2.0f * (0.5f + 0.5f * std::sin(seconds * 2.2f)));
+    draw_filled_rect(pixels,
+                     cx - pulse / 2,
+                     cy - pulse / 2,
+                     pulse,
+                     pulse,
+                     scaled_color565(text, 0.8f));
+}
+
+void draw_pulse(std::uint16_t* pixels, const ThemeColors& theme, float seconds) {
+    const ScreenRgb bg = rgb_from_hex(theme.background);
+    const ScreenRgb accent = rgb_from_hex(theme.accent);
+    const ScreenRgb text = rgb_from_hex(theme.text);
+    const ScreenRgb subdued = rgb_from_hex(theme.subdued);
+    fill_screen(pixels, to_rgb565(bg));
+
+    const std::uint16_t grid_color = scaled_color565(subdued, 0.14f);
+    for (int y = 34; y < kScreenHeight; y += 34) {
+        draw_line(pixels, 0, y, kScreenWidth - 1, y, grid_color);
+    }
+    for (int x = 40; x < kScreenWidth; x += 40) {
+        draw_line(pixels, x, 0, x, kScreenHeight - 1, grid_color);
+    }
+
+    for (int i = 0; i < 6; ++i) {
+        const float h1 = hash01(i * 31 + 201);
+        const float h2 = hash01(i * 31 + 202);
+        const float h3 = hash01(i * 31 + 203);
+        const float speed_x = 35.0f + h1 * 45.0f;
+        const float speed_y = 28.0f + h2 * 42.0f;
+        const float offset_x = h3;
+        const float offset_y = hash01(i * 31 + 204);
+        const ScreenRgb base = (i % 3 == 0) ? text : accent;
+
+        for (int trail = 12; trail >= 0; --trail) {
+            const float t = seconds - static_cast<float>(trail) * 0.028f;
+            const float x_norm =
+                triangle_wave(t * speed_x / static_cast<float>(kScreenWidth - 8) + offset_x);
+            const float y_norm =
+                triangle_wave(t * speed_y / static_cast<float>(kScreenHeight - 8) + offset_y);
+            const int x =
+                4 + static_cast<int>(x_norm * static_cast<float>(kScreenWidth - 8));
+            const int y =
+                4 + static_cast<int>(y_norm * static_cast<float>(kScreenHeight - 8));
+            const float fade = 1.0f - static_cast<float>(trail) / 13.0f;
+            const std::uint16_t color =
+                scaled_color565(base, 0.10f + fade * fade * 0.9f);
+            const int size = trail == 0 ? 4 : (trail < 3 ? 3 : 2);
+            draw_filled_rect(pixels, x - size / 2, y - size / 2, size, size, color);
+        }
+    }
+}
+
+void draw_crt(std::uint16_t* pixels, const ThemeColors& theme, float seconds) {
+    const ScreenRgb bg = rgb_from_hex(theme.background);
+    const ScreenRgb accent = rgb_from_hex(theme.accent);
+    const ScreenRgb text = rgb_from_hex(theme.text);
+    const ScreenRgb subdued = rgb_from_hex(theme.subdued);
+    fill_screen(pixels, to_rgb565(bg));
+
+    const std::uint16_t scanline = scaled_color565(subdued, 0.16f);
+    for (int y = 0; y < kScreenHeight; y += 4) {
+        draw_line(pixels, 0, y, kScreenWidth - 1, y, scanline);
+    }
+
+    const int cx = kScreenWidth / 2;
+    const int cy = kScreenHeight / 2;
+    const std::uint16_t frame_color = scaled_color565(accent, 0.42f);
+    draw_line(pixels, 2, 2, kScreenWidth - 3, 2, frame_color);
+    draw_line(pixels, 2, kScreenHeight - 3, kScreenWidth - 3, kScreenHeight - 3, frame_color);
+    draw_line(pixels, 2, 2, 2, kScreenHeight - 3, frame_color);
+    draw_line(pixels, kScreenWidth - 3, 2, kScreenWidth - 3, kScreenHeight - 3, frame_color);
+
+    const std::uint16_t grid_color = scaled_color565(subdued, 0.38f);
+    draw_line(pixels, cx, 2, cx, kScreenHeight - 3, grid_color);
+    draw_line(pixels, 2, cy, kScreenWidth - 3, cy, grid_color);
+    draw_ellipse_outline(pixels, cx, cy, 22, 12, grid_color);
+    draw_ellipse_outline(pixels, cx, cy, 46, 24, grid_color);
+    draw_ellipse_outline(pixels, cx, cy, 72, 37, grid_color);
+
+    const float sweep_angle = seconds * 1.15f;
+    for (int tail = 3; tail >= 0; --tail) {
+        const float angle = sweep_angle - static_cast<float>(tail) * 0.075f;
+        const int end_x = cx + static_cast<int>(std::cos(angle) * 220.0f);
+        const int end_y = cy + static_cast<int>(std::sin(angle) * 220.0f);
+        draw_line(pixels,
+                  cx,
+                  cy,
+                  end_x,
+                  end_y,
+                  scaled_color565(accent, 0.72f - static_cast<float>(tail) * 0.16f));
+    }
+
+    for (int i = 0; i < 5; ++i) {
+        const float blip_angle = static_cast<float>(i) * 1.37f + 0.4f;
+        const int blip_x =
+            cx + static_cast<int>(std::cos(blip_angle) * (18.0f + static_cast<float>(i) * 11.0f));
+        const int blip_y =
+            cy + static_cast<int>(std::sin(blip_angle) * (10.0f + static_cast<float>(i) * 6.0f));
+        const float pulse =
+            0.45f + 0.55f * (0.5f + 0.5f * std::sin(seconds * 3.0f + static_cast<float>(i)));
+        draw_filled_rect(pixels,
+                         blip_x - 1,
+                         blip_y - 1,
+                         3,
+                         3,
+                         scaled_color565(text, 0.35f + pulse * 0.65f));
+    }
+
+    const int scan_y =
+        static_cast<int>(std::fmod(seconds * 42.0f, static_cast<float>(kScreenHeight)));
+    draw_line(pixels, 0, scan_y, kScreenWidth - 1, scan_y, scaled_color565(text, 0.65f));
+    if (scan_y > 0) {
+        draw_line(pixels,
+                  0,
+                  scan_y - 1,
+                  kScreenWidth - 1,
+                  scan_y - 1,
+                  scaled_color565(accent, 0.22f));
+    }
+    if (scan_y + 1 < kScreenHeight) {
+        draw_line(pixels,
+                  0,
+                  scan_y + 1,
+                  kScreenWidth - 1,
+                  scan_y + 1,
+                  scaled_color565(accent, 0.16f));
+    }
+}
+
+} // namespace
+
+bool is_procedural_screensaver_mode(std::string_view mode) {
+    return mode == "scope" || mode == "rain" || mode == "orbit" || mode == "pulse" || mode == "crt";
+}
+
+ScreensaverAnimation screensaver_animation_from_mode(std::string_view mode) {
+    if (mode == "scope") {
+        return ScreensaverAnimation::Scope;
+    }
+    if (mode == "rain") {
+        return ScreensaverAnimation::Rain;
+    }
+    if (mode == "orbit") {
+        return ScreensaverAnimation::Orbit;
+    }
+    if (mode == "pulse") {
+        return ScreensaverAnimation::Pulse;
+    }
+    if (mode == "crt") {
+        return ScreensaverAnimation::Crt;
+    }
+    return ScreensaverAnimation::None;
+}
+
+void render_screensaver_animation(ScreensaverAnimation animation,
+                                  std::vector<std::uint16_t>& pixels,
+                                  float seconds) {
+    const std::size_t required =
+        static_cast<std::size_t>(kScreenWidth) * static_cast<std::size_t>(kScreenHeight);
+    if (pixels.size() < required) {
+        return;
+    }
+
+    switch (animation) {
+        case ScreensaverAnimation::Scope:
+            draw_scope(pixels.data(), kTheme, seconds);
+            break;
+        case ScreensaverAnimation::Rain:
+            draw_rain(pixels.data(), kTheme, seconds);
+            break;
+        case ScreensaverAnimation::Orbit:
+            draw_orbit(pixels.data(), kTheme, seconds);
+            break;
+        case ScreensaverAnimation::Pulse:
+            draw_pulse(pixels.data(), kTheme, seconds);
+            break;
+        case ScreensaverAnimation::Crt:
+            draw_crt(pixels.data(), kTheme, seconds);
+            break;
+        case ScreensaverAnimation::None:
+            fill_screen(pixels.data(), 0x0000);
+            break;
+    }
+}
+
+} // namespace app

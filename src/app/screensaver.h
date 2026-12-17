@@ -7,6 +7,7 @@
 #pragma once
 
 #include "lvgl.h"
+#include "screensaver_animations.h"
 
 #include <cstdint>
 #include <filesystem>
@@ -46,6 +47,7 @@ private:
     void show_placeholder(const std::string& mode, bool no_images);
     void advance_slide();
     static void timer_cb(lv_timer_t* timer);
+    static void animation_timer_cb(lv_timer_t* timer);
     static void overlay_clicked_cb(lv_event_t* event);
     static std::string lowercase(std::string value);
 
@@ -55,13 +57,18 @@ private:
     const Paths& paths_;
     lv_obj_t* overlay_{nullptr};
     lv_obj_t* image_canvas_{nullptr};
+    lv_obj_t* animation_canvas_{nullptr};
     lv_obj_t* title_label_{nullptr};
     lv_obj_t* hint_label_{nullptr};
     std::vector<uint8_t> canvas_buffer_;
+    std::vector<std::uint16_t> animation_buffer_;
     std::vector<std::filesystem::path> slide_paths_;
     std::size_t slide_index_{0};
     std::uint32_t next_slide_ms_{0};
     lv_timer_t* timer_{nullptr};
+    lv_timer_t* animation_timer_{nullptr};
+    std::uint32_t animation_start_ms_{0};
+    ScreensaverAnimation animation_{ScreensaverAnimation::None};
     std::uint32_t last_activity_ms_{0};
     bool active_{false};
 };

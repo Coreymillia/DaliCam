@@ -22,7 +22,7 @@ DaliCam currently provides:
 - compact camera-first device layout with a letterboxed preview and clean preview cancellation
 - auto-hiding gallery overlays that stay out of the way while browsing
 - compact scrollable settings with provider-aware API key and model controls
-- idle screensaver with a selectable timeout and an AI gallery slideshow
+- idle screensaver with selectable timeout, an AI gallery slideshow, and procedural Scope, Rain, Orbit, Pulse, and CRT animations
 - local camera FX filters (Solarize, Neon Edge, Thermal, Comic, Game Boy, VHS, Glitch, Noir, Bloom) that work offline and can feed filtered captures into AI generation
 - browser-based Online Listings mode for writing store listings from item photos
 
@@ -143,14 +143,14 @@ The settings screen uses a compact scrollable row layout:
 - **API key** — for the selected provider
 - **Model** — for the selected provider
 - **Personality** — image generation preset
-- **Screensaver** — Off, AI, Camera, or Mixed
+- **Screensaver** — Off, AI, Camera, Mixed, Scope, Rain, Orbit, Pulse, or CRT
 - **Timeout** — 30 seconds through 3 minutes in 30-second steps
 
 Up/Down moves between rows, Left/Right changes values, typing edits the active API key, Enter saves, and Esc returns.
 
 ### Screensaver
 
-When DaliCam is idle for the configured timeout, the screensaver activates and consumes the next key press or click to wake. Screensaver activation is paused during live camera preview/capture, and the idle timer starts fresh after leaving the camera. In **AI** mode, DaliCam displays images from the AI Gallery full-screen with aspect ratio preserved and advances every 30 seconds. If there are no AI images yet, it shows a clean fallback message. Camera and Mixed modes are available in settings but currently show placeholder screens until that rendering path is implemented. Select **Off** to disable the screensaver.
+When DaliCam is idle for the configured timeout, the screensaver activates and consumes the next key press or click to wake. Screensaver activation is paused during live camera preview/capture, and the idle timer starts fresh after leaving the camera. In **AI** mode, DaliCam displays images from the AI Gallery full-screen with aspect ratio preserved and advances every 30 seconds. If there are no AI images yet, it shows a clean fallback message. **Scope**, **Rain**, **Orbit**, **Pulse**, and **CRT** are animated procedural screensavers rendered at 320×170. Camera and Mixed modes are available in settings but currently show placeholder screens until that rendering path is implemented. Select **Off** to disable the screensaver.
 
 ## WebUI user guide
 
