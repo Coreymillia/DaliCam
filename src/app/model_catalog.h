@@ -26,6 +26,8 @@ inline constexpr std::string_view kDefaultGeminiModel = "gemini-nano-banana-2.1"
 inline constexpr std::string_view kDefaultOpenAIModel = "gpt-image-2.5-flare";
 inline constexpr std::string_view kDefaultMetaModel = "muse-image-2.0";
 inline constexpr std::string_view kMetaListingModel = "muse-spark-1.3";
+inline constexpr std::string_view kMetaVideoModel = "muse-video-2.0";
+inline constexpr double kMetaVideoPricePerSecond = 0.08;
 inline constexpr std::string_view kDefaultGenerationProvider = "gemini";
 
 inline constexpr std::array<ModelOption, 3> kGeminiModelOptions = {{

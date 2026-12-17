@@ -26,6 +26,7 @@ DaliCam currently provides:
 - local camera FX filters (Solarize, Neon Edge, Thermal, Comic, Game Boy, VHS, Glitch, Noir, Bloom) that work offline and can feed filtered captures into AI generation
 - in-process JPEG/PNG preview rendering with thumbnail caching for faster gallery, preview, and screensaver updates
 - browser-based Online Listings mode for writing store listings from item photos
+- browser-only Video Editor and Video Gallery powered by Meta Muse Video 2
 
 ## Quick start
 
@@ -231,6 +232,27 @@ Run Request **always generates a listing**, never an image. It removes the old i
 
 Use **Copy Listing** or **Download Draft** to take the result into your store. DaliCam does not detect years, mint marks, denominations, or prices unless they are visible in the image or supplied in your notes.
 
+### Video Editor and Video Gallery
+
+Video generation is a **WebUI-only** feature powered by Meta's `muse-video-2.0` model. It requires a Meta API key in DaliCam settings (the same key used for Meta image generation). Opening the Video Editor does not change or interrupt the device UI.
+
+Open it from the **Video Editor** button on the DaliCam home page, or go directly to:
+
+- `http://<device-ip>:8080/videos`
+
+The editor supports:
+
+- text prompts
+- an optional reference image selected from the Camera, Generated, or Uploads galleries
+- durations from 4 to 30 seconds
+- aspect ratios: 16:9, 9:16, 4:3, 3:4, 1:1, 21:9
+- a live cost estimate at $0.08 per generated second
+- an explicit confirmation before starting a paid job
+
+Video jobs are asynchronous. DaliCam stores each job in `videos/jobs.ini`, polls Meta while jobs are queued or rendering, and downloads completed MP4s locally. A 4-second test clip takes a short time to render and is saved to the device, while Meta retains remote jobs/video for up to 30 days.
+
+Saved clips appear in the **Video Gallery** page linked from the DaliCam home page (`/video-gallery`) and inside the Video Editor page. Videos can be played directly in the browser, downloaded, or deleted.
+
 ### Remote capture
 
 The WebUI includes a **Remote capture** button so you can take a photo without holding the device.
@@ -315,6 +337,7 @@ Typical paths:
 - `~/.local/share/DaliCam/settings.ini` — saved settings
 - `~/.local/share/DaliCam/input/uploads/` — browser-uploaded images
 - `~/.local/share/DaliCam/generated/` — Gemini/OpenAI/Meta output images
+- `~/.local/share/DaliCam/videos/` — downloaded Meta Muse Video clips and `jobs.ini` job state
 - `~/.local/share/DaliCam/temp/` — temporary render files
 - `~/.local/share/DaliCam/logs/` — runtime logs
 - `~/.local/share/DaliCam/listings/uploads/` — Online Listings item images
@@ -391,5 +414,6 @@ These are the next ideas being considered for later work:
 - Generation may take up to about a minute depending on the selected model and provider.
 - The WebUI is meant for testing, administration, and image management while still keeping the device usable on its own.
 - Online Listings is browser-only; it uses the uploaded item image and the AI provider selected in DaliCam settings (Meta uses `muse-spark-1.3` for listing text).
+- Video generation is WebUI-only and uses Meta `muse-video-2.0`; it does not add controls to the device UI.
 - The repository is MIT licensed.
 - "Good artists copy; great artists steal”

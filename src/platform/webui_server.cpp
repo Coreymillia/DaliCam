@@ -10,11 +10,13 @@
 #include "../app/gemini_client.h"
 #include "../app/listing_client.h"
 #include "../app/meta_client.h"
+#include "../app/meta_video_client.h"
 #include "../app/openai_client.h"
 #include "../app/prompt_presets.h"
 #include "../app/settings.h"
 #include "../app/sync_state.h"
 #include "listings_store.h"
+#include "video_store.h"
 
 #include <algorithm>
 #include <array>
@@ -272,6 +274,12 @@ std::tm local_tm_from_file_time(std::filesystem::file_time_type time_point) {
     return local_time;
 }
 
+std::int64_t current_unix_seconds() {
+    return std::chrono::duration_cast<std::chrono::seconds>(
+               std::chrono::system_clock::now().time_since_epoch())
+        .count();
+}
+
 std::string current_utc_timestamp() {
     const auto now = std::chrono::system_clock::now();
     const auto now_time = std::chrono::system_clock::to_time_t(now);
@@ -487,6 +495,7 @@ ImageViewerServer::ImageViewerServer(std::filesystem::path camera_dir,
       settings_path_(std::move(settings_path)),
       state_path_(std::move(state_path)),
       listings_dir_(platform::listings::root_from_settings_path(settings_path_)),
+      videos_dir_(platform::videos::root_from_generated_dir(generated_dir_)),
       port_(port) {
 }
 
@@ -695,6 +704,144 @@ std::optional<ImageViewerServer::LatestImage> ImageViewerServer::latest_image_an
     }
 
     return latest;
+}
+
+std::vector<ImageViewerServer::VideoInfo> ImageViewerServer::list_videos() const {
+    std::vector<VideoInfo> videos;
+    std::error_code error;
+    if (!std::filesystem::exists(videos_dir_, error) || error) {
+        return videos;
+    }
+    for (std::filesystem::directory_iterator it(videos_dir_, error);
+         !error && it != std::filesystem::directory_iterator();
+         ++it) {
+        const auto& entry = *it;
+        std::error_code entry_error;
+        if (!entry.is_regular_file(entry_error) || entry_error) {
+            continue;
+        }
+        if (lowercase(entry.path().extension().string()) != ".mp4") {
+            continue;
+        }
+        VideoInfo info;
+        info.path = entry.path();
+        info.filename = entry.path().filename().string();
+        info.size_bytes = std::filesystem::file_size(entry.path(), entry_error);
+        if (entry_error) {
+            continue;
+        }
+        info.modified_at = entry.last_write_time(entry_error);
+        if (entry_error) {
+            info.modified_at = {};
+        }
+        videos.push_back(std::move(info));
+    }
+    std::sort(videos.begin(), videos.end(), [](const VideoInfo& a, const VideoInfo& b) {
+        return a.modified_at > b.modified_at;
+    });
+    return videos;
+}
+
+std::optional<std::filesystem::path> ImageViewerServer::video_file_by_name(std::string_view filename) const {
+    if (filename.empty()) {
+        return std::nullopt;
+    }
+    const std::filesystem::path candidate(filename);
+    if (candidate.filename().string() != filename || candidate.is_absolute()) {
+        return std::nullopt;
+    }
+    const auto path = videos_dir_ / candidate;
+    std::error_code error;
+    if (!std::filesystem::is_regular_file(path, error) || error) {
+        return std::nullopt;
+    }
+    return path;
+}
+
+void ImageViewerServer::refresh_video_jobs() const {
+    std::string jobs_error;
+    auto jobs = platform::videos::load_jobs(videos_dir_, jobs_error);
+    if (jobs.empty()) {
+        return;
+    }
+    std::string directory_error;
+    (void) platform::videos::ensure_directories(videos_dir_, directory_error);
+
+    const auto settings = load_settings_snapshot();
+    const auto& api_key = settings.meta_api_key;
+    if (api_key.empty()) {
+        return;
+    }
+
+    const auto temp_dir = std::filesystem::temp_directory_path() / "dalicam-webui";
+    std::error_code filesystem_error;
+    std::filesystem::create_directories(temp_dir, filesystem_error);
+    if (filesystem_error) {
+        return;
+    }
+
+    const auto now = current_unix_seconds();
+    bool changed = false;
+    for (auto& job : jobs) {
+        if (job.id.empty() || job.status == "failed") {
+            continue;
+        }
+        std::error_code file_error;
+        const bool local_ready = !job.local_file.empty() &&
+                                 std::filesystem::is_regular_file(videos_dir_ / job.local_file, file_error) &&
+                                 !file_error;
+        if (local_ready) {
+            continue;
+        }
+        if (job.last_polled_at > 0 && now - job.last_polled_at < 5) {
+            continue;
+        }
+        job.last_polled_at = now;
+
+        if (job.status.empty() || job.status == "queued" || job.status == "in_progress") {
+            const auto polled = app::poll_meta_video_job(api_key, job.id, temp_dir);
+            job.updated_at = current_utc_timestamp();
+            if (polled.ok) {
+                if (!polled.status.empty()) {
+                    job.status = polled.status;
+                }
+                if (polled.progress > 0 || job.status == "completed") {
+                    job.progress = polled.progress;
+                }
+                job.error.clear();
+            }
+            else if (polled.status == "failed") {
+                job.status = "failed";
+                job.error = polled.message;
+            }
+            else {
+                job.error = polled.message;
+            }
+            changed = true;
+        }
+
+        if (job.status == "completed") {
+            const auto filename = unique_upload_name("video", ".mp4");
+            const auto output_path = videos_dir_ / filename;
+            std::string download_error;
+            if (app::download_meta_video(api_key, job.id, output_path, temp_dir, download_error)) {
+                job.local_file = filename;
+                job.progress = 100;
+                job.error.clear();
+                job.updated_at = current_utc_timestamp();
+            }
+            else {
+                job.error = download_error;
+                job.updated_at = current_utc_timestamp();
+            }
+            changed = true;
+        }
+    }
+
+    if (changed) {
+        std::string save_error;
+        (void) platform::videos::save_jobs(videos_dir_, jobs, save_error);
+    }
 }
 
 bool ImageViewerServer::handle_client(int client_fd) const {
@@ -1026,6 +1173,189 @@ bool ImageViewerServer::handle_client(int client_fd) const {
             return send_text(client_fd, 500, "Internal Server Error", "application/json", json_error_body(store_error));
         }
         return send_text(client_fd, 200, "OK", "application/json", build_listings_state_json());
+    }
+
+    if (request.method == "GET" && path == "/videos") {
+        return send_text(client_fd, 200, "OK", "text/html; charset=utf-8", build_videos_page());
+    }
+
+    if (request.method == "GET" && path == "/video-gallery") {
+        return send_text(client_fd, 200, "OK", "text/html; charset=utf-8", build_video_gallery_page());
+    }
+
+    if (request.method == "GET" && path == "/api/videos/state") {
+        return send_text(client_fd, 200, "OK", "application/json", build_videos_state_json());
+    }
+
+    if (request.method == "GET" && path.rfind("/video-gallery/raw/", 0) == 0) {
+        const auto filename = url_decode(path.substr(std::string("/video-gallery/raw/").size()));
+        const auto file_path = video_file_by_name(filename);
+        if (!file_path) {
+            return send_text(client_fd, 404, "Not Found", "application/json",
+                             json_error_body("Video not found."));
+        }
+        std::string file_error;
+        if (!send_file(client_fd, *file_path, "video/mp4", file_error)) {
+            return send_text(client_fd, 500, "Internal Server Error", "application/json",
+                             json_error_body(file_error.empty() ? "Unable to send video." : file_error));
+        }
+        return true;
+    }
+
+    if (request.method == "GET" && path.rfind("/video-gallery/download/", 0) == 0) {
+        const auto filename = url_decode(path.substr(std::string("/video-gallery/download/").size()));
+        const auto file_path = video_file_by_name(filename);
+        if (!file_path) {
+            return send_text(client_fd, 404, "Not Found", "application/json",
+                             json_error_body("Video not found."));
+        }
+        const auto headers = std::string("Content-Disposition: attachment; filename=\"") +
+                             std::filesystem::path(filename).filename().string() + "\"\r\n";
+        std::string file_error;
+        if (!send_file(client_fd, *file_path, "video/mp4", file_error, headers)) {
+            return send_text(client_fd, 500, "Internal Server Error", "application/json",
+                             json_error_body(file_error.empty() ? "Unable to send video." : file_error));
+        }
+        return true;
+    }
+
+    if (request.method == "POST" && path.rfind("/video-gallery/delete/", 0) == 0) {
+        const auto filename = url_decode(path.substr(std::string("/video-gallery/delete/").size()));
+        const auto file_path = video_file_by_name(filename);
+        if (!file_path) {
+            const auto body = build_video_gallery_page(
+                message_box("Delete failed", "No matching video was found.", false));
+            return send_text(client_fd, 404, "Not Found", "text/html; charset=utf-8", body);
+        }
+        std::error_code remove_error;
+        const auto removed = std::filesystem::remove(*file_path, remove_error);
+        if (!removed || remove_error) {
+            const auto body = build_video_gallery_page(message_box(
+                "Delete failed",
+                remove_error ? remove_error.message() : "The video could not be deleted.",
+                false));
+            return send_text(client_fd, 500, "Internal Server Error", "text/html; charset=utf-8", body);
+        }
+        std::string jobs_error;
+        auto jobs = platform::videos::load_jobs(videos_dir_, jobs_error);
+        const auto before = jobs.size();
+        jobs.erase(std::remove_if(jobs.begin(), jobs.end(), [&](const auto& job) {
+                       return job.local_file == filename;
+                   }),
+                   jobs.end());
+        if (jobs.size() != before) {
+            (void) platform::videos::save_jobs(videos_dir_, jobs, jobs_error);
+        }
+        const auto body = build_video_gallery_page(
+            message_box("Video deleted", "The video was removed from storage.", true));
+        return send_text(client_fd, 200, "OK", "text/html; charset=utf-8", body);
+    }
+
+    if (request.method == "POST" && path == "/api/videos/generate") {
+        const auto fields = parse_urlencoded_form(request.body);
+        const auto field = [&](std::string_view name) -> std::string {
+            const auto it = fields.find(std::string(name));
+            return it == fields.end() ? std::string() : it->second;
+        };
+        const auto prompt = trim(field("prompt"));
+        if (prompt.empty()) {
+            return send_text(client_fd, 400, "Bad Request", "application/json",
+                             json_error_body("Enter a video prompt first."));
+        }
+        int duration = 0;
+        try {
+            duration = std::stoi(trim(field("duration")));
+        }
+        catch (...) {
+            duration = 0;
+        }
+        if (duration < 4 || duration > 30) {
+            return send_text(client_fd, 400, "Bad Request", "application/json",
+                             json_error_body("Video duration must be between 4 and 30 seconds."));
+        }
+        auto ratio = trim(field("ratio"));
+        if (ratio.empty()) {
+            ratio = "16:9";
+        }
+        const std::array<std::string_view, 6> ratios{{"16:9", "9:16", "4:3", "3:4", "1:1", "21:9"}};
+        if (std::find(ratios.begin(), ratios.end(), ratio) == ratios.end()) {
+            return send_text(client_fd, 400, "Bad Request", "application/json",
+                             json_error_body("Unsupported video aspect ratio."));
+        }
+
+        std::optional<std::filesystem::path> reference_image_path;
+        const auto reference_source = lowercase(trim(field("reference_source")));
+        const auto reference_filename = trim(field("reference_filename"));
+        if (!reference_source.empty() && !reference_filename.empty()) {
+            std::optional<Source> source;
+            if (reference_source == "camera") {
+                source = Source::Camera;
+            }
+            else if (reference_source == "generated") {
+                source = Source::Generated;
+            }
+            else if (reference_source == "uploads") {
+                source = Source::Uploads;
+            }
+            if (!source) {
+                return send_text(client_fd, 400, "Bad Request", "application/json",
+                                 json_error_body("Unsupported reference image source."));
+            }
+            const auto image = image_by_name(*source, reference_filename);
+            if (!image) {
+                return send_text(client_fd, 400, "Bad Request", "application/json",
+                                 json_error_body("Reference image was not found."));
+            }
+            reference_image_path = image->path;
+        }
+
+        const auto settings = load_settings_snapshot();
+        if (settings.meta_api_key.empty()) {
+            return send_text(client_fd, 400, "Bad Request", "application/json",
+                             json_error_body("Set the Meta API key in DaliCam settings first."));
+        }
+
+        const auto temp_dir = std::filesystem::temp_directory_path() / "dalicam-webui";
+        std::error_code filesystem_error;
+        std::filesystem::create_directories(temp_dir, filesystem_error);
+        if (filesystem_error) {
+            return send_text(client_fd, 500, "Internal Server Error", "application/json",
+                             json_error_body("Unable to create temporary directory."));
+        }
+
+        const auto created = app::create_meta_video_job(settings.meta_api_key,
+                                                        prompt,
+                                                        duration,
+                                                        ratio,
+                                                        reference_image_path,
+                                                        temp_dir);
+        if (!created.ok) {
+            return send_text(client_fd, 502, "Bad Gateway", "application/json",
+                             json_error_body(created.message.empty() ? "Video job could not be created." : created.message));
+        }
+
+        std::string jobs_error;
+        if (!platform::videos::ensure_directories(videos_dir_, jobs_error)) {
+            return send_text(client_fd, 500, "Internal Server Error", "application/json",
+                             json_error_body(jobs_error));
+        }
+        auto jobs = platform::videos::load_jobs(videos_dir_, jobs_error);
+        platform::videos::Job job;
+        job.id = created.id;
+        job.prompt = prompt;
+        job.status = created.status.empty() ? "queued" : created.status;
+        job.progress = created.progress;
+        job.duration = duration;
+        job.ratio = ratio;
+        job.created_at = current_utc_timestamp();
+        job.updated_at = job.created_at;
+        job.last_polled_at = current_unix_seconds();
+        jobs.insert(jobs.begin(), std::move(job));
+        if (!platform::videos::save_jobs(videos_dir_, jobs, jobs_error)) {
+            return send_text(client_fd, 500, "Internal Server Error", "application/json",
+                             json_error_body(jobs_error));
+        }
+        return send_text(client_fd, 200, "OK", "application/json", build_videos_state_json());
     }
 
     if (request.method == "POST" && path == "/upload") {
@@ -2070,7 +2400,7 @@ std::string ImageViewerServer::build_settings_page(const app::Settings& settings
          << ".section-title{display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin-bottom:10px;}"
          << "</style></head><body>"
          << "<header><div><h1>DaliCam Home</h1><div class=\"small\">Latest photo, uploads, and settings for the main app.</div></div>"
-         << "<div class=\"actions\" style=\"margin-top:0\"><a class=\"button\" href=\"/listings\">Online Listings</a></div></header>"
+         << "<div class=\"actions\" style=\"margin-top:0\"><a class=\"button\" href=\"/videos\">Video Editor</a><a class=\"button\" href=\"/video-gallery\">Video Gallery</a><a class=\"button\" href=\"/listings\">Online Listings</a></div></header>"
          << "<main>";
 
     if (message) {
@@ -2236,6 +2566,7 @@ std::string ImageViewerServer::build_settings_page(const app::Settings& settings
          << "<a class=\"button\" href=\"/camera\">Open camera gallery</a>"
          << "<a class=\"button\" href=\"/generated\">Open generated gallery</a>"
          << "<a class=\"button\" href=\"/uploads\">Open uploads gallery</a>"
+         << "<a class=\"button\" href=\"/video-gallery\">Open video gallery</a>"
          << "<a class=\"button\" href=\"/listings\">Open Online Listings</a>"
          << "</div></form></div>"
          << "</main></body></html>";
@@ -2678,6 +3009,358 @@ window.addEventListener('load', async () => {
 </body></html>)HTML";
 }
 
+std::string ImageViewerServer::build_videos_state_json() const {
+    refresh_video_jobs();
+    const auto settings = load_settings_snapshot();
+    std::string jobs_error;
+    auto jobs = platform::videos::load_jobs(videos_dir_, jobs_error);
+    std::sort(jobs.begin(), jobs.end(), [](const auto& a, const auto& b) {
+        return a.created_at > b.created_at;
+    });
+    const auto videos = list_videos();
+
+    std::vector<LatestImage> references;
+    for (const auto source : {Source::Camera, Source::Generated, Source::Uploads}) {
+        for (const auto& image : list_images(source)) {
+            references.push_back(LatestImage{source, image});
+        }
+    }
+    std::sort(references.begin(), references.end(), [](const LatestImage& a, const LatestImage& b) {
+        return a.image.modified_at > b.image.modified_at;
+    });
+
+    std::ostringstream out;
+    out << "{\"ok\":true"
+        << ",\"apiKeyConfigured\":" << (settings.meta_api_key.empty() ? "false" : "true")
+        << ",\"model\":\"" << json_escape(std::string(app::kMetaVideoModel)) << "\""
+        << ",\"pricePerSecond\":" << app::kMetaVideoPricePerSecond
+        << ",\"referenceImages\":[";
+    for (std::size_t index = 0; index < references.size(); ++index) {
+        if (index > 0) {
+            out << ',';
+        }
+        const auto& reference = references[index];
+        out << "{\"source\":\"" << json_escape(source_key(reference.source))
+            << "\",\"filename\":\"" << json_escape(reference.image.filename)
+            << "\",\"label\":\""
+            << json_escape(source_label(reference.source) + " • " + reference.image.filename)
+            << "\"}";
+    }
+    out << "],\"jobs\":[";
+    for (std::size_t index = 0; index < jobs.size(); ++index) {
+        if (index > 0) {
+            out << ',';
+        }
+        const auto& job = jobs[index];
+        std::error_code file_error;
+        const bool local_ready = !job.local_file.empty() &&
+                                 std::filesystem::is_regular_file(videos_dir_ / job.local_file, file_error) &&
+                                 !file_error;
+        std::string status = job.status.empty() ? "queued" : job.status;
+        if (local_ready && status == "completed") {
+            status = "ready";
+        }
+        const std::string video_url = local_ready
+                                          ? "/video-gallery/raw/" + url_encode(job.local_file)
+                                          : std::string();
+        const std::string download_url = local_ready
+                                             ? "/video-gallery/download/" + url_encode(job.local_file)
+                                             : std::string();
+        out << "{\"id\":\"" << json_escape(job.id) << "\""
+            << ",\"status\":\"" << json_escape(status) << "\""
+            << ",\"progress\":" << job.progress
+            << ",\"prompt\":\"" << json_escape(job.prompt) << "\""
+            << ",\"duration\":" << job.duration
+            << ",\"ratio\":\"" << json_escape(job.ratio) << "\""
+            << ",\"createdAt\":\"" << json_escape(job.created_at) << "\""
+            << ",\"updatedAt\":\"" << json_escape(job.updated_at) << "\""
+            << ",\"error\":\"" << json_escape(job.error) << "\""
+            << ",\"localFile\":\"" << json_escape(job.local_file) << "\""
+            << ",\"videoUrl\":\"" << json_escape(video_url) << "\""
+            << ",\"downloadUrl\":\"" << json_escape(download_url) << "\"}";
+    }
+    out << "],\"videos\":[";
+    for (std::size_t index = 0; index < videos.size(); ++index) {
+        if (index > 0) {
+            out << ',';
+        }
+        const auto& video = videos[index];
+        const platform::videos::Job* matched_job = nullptr;
+        for (const auto& job : jobs) {
+            if (job.local_file == video.filename) {
+                matched_job = &job;
+                break;
+            }
+        }
+        const std::string raw_url = "/video-gallery/raw/" + url_encode(video.filename);
+        const std::string download_url = "/video-gallery/download/" + url_encode(video.filename);
+        out << "{\"filename\":\"" << json_escape(video.filename) << "\""
+            << ",\"url\":\"" << json_escape(raw_url) << "\""
+            << ",\"downloadUrl\":\"" << json_escape(download_url) << "\""
+            << ",\"sizeBytes\":" << video.size_bytes
+            << ",\"modifiedLabel\":\"" << json_escape(format_time_label(video.modified_at)) << "\""
+            << ",\"prompt\":\"" << json_escape(matched_job ? matched_job->prompt : std::string()) << "\""
+            << ",\"duration\":" << (matched_job ? matched_job->duration : 0)
+            << ",\"ratio\":\"" << json_escape(matched_job ? matched_job->ratio : std::string()) << "\""
+            << ",\"createdAt\":\""
+            << json_escape(matched_job ? matched_job->created_at : std::string()) << "\"}";
+    }
+    out << "]}";
+    return out.str();
+}
+
+std::string ImageViewerServer::build_video_gallery_page(std::optional<std::string> message) const {
+    std::ostringstream html;
+    html << R"HTML(<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Video Gallery - DaliCam</title>
+<style>
+:root{color-scheme:dark;}
+*{box-sizing:border-box;}
+body{margin:0;font-family:system-ui,-apple-system,BlinkMacSystemFont,Segoe UI,sans-serif;background:#101010;color:#eee;}
+a{color:#9fd3ff;text-decoration:none;}
+header{display:flex;flex-wrap:wrap;gap:12px;justify-content:space-between;align-items:center;padding:14px 18px;background:#181818;border-bottom:1px solid #333;}
+header h1{margin:0;font-size:1.35rem;}
+header .sub{color:#bbb;font-size:.9rem;margin-top:3px;}
+.actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center;}
+button,a.button{border:none;border-radius:8px;padding:9px 13px;font:inherit;cursor:pointer;display:inline-block;text-decoration:none;}
+button{background:#2d7dff;color:#fff;}
+button.secondary,a.button{background:#2a2a2a;color:#fff;}
+button.danger{background:#b83b3b;color:#fff;}
+main{padding:14px;max-width:1120px;margin:0 auto;display:grid;gap:14px;}
+.card{background:#151515;border:1px solid #2f2f2f;border-radius:10px;padding:14px;min-width:0;}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:14px;}
+.video-card video{display:block;width:100%;max-height:280px;background:#000;border-radius:8px;}
+.meta{color:#bbb;font-size:.88rem;margin-top:8px;white-space:pre-wrap;overflow-wrap:anywhere;}
+.small{color:#b8b8b8;font-size:.9rem;}
+.status{min-height:1.2em;color:#9fd3ff;}
+.message{padding:12px 14px;border-radius:10px;border:1px solid transparent;background:#112414;border-color:#2f6d3a;}
+.message.error{background:#2a1414;border-color:#7a3333;}
+</style></head><body>
+<header><div><h1>Video Gallery</h1><div class="sub">Saved Meta Muse Video 2 clips stored on DaliCam.</div></div>
+<div class="actions"><a class="button" href="/">Back to DaliCam Home</a><a class="button" href="/videos">Video Editor</a></div></header>
+<main>
+)HTML";
+    if (message) {
+        html << *message;
+    }
+    html << R"HTML(<div id="status" class="status"></div>
+<div id="gallery" class="grid"></div>
+</main>
+<script>
+const gallery = document.getElementById('gallery');
+const statusEl = document.getElementById('status');
+function esc(value) { return String(value == null ? '' : value).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+async function loadVideos() {
+  try {
+    const response = await fetch('/api/videos/state', { cache: 'no-store' });
+    const state = await response.json();
+    if (!response.ok || !state.ok) throw new Error(state.error || 'Failed to load videos.');
+    const videos = Array.isArray(state.videos) ? state.videos : [];
+    const active = (state.jobs || []).filter(job => job.status !== 'ready' && job.status !== 'failed').length;
+    statusEl.textContent = active > 0 ? (active + ' video job' + (active === 1 ? '' : 's') + ' still processing…') : '';
+    if (!videos.length) {
+      gallery.innerHTML = '<div class="card">No videos have been generated yet. Open the <a href="/videos">Video Editor</a> to create one.</div>';
+      return;
+    }
+    gallery.innerHTML = videos.map(video => `
+      <section class="card video-card">
+        <video controls preload="metadata" src="${esc(video.url)}"></video>
+        <div class="meta"><strong>${esc(video.filename)}</strong><br>${esc(video.modifiedLabel || '')}${video.sizeBytes ? ' • ' + Math.round(video.sizeBytes / 1024) + ' KB' : ''}</div>
+        ${video.prompt ? `<div class="meta">${esc(video.prompt)}</div>` : ''}
+        <div class="actions">
+          <a class="button" href="${esc(video.downloadUrl)}">Download</a>
+          <form method="post" action="/video-gallery/delete/${encodeURIComponent(video.filename)}" onsubmit="return confirm('Delete this video?');"><button class="danger" type="submit">Delete</button></form>
+        </div>
+      </section>`).join('');
+  } catch (error) {
+    statusEl.textContent = error instanceof Error ? error.message : 'Failed to load videos.';
+  }
+}
+loadVideos();
+setInterval(loadVideos, 5000);
+</script>
+</body></html>)HTML";
+    return html.str();
+}
+
+std::string ImageViewerServer::build_videos_page() const {
+    return R"HTML(<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Video Editor - DaliCam</title>
+<style>
+:root{color-scheme:dark;}
+*{box-sizing:border-box;}
+body{margin:0;font-family:system-ui,-apple-system,BlinkMacSystemFont,Segoe UI,sans-serif;background:#101010;color:#eee;}
+a{color:#9fd3ff;text-decoration:none;}
+header{display:flex;flex-wrap:wrap;gap:12px;justify-content:space-between;align-items:center;padding:14px 18px;background:#181818;border-bottom:1px solid #333;}
+header h1{margin:0;font-size:1.35rem;}
+header .sub{color:#bbb;font-size:.9rem;margin-top:3px;}
+main{padding:14px;max-width:1120px;margin:0 auto;display:grid;gap:14px;}
+.card{background:#151515;border:1px solid #2f2f2f;border-radius:10px;padding:14px;min-width:0;}
+.actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:10px;}
+button,a.button{border:none;border-radius:8px;padding:9px 13px;font:inherit;cursor:pointer;display:inline-block;text-decoration:none;}
+button{background:#2d7dff;color:#fff;}
+button.secondary,a.button{background:#2a2a2a;color:#fff;}
+button.danger{background:#b83b3b;color:#fff;}
+button:disabled{opacity:.55;cursor:wait;}
+input,select,textarea{width:100%;background:#0d0d0d;color:#eee;border:1px solid #444;border-radius:8px;padding:9px;font:inherit;}
+textarea{min-height:100px;resize:vertical;}
+label{display:block;font-weight:600;margin-bottom:5px;font-size:.92rem;}
+.row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:10px;}
+@media(max-width:720px){.row{grid-template-columns:1fr;}}
+.small,.muted{color:#b8b8b8;font-size:.9rem;}
+.status{min-height:1.2em;color:#9fd3ff;margin-top:8px;}
+.status.error{color:#ff8a8a;}
+.cost{font-weight:700;font-size:1.05rem;color:#ffd479;}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:14px;}
+.video-card video{display:block;width:100%;max-height:280px;background:#000;border-radius:8px;}
+.job{border:1px solid #313131;border-radius:8px;padding:10px;margin-top:8px;background:#101010;}
+.job-head{display:flex;flex-wrap:wrap;gap:8px;justify-content:space-between;align-items:baseline;}
+.progress{height:7px;background:#242424;border-radius:999px;overflow:hidden;margin-top:8px;}
+.progress > div{height:100%;background:#2d7dff;}
+.meta{color:#bbb;font-size:.88rem;margin-top:8px;white-space:pre-wrap;overflow-wrap:anywhere;}
+</style></head><body>
+<header><div><h1>Video Editor</h1><div class="sub">Create short videos with Meta Muse Video 2. Text prompts work alone or with a reference image.</div></div>
+<div class="actions"><a class="button" href="/">Back to DaliCam Home</a><a class="button" href="/video-gallery">Video Gallery</a></div></header>
+<main>
+<section class="card">
+  <div class="section-title"><strong>Create video</strong><span id="providerNote" class="small"></span></div>
+  <label for="videoPrompt">Prompt</label>
+  <textarea id="videoPrompt" rows="4" placeholder="Describe the shot: who, where, what happens, and the camera."></textarea>
+  <div class="row">
+    <div><label for="referenceSelect">Reference image (optional)</label><select id="referenceSelect"><option value="">None (text only)</option></select></div>
+    <div><label for="durationSelect">Duration</label><select id="durationSelect"></select></div>
+  </div>
+  <div class="row">
+    <div><label for="ratioSelect">Aspect ratio</label><select id="ratioSelect"><option value="16:9">16:9 (1280×720)</option><option value="9:16">9:16 (720×1280)</option><option value="4:3">4:3 (960×720)</option><option value="3:4">3:4 (720×960)</option><option value="1:1">1:1 (720×720)</option><option value="21:9">21:9 (1680×720)</option></select></div>
+    <div><label>Estimated cost</label><div id="costEstimate" class="cost"></div><div class="small">$0.08 per second. Meta retains remote video jobs for 30 days; DaliCam downloads completed clips locally.</div></div>
+  </div>
+  <div class="actions"><button id="generateBtn" type="submit">Generate Video</button><span id="generateStatus" class="status"></span></div>
+</section>
+<section class="card">
+  <div class="section-title"><strong>Video jobs</strong><span class="small">Stored locally and updated automatically</span></div>
+  <div id="jobs"></div>
+</section>
+<section class="card">
+  <div class="section-title"><strong>Saved videos</strong><span class="small">Play, download, or delete</span></div>
+  <div id="gallery" class="grid"></div>
+</section>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+let state = { pricePerSecond: 0.08, referenceImages: [], jobs: [], videos: [], apiKeyConfigured: false };
+let busy = false;
+function esc(value) { return String(value == null ? '' : value).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+function setStatus(message, isError) { const el = $('generateStatus'); if (!el) return; el.textContent = message || ''; el.classList.toggle('error', !!isError); }
+function updateCost() { const duration = Number($('durationSelect').value || 4); const cost = duration * Number(state.pricePerSecond || 0.08); $('costEstimate').textContent = '$' + cost.toFixed(2) + ' (' + duration + 's × $' + Number(state.pricePerSecond || 0.08).toFixed(2) + '/s)'; }
+function selectedReference() {
+  const raw = $('referenceSelect').value || '';
+  if (!raw) return { source: '', filename: '' };
+  const index = raw.indexOf('|');
+  return index < 0 ? { source: '', filename: '' } : { source: raw.slice(0, index), filename: raw.slice(index + 1) };
+}
+function populateDurations() {
+  const select = $('durationSelect');
+  if (select.options.length) return;
+  for (let seconds = 4; seconds <= 30; ++seconds) {
+    const option = document.createElement('option');
+    option.value = String(seconds); option.textContent = seconds + ' seconds';
+    select.appendChild(option);
+  }
+  select.value = '4';
+  select.addEventListener('change', updateCost);
+}
+function populateReferences() {
+  const select = $('referenceSelect');
+  const current = select.value;
+  select.innerHTML = '<option value="">None (text only)</option>';
+  for (const item of (state.referenceImages || [])) {
+    const option = document.createElement('option');
+    option.value = item.source + '|' + item.filename;
+    option.textContent = item.label || (item.source + ' • ' + item.filename);
+    select.appendChild(option);
+  }
+  if ([...select.options].some(option => option.value === current)) select.value = current;
+}
+function renderJobs() {
+  const jobs = state.jobs || [];
+  const container = $('jobs');
+  if (!jobs.length) { container.innerHTML = '<div class="small">No video jobs yet.</div>'; return; }
+  const statusLabel = status => ({queued:'Queued', in_progress:'Rendering', ready:'Ready', completed:'Download pending', failed:'Failed'}[status] || status);
+  container.innerHTML = jobs.map(job => {
+    const progress = Math.max(0, Math.min(100, Number(job.progress || 0)));
+    const actions = [];
+    if (job.localFile && job.downloadUrl) actions.push(`<a class="button" href="${esc(job.downloadUrl)}">Download</a>`);
+    const error = job.error ? `<div class="meta" style="color:#ff9a9a">${esc(job.error)}</div>` : '';
+    return `<div class="job"><div class="job-head"><strong>${esc(statusLabel(job.status))}</strong><span class="small">${esc(job.duration)}s • ${esc(job.ratio)} • ${esc(job.createdAt || '')}</span></div><div class="meta">${esc(job.prompt)}</div><div class="progress"><div style="width:${progress}%"></div></div>${error}<div class="actions">${actions.join('')}</div></div>`;
+  }).join('');
+}
+function renderGallery() {
+  const videos = state.videos || [];
+  const gallery = $('gallery');
+  if (!videos.length) { gallery.innerHTML = '<div class="small">No saved videos yet.</div>'; return; }
+  gallery.innerHTML = videos.map(video => `<section class="card video-card"><video controls preload="metadata" src="${esc(video.url)}"></video><div class="meta"><strong>${esc(video.filename)}</strong><br>${esc(video.modifiedLabel || '')}${video.sizeBytes ? ' • ' + Math.round(video.sizeBytes / 1024) + ' KB' : ''}</div>${video.prompt ? `<div class="meta">${esc(video.prompt)}</div>` : ''}<div class="actions"><a class="button" href="${esc(video.downloadUrl)}">Download</a><form method="post" action="/video-gallery/delete/${encodeURIComponent(video.filename)}" onsubmit="return confirm('Delete this video?');"><button class="danger" type="submit">Delete</button></form></div></section>`).join('');
+}
+function applyState(next) {
+  state = next || state;
+  $('providerNote').textContent = 'Model: ' + (state.model || 'muse-video-2.0') + (state.apiKeyConfigured ? ' • Meta key ready' : ' • Meta key missing');
+  $('generateBtn').disabled = busy || !state.apiKeyConfigured;
+  populateReferences();
+  renderJobs();
+  renderGallery();
+  updateCost();
+  if (!state.apiKeyConfigured) setStatus('Set the Meta API key in DaliCam Settings before generating video.', true);
+}
+async function loadState() {
+  try {
+    const response = await fetch('/api/videos/state', { cache: 'no-store' });
+    const payload = await response.json();
+    if (!response.ok || !payload.ok) throw new Error(payload.error || 'Failed to load video state.');
+    applyState(payload);
+  } catch (error) { setStatus(error instanceof Error ? error.message : 'Failed to load video state.', true); }
+}
+async function submitVideo() {
+  if (busy) return;
+  const prompt = ($('videoPrompt').value || '').trim();
+  const duration = Number($('durationSelect').value || 4);
+  const ratio = $('ratioSelect').value || '16:9';
+  const reference = selectedReference();
+  if (!prompt) { setStatus('Enter a video prompt first.', true); return; }
+  const cost = duration * Number(state.pricePerSecond || 0.08);
+  const refText = reference.filename ? ('\nReference image: ' + reference.filename) : '\nReference image: none (text only)';
+  const confirmText = 'Start a paid Meta Muse Video 2 job?\n\nDuration: ' + duration + ' seconds\nAspect ratio: ' + ratio + '\nEstimated cost: $' + cost.toFixed(2) + refText + '\n\nThis can take 1–4 minutes.';
+  if (!window.confirm(confirmText)) return;
+  busy = true;
+  $('generateBtn').disabled = true;
+  $('generateBtn').textContent = 'Submitting…';
+  setStatus('Creating video job…');
+  try {
+    const body = new URLSearchParams();
+    body.set('prompt', prompt);
+    body.set('duration', String(duration));
+    body.set('ratio', ratio);
+    body.set('reference_source', reference.source);
+    body.set('reference_filename', reference.filename);
+    const response = await fetch('/api/videos/generate', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body });
+    const payload = await response.json();
+    if (!response.ok || !payload.ok) throw new Error(payload.error || 'Video job could not be created.');
+    applyState(payload);
+    setStatus('Video job created. It will update automatically while running.');
+  } catch (error) { setStatus(error instanceof Error ? error.message : 'Video job could not be created.', true); }
+  finally { busy = false; $('generateBtn').textContent = 'Generate Video'; if (state.apiKeyConfigured) $('generateBtn').disabled = false; }
+}
+populateDurations();
+updateCost();
+$('generateBtn').addEventListener('click', submitVideo);
+loadState();
+setInterval(loadState, 5000);
+</script>
+</body></html>)HTML";
+}
+
 std::string ImageViewerServer::build_page(Source source,
                                            std::optional<std::string> selected_filename,
                                            std::optional<std::string> message) const {
@@ -2762,6 +3445,8 @@ std::string ImageViewerServer::build_page(Source source,
          << "<a href=\"/camera\">Camera</a>"
          << "<a href=\"/generated\">Generated</a>"
          << "<a href=\"/uploads\">Uploads</a>"
+         << "<a href=\"/video-gallery\">Videos</a>"
+         << "<a href=\"/videos\">Video Editor</a>"
          << "<a href=\"/listings\">Online Listings</a>"
          << "</div></header>"
          << "<div class=\"shell\">";

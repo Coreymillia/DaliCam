@@ -59,6 +59,13 @@ private:
         std::filesystem::file_time_type modified_at{};
     };
 
+    struct VideoInfo {
+        std::filesystem::path path;
+        std::string filename;
+        uintmax_t size_bytes{0};
+        std::filesystem::file_time_type modified_at{};
+    };
+
     enum class Source {
         Camera,
         Generated,
@@ -84,6 +91,9 @@ private:
     std::optional<ImageInfo> latest_image(Source source) const;
     std::optional<ImageInfo> image_by_name(Source source, std::string_view filename) const;
     std::optional<LatestImage> latest_image_any() const;
+    std::vector<VideoInfo> list_videos() const;
+    std::optional<std::filesystem::path> video_file_by_name(std::string_view filename) const;
+    void refresh_video_jobs() const;
 
     bool handle_client(int client_fd) const;
     void run();
@@ -129,6 +139,9 @@ private:
                            std::optional<std::string> message = std::nullopt) const;
     std::string build_listings_state_json() const;
     std::string build_listings_page() const;
+    std::string build_videos_state_json() const;
+    std::string build_videos_page() const;
+    std::string build_video_gallery_page(std::optional<std::string> message = std::nullopt) const;
 
     std::filesystem::path camera_dir_;
     std::filesystem::path generated_dir_;
@@ -136,6 +149,7 @@ private:
     std::filesystem::path settings_path_;
     std::filesystem::path state_path_;
     std::filesystem::path listings_dir_;
+    std::filesystem::path videos_dir_;
     uint16_t port_;
     int listen_fd_{-1};
     std::atomic_bool running_{false};
