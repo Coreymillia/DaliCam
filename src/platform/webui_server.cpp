@@ -8,6 +8,7 @@
 
 #include "camera_capture.h"
 #include "../app/gemini_client.h"
+#include "../app/gemini_video_client.h"
 #include "../app/listing_client.h"
 #include "../app/meta_client.h"
 #include "../app/meta_video_client.h"
@@ -768,11 +769,6 @@ void ImageViewerServer::refresh_video_jobs() const {
     (void) platform::videos::ensure_directories(videos_dir_, directory_error);
 
     const auto settings = load_settings_snapshot();
-    const auto& api_key = settings.meta_api_key;
-    if (api_key.empty()) {
-        return;
-    }
-
     const auto temp_dir = std::filesystem::temp_directory_path() / "dalicam-webui";
     std::error_code filesystem_error;
     std::filesystem::create_directories(temp_dir, filesystem_error);
@@ -783,6 +779,10 @@ void ImageViewerServer::refresh_video_jobs() const {
     const auto now = current_unix_seconds();
     bool changed = false;
     for (auto& job : jobs) {
+        if (job.provider.empty()) {
+            job.provider = std::string(app::provider_to_string(app::GenerationProvider::Meta));
+            changed = true;
+        }
         if (job.id.empty() || job.status == "failed") {
             continue;
         }
@@ -793,29 +793,61 @@ void ImageViewerServer::refresh_video_jobs() const {
         if (local_ready) {
             continue;
         }
+        const auto provider = app::Settings::provider_from_setting(job.provider);
+        if (provider == app::GenerationProvider::OpenAI) {
+            continue;
+        }
+        const auto& api_key = provider == app::GenerationProvider::Gemini
+                                  ? settings.gemini_api_key
+                                  : settings.meta_api_key;
+        if (api_key.empty()) {
+            continue;
+        }
         if (job.last_polled_at > 0 && now - job.last_polled_at < 5) {
             continue;
         }
         job.last_polled_at = now;
 
         if (job.status.empty() || job.status == "queued" || job.status == "in_progress") {
-            const auto polled = app::poll_meta_video_job(api_key, job.id, temp_dir);
-            job.updated_at = current_utc_timestamp();
-            if (polled.ok) {
-                if (!polled.status.empty()) {
-                    job.status = polled.status;
+            if (provider == app::GenerationProvider::Gemini) {
+                const auto polled = app::poll_gemini_video_job(api_key, job.id, temp_dir);
+                job.updated_at = current_utc_timestamp();
+                if (polled.ok) {
+                    if (!polled.status.empty()) {
+                        job.status = polled.status;
+                    }
+                    if (job.status == "completed") {
+                        job.progress = 100;
+                    }
+                    job.error.clear();
                 }
-                if (polled.progress > 0 || job.status == "completed") {
-                    job.progress = polled.progress;
+                else if (polled.status == "failed") {
+                    job.status = "failed";
+                    job.error = polled.message;
                 }
-                job.error.clear();
-            }
-            else if (polled.status == "failed") {
-                job.status = "failed";
-                job.error = polled.message;
+                else {
+                    job.error = polled.message;
+                }
             }
             else {
-                job.error = polled.message;
+                const auto polled = app::poll_meta_video_job(api_key, job.id, temp_dir);
+                job.updated_at = current_utc_timestamp();
+                if (polled.ok) {
+                    if (!polled.status.empty()) {
+                        job.status = polled.status;
+                    }
+                    if (polled.progress > 0 || job.status == "completed") {
+                        job.progress = polled.progress;
+                    }
+                    job.error.clear();
+                }
+                else if (polled.status == "failed") {
+                    job.status = "failed";
+                    job.error = polled.message;
+                }
+                else {
+                    job.error = polled.message;
+                }
             }
             changed = true;
         }
@@ -824,7 +856,10 @@ void ImageViewerServer::refresh_video_jobs() const {
             const auto filename = unique_upload_name("video", ".mp4");
             const auto output_path = videos_dir_ / filename;
             std::string download_error;
-            if (app::download_meta_video(api_key, job.id, output_path, temp_dir, download_error)) {
+            const bool downloaded = provider == app::GenerationProvider::Gemini
+                                        ? app::download_gemini_video(api_key, job.id, output_path, temp_dir, download_error)
+                                        : app::download_meta_video(api_key, job.id, output_path, temp_dir, download_error);
+            if (downloaded) {
                 job.local_file = filename;
                 job.progress = 100;
                 job.error.clear();
@@ -1262,6 +1297,17 @@ bool ImageViewerServer::handle_client(int client_fd) const {
             return send_text(client_fd, 400, "Bad Request", "application/json",
                              json_error_body("Enter a video prompt first."));
         }
+
+        const auto settings = load_settings_snapshot();
+        const auto provider = app::Settings::provider_from_setting(settings.generation_provider);
+        if (provider == app::GenerationProvider::OpenAI) {
+            return send_text(client_fd, 400, "Bad Request", "application/json",
+                             json_error_body("Video generation is not available for OpenAI. "
+                                             "Select Meta or Gemini in DaliCam settings."));
+        }
+
+        const int min_duration = provider == app::GenerationProvider::Gemini ? 3 : 4;
+        const int max_duration = provider == app::GenerationProvider::Gemini ? 15 : 30;
         int duration = 0;
         try {
             duration = std::stoi(trim(field("duration")));
@@ -1269,18 +1315,42 @@ bool ImageViewerServer::handle_client(int client_fd) const {
         catch (...) {
             duration = 0;
         }
-        if (duration < 4 || duration > 30) {
+        if (duration < min_duration || duration > max_duration) {
             return send_text(client_fd, 400, "Bad Request", "application/json",
-                             json_error_body("Video duration must be between 4 and 30 seconds."));
+                             json_error_body("Video duration must be between " +
+                                             std::to_string(min_duration) + " and " +
+                                             std::to_string(max_duration) + " seconds for " +
+                                             std::string(app::provider_label(provider)) + "."));
         }
         auto ratio = trim(field("ratio"));
         if (ratio.empty()) {
             ratio = "16:9";
         }
-        const std::array<std::string_view, 6> ratios{{"16:9", "9:16", "4:3", "3:4", "1:1", "21:9"}};
-        if (std::find(ratios.begin(), ratios.end(), ratio) == ratios.end()) {
-            return send_text(client_fd, 400, "Bad Request", "application/json",
-                             json_error_body("Unsupported video aspect ratio."));
+        if (provider == app::GenerationProvider::Gemini) {
+            if (ratio != "16:9" && ratio != "9:16") {
+                return send_text(client_fd, 400, "Bad Request", "application/json",
+                                 json_error_body("Gemini Omni supports 16:9 or 9:16 aspect ratio."));
+            }
+        }
+        else {
+            const std::array<std::string_view, 6> ratios{{"16:9", "9:16", "4:3", "3:4", "1:1", "21:9"}};
+            if (std::find(ratios.begin(), ratios.end(), ratio) == ratios.end()) {
+                return send_text(client_fd, 400, "Bad Request", "application/json",
+                                 json_error_body("Unsupported video aspect ratio."));
+            }
+        }
+
+        std::string resolution;
+        if (provider == app::GenerationProvider::Gemini) {
+            resolution = trim(field("resolution"));
+            if (resolution.empty()) {
+                resolution = std::string(app::kGeminiVideoDefaultResolution);
+            }
+            if (resolution != "360p" && resolution != "720p" &&
+                resolution != "1080p" && resolution != "4k") {
+                return send_text(client_fd, 400, "Bad Request", "application/json",
+                                 json_error_body("Unsupported Gemini video resolution."));
+            }
         }
 
         std::optional<std::filesystem::path> reference_image_path;
@@ -1309,10 +1379,14 @@ bool ImageViewerServer::handle_client(int client_fd) const {
             reference_image_path = image->path;
         }
 
-        const auto settings = load_settings_snapshot();
-        if (settings.meta_api_key.empty()) {
+        const auto& api_key = provider == app::GenerationProvider::Gemini
+                                  ? settings.gemini_api_key
+                                  : settings.meta_api_key;
+        if (api_key.empty()) {
             return send_text(client_fd, 400, "Bad Request", "application/json",
-                             json_error_body("Set the Meta API key in DaliCam settings first."));
+                             json_error_body("Set the " +
+                                             std::string(app::provider_label(provider)) +
+                                             " API key in DaliCam settings first."));
         }
 
         const auto temp_dir = std::filesystem::temp_directory_path() / "dalicam-webui";
@@ -1323,12 +1397,29 @@ bool ImageViewerServer::handle_client(int client_fd) const {
                              json_error_body("Unable to create temporary directory."));
         }
 
-        const auto created = app::create_meta_video_job(settings.meta_api_key,
-                                                        prompt,
-                                                        duration,
-                                                        ratio,
-                                                        reference_image_path,
-                                                        temp_dir);
+        app::MetaVideoJobInfo created;
+        if (provider == app::GenerationProvider::Gemini) {
+            const auto gemini_created = app::create_gemini_video_job(settings.gemini_api_key,
+                                                                     prompt,
+                                                                     duration,
+                                                                     ratio,
+                                                                     resolution,
+                                                                     reference_image_path,
+                                                                     temp_dir);
+            created.ok = gemini_created.ok;
+            created.message = gemini_created.message;
+            created.id = gemini_created.id;
+            created.status = gemini_created.status;
+            created.progress = gemini_created.progress;
+        }
+        else {
+            created = app::create_meta_video_job(settings.meta_api_key,
+                                                 prompt,
+                                                 duration,
+                                                 ratio,
+                                                 reference_image_path,
+                                                 temp_dir);
+        }
         if (!created.ok) {
             return send_text(client_fd, 502, "Bad Gateway", "application/json",
                              json_error_body(created.message.empty() ? "Video job could not be created." : created.message));
@@ -1342,11 +1433,13 @@ bool ImageViewerServer::handle_client(int client_fd) const {
         auto jobs = platform::videos::load_jobs(videos_dir_, jobs_error);
         platform::videos::Job job;
         job.id = created.id;
+        job.provider = std::string(app::provider_to_string(provider));
         job.prompt = prompt;
         job.status = created.status.empty() ? "queued" : created.status;
         job.progress = created.progress;
         job.duration = duration;
         job.ratio = ratio;
+        job.resolution = resolution;
         job.created_at = current_utc_timestamp();
         job.updated_at = job.created_at;
         job.last_polled_at = current_unix_seconds();
@@ -2515,7 +2608,7 @@ std::string ImageViewerServer::build_settings_page(const app::Settings& settings
          << "<option value=\"gemini\"" << select_option("gemini", provider_value) << ">Gemini</option>"
          << "<option value=\"openai\"" << select_option("openai", provider_value) << ">OpenAI</option>"
          << "<option value=\"meta\"" << select_option("meta", provider_value) << ">Meta</option>"
-         << "</select></div><div class=\"small\">Choose the provider used when you press Generate.</div></div>"
+         << "</select></div><div class=\"small\">Choose the provider used for image generation, listings, and the Video Editor. Meta and Gemini support video generation; OpenAI video is not available yet.</div></div>"
          << "<div><label for=\"gemini_api_key\">Gemini API key</label>"
          << "<input id=\"gemini_api_key\" name=\"gemini_api_key\" type=\"password\" value=\"\" placeholder=\"Leave blank to keep the current key\" autocomplete=\"off\" spellcheck=\"false\"></div>"
          << "<div class=\"row\"><div><label for=\"gemini_model\">Gemini model</label><select id=\"gemini_model\" name=\"gemini_model\">";
@@ -3012,6 +3105,46 @@ window.addEventListener('load', async () => {
 std::string ImageViewerServer::build_videos_state_json() const {
     refresh_video_jobs();
     const auto settings = load_settings_snapshot();
+    const auto provider = app::Settings::provider_from_setting(settings.generation_provider);
+    const auto provider_value = std::string(app::provider_to_string(provider));
+    const auto provider_name = std::string(app::provider_label(provider));
+    const bool provider_supported = provider != app::GenerationProvider::OpenAI;
+    const auto& api_key = provider == app::GenerationProvider::OpenAI
+                              ? settings.openai_api_key
+                              : (provider == app::GenerationProvider::Meta
+                                     ? settings.meta_api_key
+                                     : settings.gemini_api_key);
+
+    std::string model;
+    double price_per_second = 0.0;
+    int min_duration = 4;
+    int max_duration = 30;
+    std::string retention_note;
+    std::vector<std::string> ratios;
+    std::vector<std::string> resolutions;
+    if (provider == app::GenerationProvider::Gemini) {
+        model = std::string(app::kGeminiVideoModel);
+        price_per_second = app::kGeminiVideoPricePerSecond;
+        min_duration = 3;
+        max_duration = 15;
+        ratios = {"16:9", "9:16"};
+        resolutions = {"360p", "720p", "1080p", "4k"};
+        retention_note = "Gemini Omni supports 3-15 second clips at 360p, 720p, 1080p, or 4K. "
+                         "DaliCam downloads completed clips locally.";
+    }
+    else if (provider == app::GenerationProvider::Meta) {
+        model = std::string(app::kMetaVideoModel);
+        price_per_second = app::kMetaVideoPricePerSecond;
+        ratios = {"16:9", "9:16", "4:3", "3:4", "1:1", "21:9"};
+        retention_note = "Meta retains remote video jobs for 30 days; "
+                         "DaliCam downloads completed clips locally.";
+    }
+    else {
+        ratios = {"16:9"};
+        retention_note = "Video generation is not available for OpenAI. "
+                         "Select Meta or Gemini in DaliCam settings.";
+    }
+
     std::string jobs_error;
     auto jobs = platform::videos::load_jobs(videos_dir_, jobs_error);
     std::sort(jobs.begin(), jobs.end(), [](const auto& a, const auto& b) {
@@ -3031,10 +3164,37 @@ std::string ImageViewerServer::build_videos_state_json() const {
 
     std::ostringstream out;
     out << "{\"ok\":true"
-        << ",\"apiKeyConfigured\":" << (settings.meta_api_key.empty() ? "false" : "true")
-        << ",\"model\":\"" << json_escape(std::string(app::kMetaVideoModel)) << "\""
-        << ",\"pricePerSecond\":" << app::kMetaVideoPricePerSecond
-        << ",\"referenceImages\":[";
+        << ",\"provider\":\"" << json_escape(provider_name) << "\""
+        << ",\"providerId\":\"" << json_escape(provider_value) << "\""
+        << ",\"providerSupported\":" << (provider_supported ? "true" : "false")
+        << ",\"apiKeyConfigured\":" << (api_key.empty() ? "false" : "true")
+        << ",\"model\":\"" << json_escape(model) << "\""
+        << ",\"pricePerSecond\":" << price_per_second
+        << ",\"durationMin\":" << min_duration
+        << ",\"durationMax\":" << max_duration
+        << ",\"retentionNote\":\"" << json_escape(retention_note) << "\""
+        << ",\"ratios\":[";
+    for (std::size_t index = 0; index < ratios.size(); ++index) {
+        if (index > 0) {
+            out << ',';
+        }
+        out << '\"' << json_escape(ratios[index]) << '\"';
+    }
+    out << "],\"resolutions\":[";
+    for (std::size_t index = 0; index < resolutions.size(); ++index) {
+        if (index > 0) {
+            out << ',';
+        }
+        out << '\"' << json_escape(resolutions[index]) << '\"';
+    }
+    out << "],\"prices\":{";
+    if (provider == app::GenerationProvider::Gemini) {
+        out << "\"360p\":" << app::kGeminiVideoPricePerSecond360p
+            << ",\"720p\":" << app::kGeminiVideoPricePerSecond
+            << ",\"1080p\":" << app::kGeminiVideoPricePerSecond1080p
+            << ",\"4k\":" << app::kGeminiVideoPricePerSecond4k;
+    }
+    out << "},\"referenceImages\":[";
     for (std::size_t index = 0; index < references.size(); ++index) {
         if (index > 0) {
             out << ',';
@@ -3067,11 +3227,13 @@ std::string ImageViewerServer::build_videos_state_json() const {
                                              ? "/video-gallery/download/" + url_encode(job.local_file)
                                              : std::string();
         out << "{\"id\":\"" << json_escape(job.id) << "\""
+            << ",\"provider\":\"" << json_escape(job.provider.empty() ? std::string("meta") : job.provider) << "\""
             << ",\"status\":\"" << json_escape(status) << "\""
             << ",\"progress\":" << job.progress
             << ",\"prompt\":\"" << json_escape(job.prompt) << "\""
             << ",\"duration\":" << job.duration
             << ",\"ratio\":\"" << json_escape(job.ratio) << "\""
+            << ",\"resolution\":\"" << json_escape(job.resolution) << "\""
             << ",\"createdAt\":\"" << json_escape(job.created_at) << "\""
             << ",\"updatedAt\":\"" << json_escape(job.updated_at) << "\""
             << ",\"error\":\"" << json_escape(job.error) << "\""
@@ -3102,6 +3264,7 @@ std::string ImageViewerServer::build_videos_state_json() const {
             << ",\"prompt\":\"" << json_escape(matched_job ? matched_job->prompt : std::string()) << "\""
             << ",\"duration\":" << (matched_job ? matched_job->duration : 0)
             << ",\"ratio\":\"" << json_escape(matched_job ? matched_job->ratio : std::string()) << "\""
+            << ",\"provider\":\"" << json_escape(matched_job ? matched_job->provider : std::string()) << "\""
             << ",\"createdAt\":\""
             << json_escape(matched_job ? matched_job->created_at : std::string()) << "\"}";
     }
@@ -3138,7 +3301,7 @@ main{padding:14px;max-width:1120px;margin:0 auto;display:grid;gap:14px;}
 .message{padding:12px 14px;border-radius:10px;border:1px solid transparent;background:#112414;border-color:#2f6d3a;}
 .message.error{background:#2a1414;border-color:#7a3333;}
 </style></head><body>
-<header><div><h1>Video Gallery</h1><div class="sub">Saved Meta Muse Video 2 clips stored on DaliCam.</div></div>
+<header><div><h1>Video Gallery</h1><div class="sub">Saved AI-generated video clips stored on DaliCam.</div></div>
 <div class="actions"><a class="button" href="/">Back to DaliCam Home</a><a class="button" href="/videos">Video Editor</a></div></header>
 <main>
 )HTML";
@@ -3223,7 +3386,7 @@ label{display:block;font-weight:600;margin-bottom:5px;font-size:.92rem;}
 .progress > div{height:100%;background:#2d7dff;}
 .meta{color:#bbb;font-size:.88rem;margin-top:8px;white-space:pre-wrap;overflow-wrap:anywhere;}
 </style></head><body>
-<header><div><h1>Video Editor</h1><div class="sub">Create short videos with Meta Muse Video 2. Text prompts work alone or with a reference image.</div></div>
+<header><div><h1>Video Editor</h1><div id="pageSub" class="sub">Create short videos with your selected AI provider.</div></div>
 <div class="actions"><a class="button" href="/">Back to DaliCam Home</a><a class="button" href="/video-gallery">Video Gallery</a></div></header>
 <main>
 <section class="card">
@@ -3235,8 +3398,11 @@ label{display:block;font-weight:600;margin-bottom:5px;font-size:.92rem;}
     <div><label for="durationSelect">Duration</label><select id="durationSelect"></select></div>
   </div>
   <div class="row">
-    <div><label for="ratioSelect">Aspect ratio</label><select id="ratioSelect"><option value="16:9">16:9 (1280×720)</option><option value="9:16">9:16 (720×1280)</option><option value="4:3">4:3 (960×720)</option><option value="3:4">3:4 (720×960)</option><option value="1:1">1:1 (720×720)</option><option value="21:9">21:9 (1680×720)</option></select></div>
-    <div><label>Estimated cost</label><div id="costEstimate" class="cost"></div><div class="small">$0.08 per second. Meta retains remote video jobs for 30 days; DaliCam downloads completed clips locally.</div></div>
+    <div><label for="ratioSelect">Aspect ratio</label><select id="ratioSelect"></select></div>
+    <div id="resolutionField"><label for="resolutionSelect">Resolution</label><select id="resolutionSelect"></select></div>
+  </div>
+  <div class="row">
+    <div><label>Estimated cost</label><div id="costEstimate" class="cost"></div><div id="retentionNote" class="small"></div></div>
   </div>
   <div class="actions"><button id="generateBtn" type="submit">Generate Video</button><span id="generateStatus" class="status"></span></div>
 </section>
@@ -3251,11 +3417,28 @@ label{display:block;font-weight:600;margin-bottom:5px;font-size:.92rem;}
 </main>
 <script>
 const $ = id => document.getElementById(id);
-let state = { pricePerSecond: 0.08, referenceImages: [], jobs: [], videos: [], apiKeyConfigured: false };
+let state = { provider: '', model: '', providerSupported: true, apiKeyConfigured: false, pricePerSecond: 0.07, prices: {}, durationMin: 4, durationMax: 30, ratios: ['16:9'], resolutions: [], retentionNote: '', referenceImages: [], jobs: [], videos: [] };
 let busy = false;
 function esc(value) { return String(value == null ? '' : value).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
 function setStatus(message, isError) { const el = $('generateStatus'); if (!el) return; el.textContent = message || ''; el.classList.toggle('error', !!isError); }
-function updateCost() { const duration = Number($('durationSelect').value || 4); const cost = duration * Number(state.pricePerSecond || 0.08); $('costEstimate').textContent = '$' + cost.toFixed(2) + ' (' + duration + 's × $' + Number(state.pricePerSecond || 0.08).toFixed(2) + '/s)'; }
+function formatPrice(value) { return Number(value || 0).toFixed(3).replace(/0+$/, '').replace(/\.$/, ''); }
+function currentResolution() {
+  const field = $('resolutionField');
+  const select = $('resolutionSelect');
+  if (!field || !select || field.hidden || field.style.display === 'none') return '';
+  return select.value || '';
+}
+function unitPrice() {
+  const resolution = currentResolution();
+  if (resolution && state.prices && Number.isFinite(Number(state.prices[resolution]))) return Number(state.prices[resolution]);
+  return Number(state.pricePerSecond || 0);
+}
+function updateCost() {
+  const duration = Number($('durationSelect').value || state.durationMin || 4);
+  const price = unitPrice();
+  const cost = duration * price;
+  $('costEstimate').textContent = '$' + cost.toFixed(2) + ' (' + duration + 's × $' + formatPrice(price) + '/s)';
+}
 function selectedReference() {
   const raw = $('referenceSelect').value || '';
   if (!raw) return { source: '', filename: '' };
@@ -3264,14 +3447,52 @@ function selectedReference() {
 }
 function populateDurations() {
   const select = $('durationSelect');
-  if (select.options.length) return;
-  for (let seconds = 4; seconds <= 30; ++seconds) {
+  const min = Number(state.durationMin || 4);
+  const max = Number(state.durationMax || 30);
+  const previous = Number(select.value || 0);
+  select.innerHTML = '';
+  for (let seconds = min; seconds <= max; ++seconds) {
     const option = document.createElement('option');
     option.value = String(seconds); option.textContent = seconds + ' seconds';
     select.appendChild(option);
   }
-  select.value = '4';
-  select.addEventListener('change', updateCost);
+  select.value = (previous >= min && previous <= max) ? String(previous) : String(min);
+}
+function populateRatios() {
+  const select = $('ratioSelect');
+  const labels = {'16:9':'16:9 (1280×720)','9:16':'9:16 (720×1280)','4:3':'4:3 (960×720)','3:4':'3:4 (720×960)','1:1':'1:1 (720×720)','21:9':'21:9 (1680×720)'};
+  const ratios = (Array.isArray(state.ratios) && state.ratios.length) ? state.ratios : ['16:9'];
+  const previous = select.value;
+  select.innerHTML = '';
+  for (const ratio of ratios) {
+    const option = document.createElement('option');
+    option.value = ratio; option.textContent = labels[ratio] || ratio;
+    select.appendChild(option);
+  }
+  if ([...select.options].some(option => option.value === previous)) select.value = previous;
+}
+function populateResolutions() {
+  const select = $('resolutionSelect');
+  const field = $('resolutionField');
+  const resolutions = Array.isArray(state.resolutions) ? state.resolutions : [];
+  if (!resolutions.length) {
+    field.hidden = true;
+    field.style.display = 'none';
+    select.innerHTML = '';
+    return;
+  }
+  field.hidden = false;
+  field.style.display = '';
+  const previous = select.value;
+  select.innerHTML = '';
+  for (const resolution of resolutions) {
+    const option = document.createElement('option');
+    option.value = resolution;
+    option.textContent = resolution === '4k' ? '4K' : resolution;
+    select.appendChild(option);
+  }
+  if ([...select.options].some(option => option.value === previous)) select.value = previous;
+  else select.value = resolutions.includes('720p') ? '720p' : resolutions[0];
 }
 function populateReferences() {
   const select = $('referenceSelect');
@@ -3295,7 +3516,8 @@ function renderJobs() {
     const actions = [];
     if (job.localFile && job.downloadUrl) actions.push(`<a class="button" href="${esc(job.downloadUrl)}">Download</a>`);
     const error = job.error ? `<div class="meta" style="color:#ff9a9a">${esc(job.error)}</div>` : '';
-    return `<div class="job"><div class="job-head"><strong>${esc(statusLabel(job.status))}</strong><span class="small">${esc(job.duration)}s • ${esc(job.ratio)} • ${esc(job.createdAt || '')}</span></div><div class="meta">${esc(job.prompt)}</div><div class="progress"><div style="width:${progress}%"></div></div>${error}<div class="actions">${actions.join('')}</div></div>`;
+    const resolution = job.resolution ? ' • ' + esc(job.resolution) : '';
+    return `<div class="job"><div class="job-head"><strong>${esc(statusLabel(job.status))}</strong><span class="small">${esc(job.duration)}s • ${esc(job.ratio)}${resolution}${job.provider ? ' • ' + esc(job.provider) : ''} • ${esc(job.createdAt || '')}</span></div><div class="meta">${esc(job.prompt)}</div><div class="progress"><div style="width:${progress}%"></div></div>${error}<div class="actions">${actions.join('')}</div></div>`;
   }).join('');
 }
 function renderGallery() {
@@ -3306,13 +3528,23 @@ function renderGallery() {
 }
 function applyState(next) {
   state = next || state;
-  $('providerNote').textContent = 'Model: ' + (state.model || 'muse-video-2.0') + (state.apiKeyConfigured ? ' • Meta key ready' : ' • Meta key missing');
-  $('generateBtn').disabled = busy || !state.apiKeyConfigured;
+  const provider = state.provider || 'AI';
+  const model = state.model || '';
+  $('providerNote').textContent = provider + (model ? ' • ' + model : '') + (state.apiKeyConfigured ? ' • API key ready' : ' • API key missing');
+  $('pageSub').textContent = state.providerSupported === false ? (provider + ' video generation is not available.') : ('Create short videos with ' + provider + (model ? ' (' + model + ')' : '') + '. Text prompts work alone or with a reference image.');
+  $('retentionNote').textContent = state.retentionNote || '';
+  $('generateBtn').disabled = busy || state.providerSupported === false || !state.apiKeyConfigured;
+  populateDurations();
+  populateRatios();
+  populateResolutions();
   populateReferences();
   renderJobs();
   renderGallery();
   updateCost();
-  if (!state.apiKeyConfigured) setStatus('Set the Meta API key in DaliCam Settings before generating video.', true);
+  const statusEl = $('generateStatus');
+  if (state.providerSupported === false) setStatus(state.retentionNote || ('Video generation is not available for ' + provider + '.'), true);
+  else if (!state.apiKeyConfigured) setStatus('Set the ' + provider + ' API key in DaliCam Settings before generating video.', true);
+  else if (statusEl && (statusEl.textContent.startsWith('Set the ') || statusEl.textContent.startsWith('Video generation is not available'))) setStatus('');
 }
 async function loadState() {
   try {
@@ -3325,13 +3557,17 @@ async function loadState() {
 async function submitVideo() {
   if (busy) return;
   const prompt = ($('videoPrompt').value || '').trim();
-  const duration = Number($('durationSelect').value || 4);
+  const duration = Number($('durationSelect').value || state.durationMin || 4);
   const ratio = $('ratioSelect').value || '16:9';
+  const resolution = currentResolution();
   const reference = selectedReference();
   if (!prompt) { setStatus('Enter a video prompt first.', true); return; }
-  const cost = duration * Number(state.pricePerSecond || 0.08);
+  const price = unitPrice();
+  const cost = duration * price;
   const refText = reference.filename ? ('\nReference image: ' + reference.filename) : '\nReference image: none (text only)';
-  const confirmText = 'Start a paid Meta Muse Video 2 job?\n\nDuration: ' + duration + ' seconds\nAspect ratio: ' + ratio + '\nEstimated cost: $' + cost.toFixed(2) + refText + '\n\nThis can take 1–4 minutes.';
+  const provider = state.provider || 'AI';
+  const model = state.model || '';
+  const confirmText = 'Start a paid ' + provider + (model ? ' ' + model : '') + ' job?\n\nDuration: ' + duration + ' seconds\nAspect ratio: ' + ratio + (resolution ? '\nResolution: ' + resolution : '') + '\nEstimated cost: $' + cost.toFixed(2) + refText + '\n\nThis can take 1–4 minutes.';
   if (!window.confirm(confirmText)) return;
   busy = true;
   $('generateBtn').disabled = true;
@@ -3342,6 +3578,7 @@ async function submitVideo() {
     body.set('prompt', prompt);
     body.set('duration', String(duration));
     body.set('ratio', ratio);
+    if (resolution) body.set('resolution', resolution);
     body.set('reference_source', reference.source);
     body.set('reference_filename', reference.filename);
     const response = await fetch('/api/videos/generate', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body });
@@ -3350,11 +3587,11 @@ async function submitVideo() {
     applyState(payload);
     setStatus('Video job created. It will update automatically while running.');
   } catch (error) { setStatus(error instanceof Error ? error.message : 'Video job could not be created.', true); }
-  finally { busy = false; $('generateBtn').textContent = 'Generate Video'; if (state.apiKeyConfigured) $('generateBtn').disabled = false; }
+  finally { busy = false; $('generateBtn').textContent = 'Generate Video'; $('generateBtn').disabled = !state.providerSupported || !state.apiKeyConfigured; }
 }
-populateDurations();
-updateCost();
 $('generateBtn').addEventListener('click', submitVideo);
+$('durationSelect').addEventListener('change', updateCost);
+$('resolutionSelect').addEventListener('change', updateCost);
 loadState();
 setInterval(loadState, 5000);
 </script>

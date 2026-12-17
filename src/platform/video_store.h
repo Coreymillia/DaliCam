@@ -15,12 +15,14 @@ namespace platform::videos {
 
 struct Job {
     std::string id;
+    std::string provider{"meta"};
     std::string local_file;
     std::string prompt;
     std::string status;
     int progress{0};
     int duration{10};
     std::string ratio{"16:9"};
+    std::string resolution;
     std::string created_at;
     std::string updated_at;
     std::int64_t last_polled_at{0};

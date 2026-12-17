@@ -28,6 +28,13 @@ inline constexpr std::string_view kDefaultMetaModel = "muse-image-2.0";
 inline constexpr std::string_view kMetaListingModel = "muse-spark-1.3";
 inline constexpr std::string_view kMetaVideoModel = "muse-video-2.0";
 inline constexpr double kMetaVideoPricePerSecond = 0.08;
+inline constexpr std::string_view kGeminiVideoModel = "gemini-omni-1.2-flash";
+inline constexpr std::string_view kGeminiVideoModelLabel = "Gemini Omni 1.2 Flash";
+inline constexpr std::string_view kGeminiVideoDefaultResolution = "720p";
+inline constexpr double kGeminiVideoPricePerSecond = 0.07;
+inline constexpr double kGeminiVideoPricePerSecond360p = 0.023;
+inline constexpr double kGeminiVideoPricePerSecond1080p = 0.104;
+inline constexpr double kGeminiVideoPricePerSecond4k = 0.209;
 inline constexpr std::string_view kDefaultGenerationProvider = "gemini";
 
 inline constexpr std::array<ModelOption, 3> kGeminiModelOptions = {{

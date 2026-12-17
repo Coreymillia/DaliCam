@@ -133,6 +133,10 @@ std::vector<Job> load_jobs(const std::filesystem::path& root, std::string& error
             current.id = value;
             has_current = true;
         }
+        else if (key == "provider") {
+            current.provider = value.empty() ? "meta" : value;
+            has_current = true;
+        }
         else if (key == "local_file") {
             current.local_file = value;
             has_current = true;
@@ -165,6 +169,10 @@ std::vector<Job> load_jobs(const std::filesystem::path& root, std::string& error
         }
         else if (key == "ratio") {
             current.ratio = value;
+            has_current = true;
+        }
+        else if (key == "resolution") {
+            current.resolution = value;
             has_current = true;
         }
         else if (key == "created_at") {
@@ -210,12 +218,14 @@ bool save_jobs(const std::filesystem::path& root,
     for (const auto& job : jobs) {
         output << "[job]\n";
         output << "id=" << escape_value(job.id) << '\n';
+        output << "provider=" << escape_value(job.provider.empty() ? std::string("meta") : job.provider) << '\n';
         output << "local_file=" << escape_value(job.local_file) << '\n';
         output << "prompt=" << escape_value(job.prompt) << '\n';
         output << "status=" << escape_value(job.status) << '\n';
         output << "progress=" << job.progress << '\n';
         output << "duration=" << job.duration << '\n';
         output << "ratio=" << escape_value(job.ratio) << '\n';
+        output << "resolution=" << escape_value(job.resolution) << '\n';
         output << "created_at=" << escape_value(job.created_at) << '\n';
         output << "updated_at=" << escape_value(job.updated_at) << '\n';
         output << "last_polled_at=" << job.last_polled_at << '\n';

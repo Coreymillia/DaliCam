@@ -26,7 +26,8 @@ DaliCam currently provides:
 - local camera FX filters (Solarize, Neon Edge, Thermal, Comic, Game Boy, VHS, Glitch, Noir, Bloom) that work offline and can feed filtered captures into AI generation
 - in-process JPEG/PNG preview rendering with thumbnail caching for faster gallery, preview, and screensaver updates
 - browser-based Online Listings mode for writing store listings from item photos
-- browser-only Video Editor and Video Gallery powered by Meta Muse Video 2
+- browser-only Video Editor and Video Gallery powered by the provider selected in DaliCam settings:
+  Meta Muse Video 2 or Gemini Omni 1.2 Flash
 
 ## Quick start
 
@@ -234,7 +235,13 @@ Use **Copy Listing** or **Download Draft** to take the result into your store. D
 
 ### Video Editor and Video Gallery
 
-Video generation is a **WebUI-only** feature powered by Meta's `muse-video-2.0` model. It requires a Meta API key in DaliCam settings (the same key used for Meta image generation). Opening the Video Editor does not change or interrupt the device UI.
+Video generation is a **WebUI-only** feature. The Video Editor follows the **Provider** selected in DaliCam settings, using the same API key as image generation:
+
+- **Meta** → `muse-video-2.0` (Meta Muse Video 2)
+- **Gemini** → `gemini-omni-1.2-flash` (Gemini Omni 1.2 Flash)
+- **OpenAI** → video generation is not available yet and is disabled in the editor
+
+Opening the Video Editor does not change or interrupt the device UI.
 
 Open it from the **Video Editor** button on the DaliCam home page, or go directly to:
 
@@ -244,12 +251,17 @@ The editor supports:
 
 - text prompts
 - an optional reference image selected from the Camera, Generated, or Uploads galleries
-- durations from 4 to 30 seconds
-- aspect ratios: 16:9, 9:16, 4:3, 3:4, 1:1, 21:9
-- a live cost estimate at $0.08 per generated second
+- provider-aware durations:
+  - Meta Muse Video 2: 4 to 30 seconds
+  - Gemini Omni 1.2 Flash: 3 to 15 seconds
+- provider-aware aspect ratios:
+  - Meta Muse Video 2: 16:9, 9:16, 4:3, 3:4, 1:1, 21:9
+  - Gemini Omni 1.2 Flash: 16:9, 9:16
+- Gemini Omni resolutions: 360p, 720p, 1080p, and 4K
+- a live cost estimate (Meta $0.08/second; Gemini approximately $0.07/second at 720p, with resolution-dependent pricing from ~$0.023/s at 360p to ~$0.209/s at 4K)
 - an explicit confirmation before starting a paid job
 
-Video jobs are asynchronous. DaliCam stores each job in `videos/jobs.ini`, polls Meta while jobs are queued or rendering, and downloads completed MP4s locally. A 4-second test clip takes a short time to render and is saved to the device, while Meta retains remote jobs/video for up to 30 days.
+Video jobs are asynchronous. DaliCam stores each job in `videos/jobs.ini`, polls the selected provider while jobs are queued or rendering, and downloads completed MP4s locally. Gemini Omni runs through the Gemini Interactions API using background execution and downloads the finished clip into the local video gallery.
 
 Saved clips appear in the **Video Gallery** page linked from the DaliCam home page (`/video-gallery`) and inside the Video Editor page. Videos can be played directly in the browser, downloaded, or deleted.
 
@@ -284,6 +296,13 @@ Current Meta models:
 - `muse-image-1.0` — Muse Image 1
 
 Meta Online Listings requests automatically use `muse-spark-1.3` for image understanding and listing text.
+
+### Supported video models
+
+- `muse-video-2.0` — Meta Muse Video 2 (requires Meta API key)
+- `gemini-omni-1.2-flash` — Gemini Omni 1.2 Flash (requires Gemini API key)
+
+OpenAI video generation is not available yet.
 
 ### Included personality presets
 
@@ -337,7 +356,7 @@ Typical paths:
 - `~/.local/share/DaliCam/settings.ini` — saved settings
 - `~/.local/share/DaliCam/input/uploads/` — browser-uploaded images
 - `~/.local/share/DaliCam/generated/` — Gemini/OpenAI/Meta output images
-- `~/.local/share/DaliCam/videos/` — downloaded Meta Muse Video clips and `jobs.ini` job state
+- `~/.local/share/DaliCam/videos/` — downloaded video clips and `jobs.ini` job state
 - `~/.local/share/DaliCam/temp/` — temporary render files
 - `~/.local/share/DaliCam/logs/` — runtime logs
 - `~/.local/share/DaliCam/listings/uploads/` — Online Listings item images
@@ -414,6 +433,6 @@ These are the next ideas being considered for later work:
 - Generation may take up to about a minute depending on the selected model and provider.
 - The WebUI is meant for testing, administration, and image management while still keeping the device usable on its own.
 - Online Listings is browser-only; it uses the uploaded item image and the AI provider selected in DaliCam settings (Meta uses `muse-spark-1.3` for listing text).
-- Video generation is WebUI-only and uses Meta `muse-video-2.0`; it does not add controls to the device UI.
+- Video generation is WebUI-only and uses the provider selected in DaliCam settings: Meta `muse-video-2.0` or Gemini `gemini-omni-1.2-flash`; it does not add controls to the device UI. OpenAI video generation is not available yet.
 - The repository is MIT licensed.
 - "Good artists copy; great artists steal”
