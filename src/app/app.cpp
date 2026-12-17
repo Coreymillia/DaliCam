@@ -314,10 +314,11 @@ int Application::run() {
     Settings runtime_settings;
     std::string settings_error;
     if (runtime_settings.load(runtime_paths.settings_file(), settings_error)) {
-        LOG_INFO("loaded settings: provider={}, gemini_model={}, openai_model={}, preset={}, preview_refresh_ms={}, screensaver={}, saver_idle_s={}, text_only={}, save_inputs={}, save_outputs={}",
+        LOG_INFO("loaded settings: provider={}, gemini_model={}, openai_model={}, meta_model={}, preset={}, preview_refresh_ms={}, screensaver={}, saver_idle_s={}, text_only={}, save_inputs={}, save_outputs={}",
                  runtime_settings.generation_provider,
                  runtime_settings.gemini_model,
                  runtime_settings.openai_model,
+                 runtime_settings.meta_model,
                  runtime_settings.default_personality,
                  runtime_settings.preview_refresh_interval_ms,
                  runtime_settings.screensaver_mode,

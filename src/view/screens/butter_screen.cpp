@@ -28,7 +28,7 @@ namespace {
 constexpr std::size_t kMaxApiKeyLength = 128;
 constexpr std::string_view kCustomPersonalityId = "custom";
 constexpr std::string_view kCustomPersonalityLabel = "Custom";
-constexpr std::string_view kProviderDropdownOptions = "Gemini\nOpenAI";
+constexpr std::string_view kProviderDropdownOptions = "Gemini\nOpenAI\nMeta";
 constexpr std::string_view kCameraFilterOptions =
     "Original\nSolarize\nNeon Edge\nThermal\nComic\nGame Boy\nVHS\nGlitch\nNoir\nBloom";
 constexpr std::string_view kScreensaverModeOptions =
@@ -122,9 +122,13 @@ ButterScreen::ButterScreen(viewmodel::BaseViewModel& view_model,
       paths_(paths),
       gemini_api_key_buffer_(settings.gemini_api_key),
       openai_api_key_buffer_(settings.openai_api_key),
-      selected_provider_index_(app::provider_from_string(settings.generation_provider) == app::GenerationProvider::OpenAI ? 1U : 0U),
+      meta_api_key_buffer_(settings.meta_api_key),
+      selected_provider_index_(app::provider_from_string(settings.generation_provider) == app::GenerationProvider::OpenAI
+                                   ? 1U
+                                   : (app::provider_from_string(settings.generation_provider) == app::GenerationProvider::Meta ? 2U : 0U)),
       selected_gemini_model_index_(gemini_model_index_for(settings.gemini_model)),
       selected_openai_model_index_(openai_model_index_for(settings.openai_model)),
+      selected_meta_model_index_(meta_model_index_for(settings.meta_model)),
       selected_personality_index_(personality_index_for(settings.default_personality)),
       selected_camera_filter_index_(app::image_filter_index(app::image_filter_from_id(settings.camera_filter))),
       selected_screensaver_mode_index_(screensaver_mode_index_for(settings.screensaver_mode)),
@@ -132,6 +136,7 @@ ButterScreen::ButterScreen(viewmodel::BaseViewModel& view_model,
     settings_.generation_provider = std::string(app::provider_to_string(selected_provider()));
     settings_.gemini_model = std::string(selected_gemini_model());
     settings_.openai_model = std::string(selected_openai_model());
+    settings_.meta_model = std::string(selected_meta_model());
     settings_.default_personality = std::string(selected_personality_id());
     settings_.camera_filter = std::string(app::image_filter_id(app::image_filter_from_index(selected_camera_filter_index_)));
     settings_.screensaver_mode = std::string(selected_screensaver_mode_id());
@@ -400,10 +405,13 @@ void ButterScreen::refresh_active_api_key_display() {
     if (!api_key_textarea_) {
         return;
     }
+    const auto provider = selected_provider();
     lv_textarea_set_placeholder_text(api_key_textarea_,
-                                     selected_provider() == app::GenerationProvider::OpenAI
+                                     provider == app::GenerationProvider::OpenAI
                                          ? "Paste OpenAI key"
-                                         : "Paste Gemini key");
+                                         : (provider == app::GenerationProvider::Meta
+                                                ? "Paste Meta key"
+                                                : "Paste Gemini key"));
     lv_textarea_set_text(api_key_textarea_, active_api_key_buffer().c_str());
     lv_textarea_set_cursor_pos(api_key_textarea_, LV_TEXTAREA_CURSOR_LAST);
 }
@@ -413,13 +421,20 @@ void ButterScreen::refresh_active_model_display() {
         return;
     }
 
-    const bool openai = selected_provider() == app::GenerationProvider::OpenAI;
-    const std::string options = openai ? model_dropdown_options(app::kOpenAIModelOptions)
-                                       : model_dropdown_options(app::kGeminiModelOptions);
+    const auto provider = selected_provider();
+    const std::string options =
+        provider == app::GenerationProvider::OpenAI
+            ? model_dropdown_options(app::kOpenAIModelOptions)
+            : (provider == app::GenerationProvider::Meta
+                   ? model_dropdown_options(app::kMetaModelOptions)
+                   : model_dropdown_options(app::kGeminiModelOptions));
     lv_dropdown_set_options(model_dropdown_, options.c_str());
-    lv_dropdown_set_selected(model_dropdown_,
-                             static_cast<uint16_t>(openai ? selected_openai_model_index_
-                                                          : selected_gemini_model_index_));
+    const std::size_t selected_index =
+        provider == app::GenerationProvider::OpenAI
+            ? selected_openai_model_index_
+            : (provider == app::GenerationProvider::Meta ? selected_meta_model_index_
+                                                          : selected_gemini_model_index_);
+    lv_dropdown_set_selected(model_dropdown_, static_cast<uint16_t>(selected_index));
 }
 
 void ButterScreen::refresh_personality_display() {
@@ -594,15 +609,15 @@ void ButterScreen::focus_next() {
 }
 
 void ButterScreen::select_previous_provider() {
-    select_provider_by_index(selected_provider_index_ == 0 ? 1U : 0U);
+    select_provider_by_index((selected_provider_index_ + 2U) % 3U);
 }
 
 void ButterScreen::select_next_provider() {
-    select_provider_by_index((selected_provider_index_ + 1U) % 2U);
+    select_provider_by_index((selected_provider_index_ + 1U) % 3U);
 }
 
 void ButterScreen::select_provider_by_index(std::size_t index) {
-    if (index > 1) {
+    if (index > 2) {
         return;
     }
 
@@ -617,22 +632,20 @@ void ButterScreen::select_provider_by_index(std::size_t index) {
 }
 
 void ButterScreen::select_previous_model() {
-    if (selected_provider() == app::GenerationProvider::OpenAI) {
-        if (selected_openai_model_index_ == 0) {
-            selected_openai_model_index_ = app::kOpenAIModelOptions.size() - 1;
-        }
-        else {
-            --selected_openai_model_index_;
-        }
+    const auto provider = selected_provider();
+    if (provider == app::GenerationProvider::OpenAI) {
+        selected_openai_model_index_ = (selected_openai_model_index_ + app::kOpenAIModelOptions.size() - 1U) %
+                                       app::kOpenAIModelOptions.size();
         settings_.openai_model = std::string(selected_openai_model());
     }
+    else if (provider == app::GenerationProvider::Meta) {
+        selected_meta_model_index_ = (selected_meta_model_index_ + app::kMetaModelOptions.size() - 1U) %
+                                     app::kMetaModelOptions.size();
+        settings_.meta_model = std::string(selected_meta_model());
+    }
     else {
-        if (selected_gemini_model_index_ == 0) {
-            selected_gemini_model_index_ = app::kGeminiModelOptions.size() - 1;
-        }
-        else {
-            --selected_gemini_model_index_;
-        }
+        selected_gemini_model_index_ = (selected_gemini_model_index_ + app::kGeminiModelOptions.size() - 1U) %
+                                       app::kGeminiModelOptions.size();
         settings_.gemini_model = std::string(selected_gemini_model());
     }
     dirty_ = true;
@@ -642,9 +655,14 @@ void ButterScreen::select_previous_model() {
 }
 
 void ButterScreen::select_next_model() {
-    if (selected_provider() == app::GenerationProvider::OpenAI) {
+    const auto provider = selected_provider();
+    if (provider == app::GenerationProvider::OpenAI) {
         selected_openai_model_index_ = (selected_openai_model_index_ + 1U) % app::kOpenAIModelOptions.size();
         settings_.openai_model = std::string(selected_openai_model());
+    }
+    else if (provider == app::GenerationProvider::Meta) {
+        selected_meta_model_index_ = (selected_meta_model_index_ + 1U) % app::kMetaModelOptions.size();
+        settings_.meta_model = std::string(selected_meta_model());
     }
     else {
         selected_gemini_model_index_ = (selected_gemini_model_index_ + 1U) % app::kGeminiModelOptions.size();
@@ -657,12 +675,20 @@ void ButterScreen::select_next_model() {
 }
 
 void ButterScreen::select_model_by_index(std::size_t index) {
-    if (selected_provider() == app::GenerationProvider::OpenAI) {
+    const auto provider = selected_provider();
+    if (provider == app::GenerationProvider::OpenAI) {
         if (index >= app::kOpenAIModelOptions.size()) {
             return;
         }
         selected_openai_model_index_ = index;
         settings_.openai_model = std::string(selected_openai_model());
+    }
+    else if (provider == app::GenerationProvider::Meta) {
+        if (index >= app::kMetaModelOptions.size()) {
+            return;
+        }
+        selected_meta_model_index_ = index;
+        settings_.meta_model = std::string(selected_meta_model());
     }
     else {
         if (index >= app::kGeminiModelOptions.size()) {
@@ -860,6 +886,8 @@ bool ButterScreen::save_settings() {
     settings_.gemini_model = std::string(selected_gemini_model());
     settings_.openai_api_key = openai_api_key_buffer_;
     settings_.openai_model = std::string(selected_openai_model());
+    settings_.meta_api_key = meta_api_key_buffer_;
+    settings_.meta_model = std::string(selected_meta_model());
     settings_.default_personality = std::string(selected_personality_id());
     settings_.camera_filter = std::string(app::image_filter_id(
         app::image_filter_from_index(selected_camera_filter_index_)));
@@ -880,13 +908,25 @@ bool ButterScreen::save_settings() {
 }
 
 std::string& ButterScreen::active_api_key_buffer() {
-    return selected_provider() == app::GenerationProvider::OpenAI ? openai_api_key_buffer_
-                                                                   : gemini_api_key_buffer_;
+    const auto provider = selected_provider();
+    if (provider == app::GenerationProvider::OpenAI) {
+        return openai_api_key_buffer_;
+    }
+    if (provider == app::GenerationProvider::Meta) {
+        return meta_api_key_buffer_;
+    }
+    return gemini_api_key_buffer_;
 }
 
 const std::string& ButterScreen::active_api_key_buffer() const {
-    return selected_provider() == app::GenerationProvider::OpenAI ? openai_api_key_buffer_
-                                                                   : gemini_api_key_buffer_;
+    const auto provider = selected_provider();
+    if (provider == app::GenerationProvider::OpenAI) {
+        return openai_api_key_buffer_;
+    }
+    if (provider == app::GenerationProvider::Meta) {
+        return meta_api_key_buffer_;
+    }
+    return gemini_api_key_buffer_;
 }
 
 std::size_t ButterScreen::gemini_model_index_for(std::string_view model) {
@@ -902,6 +942,17 @@ std::size_t ButterScreen::gemini_model_index_for(std::string_view model) {
 
 std::size_t ButterScreen::openai_model_index_for(std::string_view model) {
     const auto& models = app::kOpenAIModelOptions;
+    const auto it = std::find_if(models.begin(), models.end(), [&](const auto& option) {
+        return option.id == model;
+    });
+    if (it == models.end()) {
+        return 0;
+    }
+    return static_cast<std::size_t>(std::distance(models.begin(), it));
+}
+
+std::size_t ButterScreen::meta_model_index_for(std::string_view model) {
+    const auto& models = app::kMetaModelOptions;
     const auto it = std::find_if(models.begin(), models.end(), [&](const auto& option) {
         return option.id == model;
     });
@@ -941,6 +992,14 @@ std::string_view ButterScreen::selected_openai_model() const {
     return models[selected_openai_model_index_].id;
 }
 
+std::string_view ButterScreen::selected_meta_model() const {
+    const auto& models = app::kMetaModelOptions;
+    if (selected_meta_model_index_ >= models.size()) {
+        return app::kDefaultMetaModel;
+    }
+    return models[selected_meta_model_index_].id;
+}
+
 std::string_view ButterScreen::selected_personality_id() const {
     const auto& presets = app::prompt_presets();
     if (selected_personality_index_ >= presets.size()) {
@@ -950,7 +1009,13 @@ std::string_view ButterScreen::selected_personality_id() const {
 }
 
 app::GenerationProvider ButterScreen::selected_provider() const {
-    return selected_provider_index_ == 1 ? app::GenerationProvider::OpenAI : app::GenerationProvider::Gemini;
+    if (selected_provider_index_ == 1) {
+        return app::GenerationProvider::OpenAI;
+    }
+    if (selected_provider_index_ == 2) {
+        return app::GenerationProvider::Meta;
+    }
+    return app::GenerationProvider::Gemini;
 }
 
 void ButterScreen::provider_dropdown_changed_cb(lv_event_t* event) {

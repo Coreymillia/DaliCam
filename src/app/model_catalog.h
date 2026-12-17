@@ -14,6 +14,7 @@ namespace app {
 enum class GenerationProvider {
     Gemini,
     OpenAI,
+    Meta,
 };
 
 struct ModelOption {
@@ -23,6 +24,8 @@ struct ModelOption {
 
 inline constexpr std::string_view kDefaultGeminiModel = "gemini-nano-banana-2.1";
 inline constexpr std::string_view kDefaultOpenAIModel = "gpt-image-2.5-flare";
+inline constexpr std::string_view kDefaultMetaModel = "muse-image-2.0";
+inline constexpr std::string_view kMetaListingModel = "muse-spark-1.3";
 inline constexpr std::string_view kDefaultGenerationProvider = "gemini";
 
 inline constexpr std::array<ModelOption, 3> kGeminiModelOptions = {{
@@ -38,18 +41,31 @@ inline constexpr std::array<ModelOption, 4> kOpenAIModelOptions = {{
     {"gpt-image-2.6-sunburst", "2.6 Sunburst"},
 }};
 
+inline constexpr std::array<ModelOption, 2> kMetaModelOptions = {{
+    {"muse-image-2.0", "Muse Image 2"},
+    {"muse-image-1.0", "Muse Image 1"},
+}};
+
 inline constexpr std::string_view provider_to_string(GenerationProvider provider) {
     switch (provider) {
         case GenerationProvider::Gemini:
             return "gemini";
         case GenerationProvider::OpenAI:
             return "openai";
+        case GenerationProvider::Meta:
+            return "meta";
     }
     return kDefaultGenerationProvider;
 }
 
 inline constexpr GenerationProvider provider_from_string(std::string_view provider) {
-    return (provider == "openai") ? GenerationProvider::OpenAI : GenerationProvider::Gemini;
+    if (provider == "openai") {
+        return GenerationProvider::OpenAI;
+    }
+    if (provider == "meta") {
+        return GenerationProvider::Meta;
+    }
+    return GenerationProvider::Gemini;
 }
 
 inline constexpr std::string_view provider_label(GenerationProvider provider) {
@@ -58,6 +74,8 @@ inline constexpr std::string_view provider_label(GenerationProvider provider) {
             return "Gemini";
         case GenerationProvider::OpenAI:
             return "OpenAI";
+        case GenerationProvider::Meta:
+            return "Meta";
     }
     return "Gemini";
 }
@@ -70,9 +88,21 @@ inline constexpr const std::array<ModelOption, 4>& supported_openai_models() {
     return kOpenAIModelOptions;
 }
 
+inline constexpr const std::array<ModelOption, 2>& supported_meta_models() {
+    return kMetaModelOptions;
+}
+
 inline constexpr const ModelOption* find_model_option(GenerationProvider provider, std::string_view model) {
     if (provider == GenerationProvider::OpenAI) {
         for (const auto& option : kOpenAIModelOptions) {
+            if (option.id == model) {
+                return &option;
+            }
+        }
+        return nullptr;
+    }
+    if (provider == GenerationProvider::Meta) {
+        for (const auto& option : kMetaModelOptions) {
             if (option.id == model) {
                 return &option;
             }
@@ -93,7 +123,15 @@ inline constexpr bool is_supported_model(GenerationProvider provider, std::strin
 }
 
 inline constexpr std::string_view default_model_for(GenerationProvider provider) {
-    return provider == GenerationProvider::OpenAI ? kDefaultOpenAIModel : kDefaultGeminiModel;
+    switch (provider) {
+        case GenerationProvider::Gemini:
+            return kDefaultGeminiModel;
+        case GenerationProvider::OpenAI:
+            return kDefaultOpenAIModel;
+        case GenerationProvider::Meta:
+            return kDefaultMetaModel;
+    }
+    return kDefaultGeminiModel;
 }
 
 } // namespace app

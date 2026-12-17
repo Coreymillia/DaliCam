@@ -82,9 +82,11 @@ private:
     const std::string& active_api_key_buffer() const;
     static std::size_t gemini_model_index_for(std::string_view model);
     static std::size_t openai_model_index_for(std::string_view model);
+    static std::size_t meta_model_index_for(std::string_view model);
     static std::size_t personality_index_for(std::string_view personality_id);
     std::string_view selected_gemini_model() const;
     std::string_view selected_openai_model() const;
+    std::string_view selected_meta_model() const;
     std::string_view selected_personality_id() const;
     app::GenerationProvider selected_provider() const;
     static void provider_dropdown_changed_cb(lv_event_t* event);
@@ -98,9 +100,11 @@ private:
     const app::Paths& paths_;
     std::string gemini_api_key_buffer_;
     std::string openai_api_key_buffer_;
+    std::string meta_api_key_buffer_;
     std::size_t selected_provider_index_{0};
     std::size_t selected_gemini_model_index_{0};
     std::size_t selected_openai_model_index_{0};
+    std::size_t selected_meta_model_index_{0};
     std::size_t selected_personality_index_{0};
     std::size_t selected_camera_filter_index_{0};
     std::size_t selected_screensaver_mode_index_{0};

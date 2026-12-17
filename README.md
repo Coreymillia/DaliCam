@@ -1,6 +1,6 @@
 # DaliCam
 
-DaliCam is a CardputerZero image workflow app for capturing photos, uploading test images, browsing galleries, and generating new images with Gemini and OpenAI image models. It also includes a browser-based **Online Listings** workspace that turns an item photo into a copy-ready store listing using the AI provider and model selected in DaliCam.
+DaliCam is a CardputerZero image workflow app for capturing photos, uploading test images, browsing galleries, and generating new images with Gemini, OpenAI, and Meta image models. It also includes a browser-based **Online Listings** workspace that turns an item photo into a copy-ready store listing using the AI provider and model selected in DaliCam.
 
 It is designed to run **stand-alone on the device first**, with a WebUI companion on port `8080` for settings, gallery browsing, uploads, remote capture, and Online Listings.
 
@@ -12,7 +12,7 @@ DaliCam currently provides:
 - on-device image preview using a canvas/raw-buffer render path
 - prompt-driven image generation and editing
 - personality preset selection, including a custom preset workflow
-- model selection for Gemini and OpenAI image models
+- model selection for Gemini, OpenAI, and Meta image models
 - galleries for camera photos, generated images, and uploads
 - a WebUI for settings and image management
 - image upload from the browser for testing and comparison
@@ -32,7 +32,7 @@ DaliCam currently provides:
 1. Launch DaliCam on the device.
 2. From a PC or phone on the same network, open a browser and go to:
    - `http://<device-ip>:8080`
-3. Set your Gemini or OpenAI API key. You should also be able to set the key on the device if you feel so inclined, however, the OpenAI key field MAY NOT WORK on the device. You may have to set it via WebUI in your browser. 
+3. Set your Gemini, OpenAI, or Meta API key. You should also be able to set the key on the device if you feel so inclined, however, the OpenAI key field MAY NOT WORK on the device. You may have to set it via WebUI in your browser. 
 4. Choose a model and personality preset.
 5. Capture, upload, or select an image.
 6. Add an optional prompt and generate.
@@ -140,7 +140,7 @@ After a capture, DaliCam asks for confirmation before continuing:
 
 The settings screen uses a compact scrollable row layout:
 
-- **Provider** — Gemini or OpenAI
+- **Provider** — Gemini, OpenAI, or Meta
 - **API key** — for the selected provider
 - **Model** — for the selected provider
 - **Personality** — image generation preset
@@ -163,7 +163,7 @@ Open the WebUI at:
 
 The WebUI home page contains:
 
-- Gemini/OpenAI API key and selected-provider controls
+- Gemini/OpenAI/Meta API key and selected-provider controls
 - model selector
 - personality preset selector
 - prompt box
@@ -219,7 +219,7 @@ Open it from the **Online Listings** button on the DaliCam home page, or go dire
 4. **Tell me what you want** — add any seller notes or specific guidance, such as the item details, condition, or tone you want.
 5. **Click Run Request** — DaliCam sends the uploaded item image to the AI provider and model currently selected in DaliCam settings, along with the assembled prompt.
 
-**The AI views the uploaded image automatically.** The image is sent directly to the same provider/model selected in DaliCam settings; there is no separate listing model selector and no handoff to an image-description step. The **Tell me what you want** field is optional supporting context, not a description the AI requires. If you leave it blank, the AI still analyzes the image and uses the selected personality and custom instructions.
+**The AI views the uploaded image automatically.** The image is sent directly to the same provider selected in DaliCam settings (Meta listings automatically use `muse-spark-1.3` for vision/listing text); there is no separate listing model selector and no handoff to an image-description step. The **Tell me what you want** field is optional supporting context, not a description the AI requires. If you leave it blank, the AI still analyzes the image and uses the selected personality and custom instructions.
 
 Run Request **always generates a listing**, never an image. It removes the old intent-routing confusion where listing prompts could accidentally trigger image generation. The result is a copy-ready draft with sections for:
 
@@ -255,6 +255,13 @@ Current supported Gemini image models include:
 Current OpenAI models
   - Sunburst 2.5-2.6
   - Flare 2.5-2.6
+
+Current Meta models:
+
+- `muse-image-2.0` — Muse Image 2
+- `muse-image-1.0` — Muse Image 1
+
+Meta Online Listings requests automatically use `muse-spark-1.3` for image understanding and listing text.
 
 ### Included personality presets
 
@@ -307,7 +314,7 @@ Typical paths:
 - `~/Pictures/DCIM/Camera/` — camera captures and the stock Camera app save location
 - `~/.local/share/DaliCam/settings.ini` — saved settings
 - `~/.local/share/DaliCam/input/uploads/` — browser-uploaded images
-- `~/.local/share/DaliCam/generated/` — Gemini/OpenAI output images
+- `~/.local/share/DaliCam/generated/` — Gemini/OpenAI/Meta output images
 - `~/.local/share/DaliCam/temp/` — temporary render files
 - `~/.local/share/DaliCam/logs/` — runtime logs
 - `~/.local/share/DaliCam/listings/uploads/` — Online Listings item images
@@ -383,6 +390,6 @@ These are the next ideas being considered for later work:
 - The latest selected, captured, uploaded, or generated image remains available as the active thumbnail.
 - Generation may take up to about a minute depending on the selected model and provider.
 - The WebUI is meant for testing, administration, and image management while still keeping the device usable on its own.
-- Online Listings is browser-only; it uses the uploaded item image and the AI provider/model selected in DaliCam settings.
+- Online Listings is browser-only; it uses the uploaded item image and the AI provider selected in DaliCam settings (Meta uses `muse-spark-1.3` for listing text).
 - The repository is MIT licensed.
 - "Good artists copy; great artists steal”

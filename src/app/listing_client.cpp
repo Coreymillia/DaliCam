@@ -27,6 +27,7 @@ constexpr std::string_view kGeminiEndpointPrefix =
     "https://generativelanguage.googleapis.com/v1beta/models/";
 constexpr std::string_view kGeminiEndpointSuffix = ":generateContent?key=";
 constexpr std::string_view kOpenAIResponsesEndpoint = "https://api.openai.com/v1/responses";
+constexpr std::string_view kMetaChatCompletionsEndpoint = "https://api.meta.ai/v1/chat/completions";
 
 std::string shell_quote(std::string_view value) {
     std::string quoted;
@@ -346,10 +347,41 @@ std::string extract_text_fields(std::string_view response) {
     return combined;
 }
 
+std::string extract_meta_chat_content(std::string_view response) {
+    const auto choices_position = response.find("\"choices\"");
+    if (choices_position == std::string_view::npos) {
+        return {};
+    }
+    const auto message_position = response.find("\"message\"", choices_position);
+    if (message_position == std::string_view::npos) {
+        return {};
+    }
+    const auto content_position = response.find("\"content\"", message_position);
+    if (content_position == std::string_view::npos) {
+        return {};
+    }
+    const auto colon = response.find(':', content_position);
+    if (colon == std::string_view::npos) {
+        return {};
+    }
+    std::size_t quote = colon + 1;
+    while (quote < response.size() && (response[quote] == ' ' || response[quote] == '\n' ||
+                                       response[quote] == '\r' || response[quote] == '\t')) {
+        ++quote;
+    }
+    if (quote >= response.size() || response[quote] != '"') {
+        return {};
+    }
+    std::size_t next_pos = quote;
+    const auto text = parse_json_string(response, quote, next_pos);
+    return text ? *text : std::string();
+}
+
 ListingGenerationResult execute_curl_request(std::string_view provider_name,
                                              std::string_view command,
                                              const std::filesystem::path& response_path,
-                                             const std::filesystem::path& error_path) {
+                                             const std::filesystem::path& error_path,
+                                             bool meta_chat_response = false) {
     ListingGenerationResult result;
     result.response_path = response_path;
     result.error_path = error_path;
@@ -382,7 +414,8 @@ ListingGenerationResult execute_curl_request(std::string_view provider_name,
         return result;
     }
 
-    const auto listing_text = extract_text_fields(response_text);
+    const auto listing_text = meta_chat_response ? extract_meta_chat_content(response_text)
+                                                 : extract_text_fields(response_text);
     if (listing_text.empty()) {
         result.message = std::string(provider_name) + " response did not contain listing text. " +
                          read_file_preview(response_path, 320);
@@ -430,6 +463,46 @@ std::string build_gemini_request_body(std::string_view prompt,
     body.append("    \"temperature\": 0.7,\n");
     body.append("    \"maxOutputTokens\": 2048\n");
     body.append("  }\n");
+    body.append("}\n");
+    return body;
+}
+
+std::string build_meta_request_body(std::string_view model,
+                                    std::string_view prompt,
+                                    std::string_view image_base64,
+                                    std::string_view image_mime_type) {
+    std::string body;
+    body.reserve(2048 + image_base64.size());
+    body.append("{\n");
+    body.append("  \"model\": \"");
+    body.append(escape_json(model));
+    body.append("\",\n");
+    body.append("  \"messages\": [\n");
+    body.append("    {\n");
+    body.append("      \"role\": \"user\",\n");
+    body.append("      \"content\": [\n");
+    body.append("        {\n");
+    body.append("          \"type\": \"text\",\n");
+    body.append("          \"text\": \"");
+    body.append(escape_json(prompt));
+    body.append("\"\n");
+    body.append("        }");
+    if (!image_base64.empty()) {
+        body.append(",\n");
+        body.append("        {\n");
+        body.append("          \"type\": \"image_url\",\n");
+        body.append("          \"image_url\": {\n");
+        body.append("            \"url\": \"data:");
+        body.append(escape_json(image_mime_type.empty() ? "image/jpeg" : image_mime_type));
+        body.append(";base64,");
+        body.append(escape_json(image_base64));
+        body.append("\"\n");
+        body.append("          }\n");
+        body.append("        }");
+    }
+    body.append("\n      ]\n");
+    body.append("    }\n");
+    body.append("  ]\n");
     body.append("}\n");
     return body;
 }
@@ -531,6 +604,19 @@ ListingGenerationResult generate_listing_request(GenerationProvider provider,
         command += " " + shell_quote(std::string(kOpenAIResponsesEndpoint));
         command += " 2> " + shell_quote(error_path.string());
     }
+    else if (provider == GenerationProvider::Meta) {
+        request_body = build_meta_request_body(kMetaListingModel,
+                                               prompt,
+                                               image_base64,
+                                               image_mime_type);
+        command = "curl --silent --show-error --fail --max-time 120 ";
+        command += "--header " + shell_quote(std::string("Authorization: Bearer ") + std::string(api_key));
+        command += " --header " + shell_quote("Content-Type: application/json");
+        command += " --data-binary @" + shell_quote(request_path.string());
+        command += " --output " + shell_quote(response_path.string());
+        command += " " + shell_quote(std::string(kMetaChatCompletionsEndpoint));
+        command += " 2> " + shell_quote(error_path.string());
+    }
     else {
         request_body = build_gemini_request_body(prompt, image_base64, image_mime_type);
         const auto url = std::string(kGeminiEndpointPrefix) + std::string(model) +
@@ -549,7 +635,11 @@ ListingGenerationResult generate_listing_request(GenerationProvider provider,
         return result;
     }
 
-    return execute_curl_request(provider_name, command, response_path, error_path);
+    return execute_curl_request(provider_name,
+                                command,
+                                response_path,
+                                error_path,
+                                provider == GenerationProvider::Meta);
 }
 
 } // namespace app

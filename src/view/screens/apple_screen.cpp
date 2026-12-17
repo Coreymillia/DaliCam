@@ -13,6 +13,7 @@
 #include "image_preview.h"
 #include "linux_input.h"
 #include "logger.h"
+#include "meta_client.h"
 #include "openai_client.h"
 #include "paths.h"
 #include "sync_state.h"
@@ -1105,10 +1106,14 @@ bool AppleScreen::generate_image(const std::optional<std::filesystem::path>& sou
 
     const auto provider = app::Settings::provider_from_setting(settings_.generation_provider);
     const auto provider_name = std::string(app::provider_label(provider));
-    const auto& api_key = provider == app::GenerationProvider::OpenAI ? settings_.openai_api_key
-                                                                       : settings_.gemini_api_key;
-    const auto& model = provider == app::GenerationProvider::OpenAI ? settings_.openai_model
-                                                                    : settings_.gemini_model;
+    const auto& api_key = provider == app::GenerationProvider::OpenAI
+                              ? settings_.openai_api_key
+                              : (provider == app::GenerationProvider::Meta ? settings_.meta_api_key
+                                                                           : settings_.gemini_api_key);
+    const auto& model = provider == app::GenerationProvider::OpenAI
+                            ? settings_.openai_model
+                            : (provider == app::GenerationProvider::Meta ? settings_.meta_model
+                                                                         : settings_.gemini_model);
 
     if (api_key.empty()) {
         action_status_ = "Set the " + provider_name + " API key in settings first";
@@ -1122,8 +1127,11 @@ bool AppleScreen::generate_image(const std::optional<std::filesystem::path>& sou
     action_status_ = "Generating... please wait";
     refresh_status_display();
 
-    const auto output_path = paths_.build_output_path(provider == app::GenerationProvider::OpenAI ? "openai-image" : "gemini-image",
-                                                      ".jpg");
+    const auto output_prefix = provider == app::GenerationProvider::OpenAI
+                                   ? "openai-image"
+                                   : (provider == app::GenerationProvider::Meta ? "meta-image"
+                                                                                : "gemini-image");
+    const auto output_path = paths_.build_output_path(output_prefix, ".jpg");
     const auto result = provider == app::GenerationProvider::OpenAI
                             ? app::generate_openai_image_request(api_key,
                                                                  model,
@@ -1131,12 +1139,19 @@ bool AppleScreen::generate_image(const std::optional<std::filesystem::path>& sou
                                                                  output_path,
                                                                  paths_.temp_dir(),
                                                                  source_image_path)
-                            : app::generate_gemini_image_request(api_key,
-                                                                 model,
-                                                                 prompt,
-                                                                 output_path,
-                                                                 paths_.temp_dir(),
-                                                                 source_image_path);
+                            : (provider == app::GenerationProvider::Meta
+                                   ? app::generate_meta_image_request(api_key,
+                                                                     model,
+                                                                     prompt,
+                                                                     output_path,
+                                                                     paths_.temp_dir(),
+                                                                     source_image_path)
+                                   : app::generate_gemini_image_request(api_key,
+                                                                        model,
+                                                                        prompt,
+                                                                        output_path,
+                                                                        paths_.temp_dir(),
+                                                                        source_image_path));
     busy_ = false;
     if (!result.ok) {
         action_status_ = result.message.empty() ? (provider_name + " image request failed") : result.message;
@@ -1234,7 +1249,10 @@ void AppleScreen::open_settings() {
 
 std::string AppleScreen::compact_model_label() const {
     const auto provider = app::Settings::provider_from_setting(settings_.generation_provider);
-    const auto& model = provider == app::GenerationProvider::OpenAI ? settings_.openai_model : settings_.gemini_model;
+    const auto& model = provider == app::GenerationProvider::OpenAI
+                            ? settings_.openai_model
+                            : (provider == app::GenerationProvider::Meta ? settings_.meta_model
+                                                                         : settings_.gemini_model);
     if (const auto* option = app::find_model_option(provider, model)) {
         return abbreviate_words(option->label);
     }

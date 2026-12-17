@@ -9,6 +9,7 @@
 #include "camera_capture.h"
 #include "../app/gemini_client.h"
 #include "../app/listing_client.h"
+#include "../app/meta_client.h"
 #include "../app/openai_client.h"
 #include "../app/prompt_presets.h"
 #include "../app/settings.h"
@@ -982,10 +983,14 @@ bool ImageViewerServer::handle_client(int client_fd) const {
         const auto settings = load_settings_snapshot();
         const auto provider = app::Settings::provider_from_setting(settings.generation_provider);
         const auto provider_name = std::string(app::provider_label(provider));
-        const auto& api_key = provider == app::GenerationProvider::OpenAI ? settings.openai_api_key
-                                                                          : settings.gemini_api_key;
-        const auto& model = provider == app::GenerationProvider::OpenAI ? settings.openai_model
-                                                                        : settings.gemini_model;
+        const auto& api_key = provider == app::GenerationProvider::OpenAI
+                                  ? settings.openai_api_key
+                                  : (provider == app::GenerationProvider::Meta ? settings.meta_api_key
+                                                                               : settings.gemini_api_key);
+        const auto& model = provider == app::GenerationProvider::OpenAI
+                                ? settings.openai_model
+                                : (provider == app::GenerationProvider::Meta ? settings.meta_model
+                                                                             : settings.gemini_model);
         if (api_key.empty()) {
             return send_text(client_fd, 400, "Bad Request", "application/json",
                              json_error_body("Set the " + provider_name + " API key in DaliCam settings first."));
@@ -1150,10 +1155,14 @@ bool ImageViewerServer::handle_client(int client_fd) const {
 
         const auto provider = app::Settings::provider_from_setting(settings.generation_provider);
         const auto provider_name = std::string(app::provider_label(provider));
-        const auto& api_key = provider == app::GenerationProvider::OpenAI ? settings.openai_api_key
-                                                                          : settings.gemini_api_key;
-        const auto& model = provider == app::GenerationProvider::OpenAI ? settings.openai_model
-                                                                        : settings.gemini_model;
+        const auto& api_key = provider == app::GenerationProvider::OpenAI
+                                  ? settings.openai_api_key
+                                  : (provider == app::GenerationProvider::Meta ? settings.meta_api_key
+                                                                               : settings.gemini_api_key);
+        const auto& model = provider == app::GenerationProvider::OpenAI
+                                ? settings.openai_model
+                                : (provider == app::GenerationProvider::Meta ? settings.meta_model
+                                                                             : settings.gemini_model);
         if (api_key.empty()) {
             const auto body = build_settings_page(settings,
                                                   latest_image_any(),
@@ -1181,9 +1190,11 @@ bool ImageViewerServer::handle_client(int client_fd) const {
             return send_text(client_fd, 500, "Internal Server Error", "text/html; charset=utf-8", body);
         }
 
-        const auto output_path = generated_dir_ / unique_upload_name(provider == app::GenerationProvider::OpenAI ? "webui-openai"
-                                                                                                                 : "webui-gemini",
-                                                                    ".jpg");
+        const auto output_prefix = provider == app::GenerationProvider::OpenAI
+                                       ? "webui-openai"
+                                       : (provider == app::GenerationProvider::Meta ? "webui-meta"
+                                                                                    : "webui-gemini");
+        const auto output_path = generated_dir_ / unique_upload_name(output_prefix, ".jpg");
         const auto result = provider == app::GenerationProvider::OpenAI
                                 ? app::generate_openai_image_request(api_key,
                                                                      model,
@@ -1191,12 +1202,19 @@ bool ImageViewerServer::handle_client(int client_fd) const {
                                                                      output_path,
                                                                      temp_dir,
                                                                      source_image_path)
-                                : app::generate_gemini_image_request(api_key,
-                                                                     model,
-                                                                     prompt,
-                                                                     output_path,
-                                                                     temp_dir,
-                                                                     source_image_path);
+                                : (provider == app::GenerationProvider::Meta
+                                       ? app::generate_meta_image_request(api_key,
+                                                                         model,
+                                                                         prompt,
+                                                                         output_path,
+                                                                         temp_dir,
+                                                                         source_image_path)
+                                       : app::generate_gemini_image_request(api_key,
+                                                                            model,
+                                                                            prompt,
+                                                                            output_path,
+                                                                            temp_dir,
+                                                                            source_image_path));
         if (!result.ok) {
             const auto body = build_settings_page(settings,
                                                   latest_image_any(),
@@ -1242,6 +1260,12 @@ bool ImageViewerServer::handle_client(int client_fd) const {
         }
         if (const auto it = fields.find("openai_model"); it != fields.end() && !it->second.empty()) {
             settings.openai_model = it->second;
+        }
+        if (const auto it = fields.find("meta_api_key"); it != fields.end() && !it->second.empty()) {
+            settings.meta_api_key = it->second;
+        }
+        if (const auto it = fields.find("meta_model"); it != fields.end() && !it->second.empty()) {
+            settings.meta_model = it->second;
         }
         if (const auto it = fields.find("default_personality"); it != fields.end() && !it->second.empty()) {
             settings.default_personality = it->second;
@@ -1939,8 +1963,11 @@ std::string ImageViewerServer::build_listings_state_json() const {
     const auto provider = app::Settings::provider_from_setting(settings.generation_provider);
     const auto provider_value = std::string(app::provider_to_string(provider));
     const auto provider_name = std::string(app::provider_label(provider));
-    const auto& model = provider == app::GenerationProvider::OpenAI ? settings.openai_model
-                                                                    : settings.gemini_model;
+    const auto model = provider == app::GenerationProvider::OpenAI
+                           ? settings.openai_model
+                           : (provider == app::GenerationProvider::Meta
+                                  ? std::string(app::kMetaListingModel)
+                                  : settings.gemini_model);
 
     std::string selected_id = state.selected_personality_id;
     const auto has_selected = [&](const std::string& id) {
@@ -2157,6 +2184,7 @@ std::string ImageViewerServer::build_settings_page(const app::Settings& settings
          << "<div class=\"row\"><div><label for=\"generation_provider\">Provider</label><select id=\"generation_provider\" name=\"generation_provider\">"
          << "<option value=\"gemini\"" << select_option("gemini", provider_value) << ">Gemini</option>"
          << "<option value=\"openai\"" << select_option("openai", provider_value) << ">OpenAI</option>"
+         << "<option value=\"meta\"" << select_option("meta", provider_value) << ">Meta</option>"
          << "</select></div><div class=\"small\">Choose the provider used when you press Generate.</div></div>"
          << "<div><label for=\"gemini_api_key\">Gemini API key</label>"
          << "<input id=\"gemini_api_key\" name=\"gemini_api_key\" type=\"password\" value=\"\" placeholder=\"Leave blank to keep the current key\" autocomplete=\"off\" spellcheck=\"false\"></div>"
@@ -2169,6 +2197,12 @@ std::string ImageViewerServer::build_settings_page(const app::Settings& settings
          << "<div class=\"row\"><div><label for=\"openai_model\">OpenAI model</label><select id=\"openai_model\" name=\"openai_model\">";
 
     append_model_options(app::kOpenAIModelOptions, settings.openai_model);
+
+    html << "</select></div><div><label for=\"meta_api_key\">Meta API key</label>"
+         << "<input id=\"meta_api_key\" name=\"meta_api_key\" type=\"password\" value=\"\" placeholder=\"Leave blank to keep the current key\" autocomplete=\"off\" spellcheck=\"false\"></div></div>"
+         << "<div class=\"row\"><div><label for=\"meta_model\">Meta model</label><select id=\"meta_model\" name=\"meta_model\">";
+
+    append_model_options(app::kMetaModelOptions, settings.meta_model);
 
     html << "</select></div><div><label for=\"default_personality\">Personality</label><select id=\"default_personality\" name=\"default_personality\">";
     for (const auto& preset : app::prompt_presets()) {

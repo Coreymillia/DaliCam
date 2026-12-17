@@ -57,6 +57,9 @@ std::string normalize_provider(std::string value) {
     if (value == "openai") {
         return std::string(provider_to_string(GenerationProvider::OpenAI));
     }
+    if (value == "meta") {
+        return std::string(provider_to_string(GenerationProvider::Meta));
+    }
     return std::string(provider_to_string(GenerationProvider::Gemini));
 }
 
@@ -223,6 +226,12 @@ bool Settings::is_supported_openai_model(std::string_view model) {
     });
 }
 
+bool Settings::is_supported_meta_model(std::string_view model) {
+    return std::any_of(kMetaModelOptions.begin(), kMetaModelOptions.end(), [&](const auto& option) {
+        return option.id == model;
+    });
+}
+
 bool Settings::is_custom_personality(std::string_view personality) {
     return lowercase(trim(std::string(personality))) == "custom";
 }
@@ -281,6 +290,14 @@ bool Settings::load(const std::filesystem::path& path, std::string& error) {
             }
             else if (key == "model") {
                 openai_model = value;
+            }
+        }
+        else if (section == "meta") {
+            if (key == "api_key") {
+                meta_api_key = value;
+            }
+            else if (key == "model") {
+                meta_model = value;
             }
         }
         else if (section == "generation") {
@@ -347,6 +364,9 @@ bool Settings::load(const std::filesystem::path& path, std::string& error) {
     if (!is_supported_openai_model(openai_model)) {
         openai_model = std::string(kDefaultOpenAIModel);
     }
+    if (!is_supported_meta_model(meta_model)) {
+        meta_model = std::string(kDefaultMetaModel);
+    }
 
     generation_provider = normalize_provider(generation_provider);
     default_personality = normalize_personality(default_personality);
@@ -376,6 +396,9 @@ bool Settings::save(const std::filesystem::path& path, std::string& error) const
     const std::string openai_model_to_save = is_supported_openai_model(openai_model)
                                                  ? openai_model
                                                  : std::string(kDefaultOpenAIModel);
+    const std::string meta_model_to_save = is_supported_meta_model(meta_model)
+                                               ? meta_model
+                                               : std::string(kDefaultMetaModel);
 
     std::ofstream output(path, std::ios::trunc);
     if (!output) {
@@ -390,6 +413,10 @@ bool Settings::save(const std::filesystem::path& path, std::string& error) const
     output << "[openai]\n";
     output << "api_key=" << openai_api_key << '\n';
     output << "model=" << openai_model_to_save << "\n\n";
+
+    output << "[meta]\n";
+    output << "api_key=" << meta_api_key << '\n';
+    output << "model=" << meta_model_to_save << "\n\n";
 
     output << "[generation]\n";
     output << "provider=" << normalize_provider(generation_provider) << '\n';
