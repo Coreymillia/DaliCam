@@ -48,11 +48,6 @@ Custom preset text can be saved, reused, or deleted from the settings screen and
 
 Demo video: [YouTube Shorts](https://www.youtube.com/shorts/sAD5fTfU66A)
 
-| Launcher | Main screen | AI Gallery |
-| --- | --- | --- |
-| ![DaliCam launcher](screenshot/dalicam-launcher.png) | ![DaliCam main screen](screenshot/dalicam-main-screen.png) | ![DaliCam AI gallery](screenshot/dalicam-ai-gallery.png) |
-| ![DaliCam device settings](screenshot/dalicam-device-settings.png) | ![DaliCam WebUI gallery](screenshot/dalicam-webui-gallery.png) | ![DaliCam WebUI settings](screenshot/dalicam-webui-settings.png) |
-
 These screenshots were captured from the current device and WebUI build.
 
 ### Photo gallery
