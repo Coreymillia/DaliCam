@@ -1,12 +1,11 @@
 {
   "app_name": "DaliCam",
   "package_name": "dalicam",
-  "version": "0.1.3",
-  "description": "CardputerZero AI camera, media, and Online Listings app with Gemini and OpenAI models",
-
+  "version": "0.1.4",
+  "description": "CardputerZero AI camera, image, and video workflow app with Gemini, OpenAI, and Meta models",
   "store": {
     "summary": "Device-first AI camera, gallery, FX, screensaver, and Online Listings app for CardputerZero",
-    "description": "DaliCam is a device-first CardputerZero camera and AI image workflow app. It captures photos with local FX filters, browses galleries, generates images with Gemini and OpenAI models, includes 29 artist, cultural-style, and Reality Lab presets, offers AI gallery slideshow and procedural Scope, Rain, Orbit, Pulse, and CRT screensavers, and provides a browser-based WebUI on port 8080 for galleries, remote capture, and Online Listings mode.",
+    "description": "DaliCam is a device-first CardputerZero camera, AI image, and video workflow app. It captures photos with local FX filters, browses galleries, generates images with Gemini, OpenAI, and Meta models, includes 29 artist, cultural-style, and Reality Lab presets, offers AI gallery slideshow and procedural Scope, Rain, Orbit, Pulse, and CRT screensavers, displays QR codes for the developer's eBay store and YouTube channel in device settings, and provides a browser-based WebUI on port 8080 for galleries, remote capture, Online Listings mode, and a Video Editor / Video Gallery powered by Meta Muse Video 2 or Gemini Omni 1.2 Flash.",
     "categories": ["Utilities"],
     "screenshots": [
       "screenshot/dalicam-main-screen.png",

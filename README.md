@@ -1,6 +1,6 @@
 # DaliCam
 
-DaliCam is a CardputerZero image workflow app for capturing photos, uploading test images, browsing galleries, and generating new images with Gemini, OpenAI, and Meta image models. It also includes a browser-based **Online Listings** workspace that turns an item photo into a copy-ready store listing using the AI provider and model selected in DaliCam.
+DaliCam is a CardputerZero image and video workflow app for capturing photos, uploading test images, browsing galleries, and generating new images with Gemini, OpenAI, and Meta models. It also includes a browser-based **Online Listings** workspace that turns an item photo into a copy-ready store listing, and a **Video Editor / Video Gallery** powered by Meta Muse Video 2 or Gemini Omni 1.2 Flash using the provider selected in DaliCam settings.
 
 It is designed to run **stand-alone on the device first**, with a WebUI companion on port `8080` for settings, gallery browsing, uploads, remote capture, and Online Listings.
 
@@ -54,6 +54,16 @@ Demo video: [YouTube Shorts](https://www.youtube.com/shorts/sAD5fTfU66A)
 | ![DaliCam device settings](screenshot/dalicam-device-settings.png) | ![DaliCam WebUI gallery](screenshot/dalicam-webui-gallery.png) | ![DaliCam WebUI settings](screenshot/dalicam-webui-settings.png) |
 
 These screenshots were captured from the current device and WebUI build.
+
+### Photo gallery
+
+| Device | WebUI | WebUI |
+| --- | --- | --- |
+| <img src="Images/IMG_20261123_000516548_HDR.jpg" width="300" alt="DaliCam AI Gallery on device"><br>AI Gallery on device | <img src="Images/IMG_20261123_000703110_HDR.jpg" width="300" alt="DaliCam device showing a generated image"><br>Device generation result | <img src="Images/IMG_20261123_000857331_HDR.jpg" width="300" alt="DaliCam WebUI image view"><br>WebUI image view |
+| <img src="Images/IMG_20261123_000933252_HDR.jpg" width="300" alt="DaliCam WebUI settings"><br>WebUI settings | <img src="Images/IMG_20261217_142500901_HDR.jpg" width="300" alt="DaliCam device with generated preview"><br>Device preview | <img src="Images/IMG_20261217_142612665_HDR.jpg" width="300" alt="DaliCam device showing a generated result"><br>Generated result on device |
+| <img src="Images/IMG_20261217_142650061.jpg" width="300" alt="DaliCam WebUI home page"><br>WebUI DaliCam Home | <img src="Images/IMG_20261217_142710313.jpg" width="300" alt="DaliCam Online Listings workspace"><br>Online Listings | <img src="Images/IMG_20261217_142801521_HDR.jpg" width="300" alt="DaliCam Video Editor with Gemini Omni selected"><br>Gemini Omni Video Editor |
+
+These photos show DaliCam running on the device and its WebUI companion, including the AI Gallery, settings, Online Listings, and the Gemini Omni Video Editor.
 
 ## Device user guide
 
