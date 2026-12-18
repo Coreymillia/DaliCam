@@ -88,6 +88,8 @@ private:
     void show_preview_mode();
     void show_capture_confirm_mode();
     void show_gallery_mode(GalleryKind kind);
+    void show_generating_overlay(const char* text);
+    void hide_generating_overlay();
     void close_gallery_mode();
     void refresh_latest_preview_from_storage(bool force = false);
     void reload_settings_from_disk();
@@ -138,6 +140,8 @@ private:
     lv_obj_t* preview_image_{nullptr};
     lv_obj_t* filter_label_{nullptr};
     lv_obj_t* confirm_label_{nullptr};
+    lv_obj_t* busy_overlay_{nullptr};
+    lv_obj_t* busy_label_{nullptr};
     lv_obj_t* toolbar_row_{nullptr};
     lv_obj_t* settings_button_{nullptr};
     lv_obj_t* capture_button_{nullptr};

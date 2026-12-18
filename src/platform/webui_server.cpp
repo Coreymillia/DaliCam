@@ -4216,6 +4216,8 @@ std::string ImageViewerServer::build_settings_page(const app::Settings& settings
          << ".section-title{display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin-bottom:10px;}"
          << "details summary{cursor:pointer;font-weight:600;color:#ddd;}"
          << "details[open] summary{margin-bottom:10px;}"
+         << ".settings-group{margin-top:10px;border:1px solid #2a2a2a;border-radius:8px;padding:10px;background:#101010;}"
+         << ".generate-status{font-weight:600;color:#ffd479;}"
          << "</style></head><body>"
          << "<header><div><h1>DaliCam Home</h1><div class=\"small\">Latest photo, uploads, and settings for the main app.</div></div>"
          << "<div class=\"actions\" style=\"margin-top:0\"><a class=\"button\" href=\"/chatbot\">Chatbot</a><a class=\"button\" href=\"/videos\">Video Editor</a><a class=\"button\" href=\"/video-gallery\">Video Gallery</a><a class=\"button\" href=\"/listings\">Online Listings</a></div></header>"
@@ -4326,7 +4328,7 @@ std::string ImageViewerServer::build_settings_page(const app::Settings& settings
          << "<div class=\"small\" style=\"margin-top:10px\">Take a photo without touching the device.</div>"
          << "</div>"
          << "<script>"
-         << "(function(){const form=document.getElementById('generate-form');const prompt=document.getElementById('generate-prompt');const button=document.getElementById('generate-button');const status=document.getElementById('generate-status');if(!form||!prompt||!button||!status){return;}form.addEventListener('submit',async function(event){event.preventDefault();const hasImage=form.dataset.hasImage==='yes';const text=(prompt.value||'').trim();const confirmText=hasImage?(text?'Generate from the latest image with this prompt?':'Generate from the latest image using the preset only?'):(text?'Generate a new image with this prompt?':'Generate a new image using the preset only?');if(!window.confirm(confirmText)){return;}button.disabled=true;status.textContent='Generating…';try{const body=new URLSearchParams(new FormData(form));const response=await fetch(form.action,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body});const html=await response.text();document.open();document.write(html);document.close();}catch(error){button.disabled=false;status.textContent='Generation failed.';}});})();"
+         << "(function(){const form=document.getElementById('generate-form');const prompt=document.getElementById('generate-prompt');const button=document.getElementById('generate-button');const status=document.getElementById('generate-status');if(!form||!prompt||!button||!status){return;}form.addEventListener('submit',async function(event){event.preventDefault();const hasImage=form.dataset.hasImage==='yes';const text=(prompt.value||'').trim();const confirmText=hasImage?(text?'Generate from the latest image with this prompt?':'Generate from the latest image using the preset only?'):(text?'Generate a new image with this prompt?':'Generate a new image using the preset only?');if(!window.confirm(confirmText)){return;}button.disabled=true;button.textContent='Generating…';status.textContent='Generating image… this can take a moment. Please keep this page open.';prompt.disabled=true;try{const body=new URLSearchParams(new FormData(form));const response=await fetch(form.action,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body});const html=await response.text();document.open();document.write(html);document.close();}catch(error){button.disabled=false;button.textContent='Generate image';prompt.disabled=false;status.textContent='Generation failed.';}});})();"
          << "</script>"
          << "<script>"
          << "(function(){const form=document.getElementById('capture-form');const button=document.getElementById('capture-button');const status=document.getElementById('capture-status');if(!form||!button||!status){return;}form.addEventListener('submit',async function(event){event.preventDefault();if(!window.confirm('Capture a new photo now?')){return;}button.disabled=true;status.textContent='Capturing…';try{const response=await fetch(form.action,{method:'POST'});const html=await response.text();document.open();document.write(html);document.close();}catch(error){button.disabled=false;status.textContent='Capture failed.';}});})();"
@@ -4350,7 +4352,15 @@ std::string ImageViewerServer::build_settings_page(const app::Settings& settings
         }
     };
 
+    const bool active_api_key_missing =
+        provider == app::GenerationProvider::OpenAI
+            ? settings.openai_api_key.empty()
+            : (provider == app::GenerationProvider::Meta
+                   ? settings.meta_api_key.empty()
+                   : settings.gemini_api_key.empty());
     html << "<div class=\"card\"><form method=\"post\" action=\"/settings\">"
+         << "<details class=\"settings-group\" id=\"api-settings\"" << (active_api_key_missing ? " open" : "") << ">"
+         << "<summary>API keys &amp; models</summary>"
          << "<div class=\"row\"><div><label for=\"generation_provider\">Provider</label><select id=\"generation_provider\" name=\"generation_provider\">"
          << "<option value=\"gemini\"" << select_option("gemini", provider_value) << ">Gemini</option>"
          << "<option value=\"openai\"" << select_option("openai", provider_value) << ">OpenAI</option>"
@@ -4374,7 +4384,8 @@ std::string ImageViewerServer::build_settings_page(const app::Settings& settings
 
     append_model_options(app::kMetaModelOptions, settings.meta_model);
 
-    html << "</select></div><div><label for=\"default_personality\">Personality</label><select id=\"default_personality\" name=\"default_personality\">";
+    html << "</select></div></div></details>"
+         << "<div class=\"row\"><div><label for=\"default_personality\">Personality</label><select id=\"default_personality\" name=\"default_personality\">";
     for (const auto& preset : app::prompt_presets()) {
         html << "<option value=\"" << escape_html(preset.id) << "\"" << select_option(preset.id, settings.default_personality) << ">"
              << escape_html(preset.label) << "</option>";
@@ -4382,7 +4393,9 @@ std::string ImageViewerServer::build_settings_page(const app::Settings& settings
     html << "<option value=\"custom\"" << select_option("custom", settings.default_personality) << ">Custom</option>";
 
     html << "</select></div></div>"
-         << "<div><label for=\"custom_personality_prompt\">Custom preset prompt</label>"
+         << "<details class=\"settings-group\" id=\"custom-preset\"" << (settings.custom_personality_prompt.empty() ? "" : " open") << ">"
+         << "<summary>Custom preset prompt</summary>"
+         << "<label for=\"custom_personality_prompt\">Custom preset prompt</label>"
          << "<textarea id=\"custom_personality_prompt\" name=\"custom_personality_prompt\" placeholder=\"Write a custom style prompt here.\">"
          << escape_html(settings.custom_personality_prompt) << "</textarea>"
          << "<div class=\"small\" style=\"margin-top:8px\">Leave it blank to disable the custom preset. Use Test to preview the composed prompt, Save to keep it, or Delete to clear it.</div>"
@@ -4390,7 +4403,7 @@ std::string ImageViewerServer::build_settings_page(const app::Settings& settings
          << "<button type=\"submit\" name=\"settings_action\" value=\"test\">Test</button>"
          << "<button type=\"submit\" name=\"settings_action\" value=\"save\">Save custom preset</button>"
          << "<button type=\"submit\" name=\"settings_action\" value=\"delete\" class=\"danger\">Delete</button>"
-         << "</div>"
+         << "</div></details>"
          << "<div class=\"row\"><div><label for=\"allow_text_only_generation\">Allow text-only generation</label><select id=\"allow_text_only_generation\" name=\"allow_text_only_generation\">"
          << "<option value=\"yes\"" << select_option("yes", bool_option(settings.allow_text_only_generation)) << ">Yes</option>"
          << "<option value=\"no\"" << select_option("no", bool_option(settings.allow_text_only_generation)) << ">No</option>"

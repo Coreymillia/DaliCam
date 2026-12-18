@@ -449,9 +449,48 @@ void AppleScreen::build_content(lv_obj_t* content) {
     lv_obj_set_style_text_font(gallery_nav_label_, gallery_nav_font ? gallery_nav_font : &lv_font_montserrat_10, 0);
     lv_obj_set_style_text_color(gallery_nav_label_, lv_color_hex(0xC8C8C8), 0);
 
+    busy_overlay_ = lv_obj_create(panel);
+    lv_obj_remove_style_all(busy_overlay_);
+    lv_obj_set_size(busy_overlay_, LV_PCT(100), LV_PCT(100));
+    lv_obj_align(busy_overlay_, LV_ALIGN_TOP_LEFT, 0, 0);
+    lv_obj_clear_flag(busy_overlay_, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(busy_overlay_, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_style_bg_color(busy_overlay_, lv_color_black(), 0);
+    lv_obj_set_style_bg_opa(busy_overlay_, LV_OPA_70, 0);
+    busy_label_ = lv_label_create(busy_overlay_);
+    lv_label_set_text(busy_label_, "");
+    lv_obj_set_width(busy_label_, LV_PCT(100));
+    lv_label_set_long_mode(busy_label_, LV_LABEL_LONG_WRAP);
+    lv_obj_set_style_text_align(busy_label_, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_style_text_color(busy_label_, lv_color_white(), 0);
+    auto* busy_font = assets().load_standard_font(13, app::StandardFontWeight::Bold);
+    lv_obj_set_style_text_font(busy_label_, busy_font ? busy_font : &lv_font_montserrat_14, 0);
+    lv_obj_center(busy_label_);
+    lv_obj_add_flag(busy_overlay_, LV_OBJ_FLAG_HIDDEN);
+
     lv_obj_move_foreground(toolbar_row_);
     refresh_prompt_display();
     show_prompt_mode();
+}
+
+void AppleScreen::show_generating_overlay(const char* text) {
+    if (busy_label_) {
+        lv_label_set_text(busy_label_, text ? text : "Generating...");
+    }
+    if (busy_overlay_) {
+        lv_obj_move_foreground(busy_overlay_);
+        lv_obj_remove_flag(busy_overlay_, LV_OBJ_FLAG_HIDDEN);
+    }
+    refresh_status_display();
+    if (auto* display = lv_display_get_default()) {
+        lv_refr_now(display);
+    }
+}
+
+void AppleScreen::hide_generating_overlay() {
+    if (busy_overlay_) {
+        lv_obj_add_flag(busy_overlay_, LV_OBJ_FLAG_HIDDEN);
+    }
 }
 
 bool AppleScreen::handle_key(uint32_t key, bool long_pressed) {
@@ -1363,7 +1402,7 @@ bool AppleScreen::generate_image(const std::optional<std::filesystem::path>& sou
     const std::string prompt = app::build_prompt_for_settings(settings_, prompt_buffer_);
 
     action_status_ = "Generating... please wait";
-    refresh_status_display();
+    show_generating_overlay("Generating image...\nPlease wait");
 
     const auto output_prefix = provider == app::GenerationProvider::OpenAI
                                    ? "openai-image"
@@ -1391,6 +1430,7 @@ bool AppleScreen::generate_image(const std::optional<std::filesystem::path>& sou
                                                                         paths_.temp_dir(),
                                                                         source_image_path));
     busy_ = false;
+    hide_generating_overlay();
     if (!result.ok) {
         action_status_ = result.message.empty() ? (provider_name + " image request failed") : result.message;
         pending_confirm_source_path_.clear();

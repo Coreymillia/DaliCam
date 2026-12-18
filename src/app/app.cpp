@@ -23,6 +23,7 @@
 #include "theme.h"
 #include "toast.h"
 #include "voice_client.h"
+#include "webui_qr_popup.h"
 
 #include <cstdlib>
 #include <filesystem>
@@ -158,14 +159,18 @@ public:
     ShortcutController(viewmodel::BaseViewModel& view_model,
                       ScreenManager& screen_manager,
                       AssetManager& assets,
-                      Screensaver& screensaver)
+                      Screensaver& screensaver,
+                      const std::filesystem::path& settings_file)
         : view_model_(view_model),
           screen_manager_(screen_manager),
           screensaver_(screensaver),
           toast_(std::make_unique<view::widgets::Toast>(lv_layer_top(), view_model, assets)),
-          help_popup_(std::make_unique<view::widgets::HelpPopup>(lv_layer_top(), view_model, assets)) {
+          help_popup_(std::make_unique<view::widgets::HelpPopup>(lv_layer_top(), view_model, assets)),
+          webui_qr_popup_(std::make_unique<view::widgets::WebUiQrPopup>(
+              lv_layer_top(), view_model, assets, settings_file)) {
         toast_->build();
         help_popup_->build();
+        webui_qr_popup_->build();
         platform::set_global_key_listener(global_key_listener, this);
         platform::set_key_release_listener(key_release_listener, this);
     }
@@ -190,6 +195,29 @@ private:
             return true;
         }
         screensaver_.notify_activity();
+
+        if (key == platform::kKeyWebUiQr) {
+            if (!long_pressed) {
+                toast_->hide();
+                if (help_popup_->visible()) {
+                    help_popup_->hide();
+                }
+                if (webui_qr_popup_->visible()) {
+                    webui_qr_popup_->hide();
+                }
+                else {
+                    webui_qr_popup_->show();
+                }
+            }
+            return true;
+        }
+
+        if (webui_qr_popup_->visible()) {
+            if ((key == LV_KEY_ESC || key == platform::kKeyWebUiQr) && !long_pressed) {
+                webui_qr_popup_->hide();
+            }
+            return true;
+        }
 
         if (key == platform::kKeyHelp) {
             if (!long_pressed) {
@@ -300,6 +328,7 @@ private:
     Screensaver& screensaver_;
     std::unique_ptr<view::widgets::Toast> toast_;
     std::unique_ptr<view::widgets::HelpPopup> help_popup_;
+    std::unique_ptr<view::widgets::WebUiQrPopup> webui_qr_popup_;
     uint32_t exit_key_pressed_{0};
     bool exit_armed_{false};
 };
@@ -466,7 +495,8 @@ int Application::run() {
     }
 
     Screensaver screensaver(view_model, assets, runtime_settings, runtime_paths);
-    ShortcutController shortcuts(view_model, screen_manager, assets, screensaver);
+    ShortcutController shortcuts(view_model, screen_manager, assets, screensaver,
+                                 runtime_paths.settings_file());
 
     DarkModePersistence dark_mode_persistence{user_config_path, view_model.is_dark_mode()};
     auto* dark_mode_observer = lv_subject_add_observer(view_model.dark_mode_subject(),

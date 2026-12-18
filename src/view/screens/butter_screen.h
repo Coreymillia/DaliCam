@@ -33,19 +33,22 @@ public:
 
 private:
     enum class FocusField {
+        ApiGroup,
         Provider,
         ApiKey,
         Model,
+        ChatGroup,
         ChatProvider,
         ChatModel,
         DeepSeekKey,
-        Personality,
         ChatPersonality,
         VoiceMode,
         Voice,
+        Personality,
         CameraFilter,
         Screensaver,
         ScreensaverTimeout,
+        WebUiQr,
         QrCodes,
     };
 
@@ -66,6 +69,11 @@ private:
     void refresh_screensaver_timeout_display();
     void refresh_status_display();
     void refresh_focus_display();
+    void refresh_group_display();
+    void apply_group_visibility();
+    void toggle_api_group();
+    void toggle_chat_group();
+    bool field_visible(FocusField field) const;
     void open_qr_overlay();
     void close_qr_overlay();
     bool qr_overlay_visible() const;
@@ -140,6 +148,7 @@ private:
     static void camera_filter_dropdown_changed_cb(lv_event_t* event);
     static void screensaver_mode_dropdown_changed_cb(lv_event_t* event);
     static void screensaver_timeout_dropdown_changed_cb(lv_event_t* event);
+    static void webui_qr_row_clicked_cb(lv_event_t* event);
     static void qr_row_clicked_cb(lv_event_t* event);
     static void qr_overlay_clicked_cb(lv_event_t* event);
 
@@ -168,15 +177,21 @@ private:
     std::size_t selected_camera_filter_index_{0};
     std::size_t selected_screensaver_mode_index_{0};
     std::size_t selected_screensaver_timeout_index_{1};
-    FocusField focus_{FocusField::Provider};
+    FocusField focus_{FocusField::ApiGroup};
     lv_obj_t* root_panel_{nullptr};
     lv_obj_t* header_row_{nullptr};
     lv_obj_t* title_label_{nullptr};
     lv_obj_t* status_label_{nullptr};
     lv_obj_t* list_panel_{nullptr};
+    lv_obj_t* api_group_row_{nullptr};
+    lv_obj_t* api_group_label_{nullptr};
+    lv_obj_t* api_group_hint_{nullptr};
     lv_obj_t* provider_row_{nullptr};
     lv_obj_t* api_key_row_{nullptr};
     lv_obj_t* model_row_{nullptr};
+    lv_obj_t* chat_group_row_{nullptr};
+    lv_obj_t* chat_group_label_{nullptr};
+    lv_obj_t* chat_group_hint_{nullptr};
     lv_obj_t* chat_provider_row_{nullptr};
     lv_obj_t* chat_model_row_{nullptr};
     lv_obj_t* deepseek_key_row_{nullptr};
@@ -187,9 +202,13 @@ private:
     lv_obj_t* camera_filter_row_{nullptr};
     lv_obj_t* screensaver_row_{nullptr};
     lv_obj_t* screensaver_timeout_row_{nullptr};
+    lv_obj_t* webui_qr_row_{nullptr};
+    lv_obj_t* webui_qr_hint_label_{nullptr};
     lv_obj_t* qr_row_{nullptr};
     lv_obj_t* qr_hint_label_{nullptr};
     lv_obj_t* qr_overlay_{nullptr};
+    lv_obj_t* qr_webui_qr_{nullptr};
+    lv_obj_t* qr_webui_hint_{nullptr};
     lv_obj_t* provider_dropdown_{nullptr};
     lv_obj_t* api_key_textarea_{nullptr};
     lv_obj_t* model_dropdown_{nullptr};
@@ -206,6 +225,8 @@ private:
     std::string action_status_;
     bool dirty_{false};
     bool chat_provider_explicit_{false};
+    bool api_group_expanded_{false};
+    bool chat_group_expanded_{false};
 };
 
 } // namespace screen

@@ -15,6 +15,7 @@
 #include "prompt_presets.h"
 #include "settings.h"
 #include "theme.h"
+#include "webui_info.h"
 
 #include <algorithm>
 #include <array>
@@ -290,6 +291,19 @@ void ButterScreen::build_content(lv_obj_t* content) {
         lv_obj_set_style_pad_bottom(control, 2, 0);
     };
 
+    api_group_row_ = make_row("> API Keys");
+    api_group_label_ = lv_obj_get_child(api_group_row_, 0);
+    if (api_group_label_) {
+        lv_obj_set_width(api_group_label_, 90);
+    }
+    api_group_hint_ = lv_label_create(api_group_row_);
+    lv_obj_set_width(api_group_hint_, 188);
+    lv_label_set_long_mode(api_group_hint_, LV_LABEL_LONG_CLIP);
+    lv_obj_set_style_text_align(api_group_hint_, LV_TEXT_ALIGN_RIGHT, 0);
+    auto* group_hint_font = assets().load_standard_font(9, app::StandardFontWeight::Regular);
+    lv_obj_set_style_text_font(api_group_hint_, group_hint_font ? group_hint_font : &lv_font_montserrat_10, 0);
+    reactive::bind_theme(api_group_hint_, view_model().dark_mode_subject(), reactive::ThemeRole::Text);
+
     provider_row_ = make_row("Provider");
     provider_dropdown_ = lv_dropdown_create(provider_row_);
     style_control(provider_dropdown_);
@@ -307,6 +321,19 @@ void ButterScreen::build_content(lv_obj_t* content) {
     model_dropdown_ = lv_dropdown_create(model_row_);
     style_control(model_dropdown_);
     lv_obj_add_event_cb(model_dropdown_, model_dropdown_changed_cb, LV_EVENT_VALUE_CHANGED, this);
+
+    chat_group_row_ = make_row("> Chat & Voice");
+    chat_group_label_ = lv_obj_get_child(chat_group_row_, 0);
+    if (chat_group_label_) {
+        lv_obj_set_width(chat_group_label_, 108);
+    }
+    chat_group_hint_ = lv_label_create(chat_group_row_);
+    lv_obj_set_width(chat_group_hint_, 170);
+    lv_label_set_long_mode(chat_group_hint_, LV_LABEL_LONG_CLIP);
+    lv_obj_set_style_text_align(chat_group_hint_, LV_TEXT_ALIGN_RIGHT, 0);
+    auto* chat_group_hint_font = assets().load_standard_font(9, app::StandardFontWeight::Regular);
+    lv_obj_set_style_text_font(chat_group_hint_, chat_group_hint_font ? chat_group_hint_font : &lv_font_montserrat_10, 0);
+    reactive::bind_theme(chat_group_hint_, view_model().dark_mode_subject(), reactive::ThemeRole::Text);
 
     chat_provider_row_ = make_row("Chat provider");
     chat_provider_dropdown_ = lv_dropdown_create(chat_provider_row_);
@@ -371,11 +398,23 @@ void ButterScreen::build_content(lv_obj_t* content) {
     lv_dropdown_set_options(screensaver_timeout_dropdown_, screensaver_timeout_options.c_str());
     lv_obj_add_event_cb(screensaver_timeout_dropdown_, screensaver_timeout_dropdown_changed_cb, LV_EVENT_VALUE_CHANGED, this);
 
+    webui_qr_row_ = make_row("WebUI QR");
+    lv_obj_add_flag(webui_qr_row_, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(webui_qr_row_, webui_qr_row_clicked_cb, LV_EVENT_CLICKED, this);
+    webui_qr_hint_label_ = lv_label_create(webui_qr_row_);
+    lv_label_set_text(webui_qr_hint_label_, "");
+    lv_obj_set_width(webui_qr_hint_label_, 210);
+    lv_label_set_long_mode(webui_qr_hint_label_, LV_LABEL_LONG_CLIP);
+    lv_obj_set_style_text_align(webui_qr_hint_label_, LV_TEXT_ALIGN_RIGHT, 0);
+    auto* webui_qr_hint_font = assets().load_standard_font(9, app::StandardFontWeight::Regular);
+    lv_obj_set_style_text_font(webui_qr_hint_label_, webui_qr_hint_font ? webui_qr_hint_font : &lv_font_montserrat_10, 0);
+    reactive::bind_theme(webui_qr_hint_label_, view_model().dark_mode_subject(), reactive::ThemeRole::Text);
+
     qr_row_ = make_row("QR Codes");
     lv_obj_add_flag(qr_row_, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(qr_row_, qr_row_clicked_cb, LV_EVENT_CLICKED, this);
     qr_hint_label_ = lv_label_create(qr_row_);
-    lv_label_set_text(qr_hint_label_, "eBay / YouTube / GitHub");
+    lv_label_set_text(qr_hint_label_, "WebUI / eBay / YouTube / GitHub");
     lv_obj_set_width(qr_hint_label_, 210);
     lv_label_set_long_mode(qr_hint_label_, LV_LABEL_LONG_CLIP);
     lv_obj_set_style_text_align(qr_hint_label_, LV_TEXT_ALIGN_RIGHT, 0);
@@ -396,6 +435,7 @@ void ButterScreen::build_content(lv_obj_t* content) {
     refresh_camera_filter_display();
     refresh_screensaver_mode_display();
     refresh_screensaver_timeout_display();
+    apply_group_visibility();
     refresh_focus_display();
     refresh_status_display();
 
@@ -422,40 +462,58 @@ void ButterScreen::build_content(lv_obj_t* content) {
     lv_obj_align(qr_close_hint, LV_ALIGN_TOP_RIGHT, -8, 5);
     reactive::bind_theme(qr_close_hint, view_model().dark_mode_subject(), reactive::ThemeRole::Text);
 
-    const auto make_qr_panel = [&](const char* label_text, std::string_view url) {
+    const auto make_qr_panel = [&](const char* label_text,
+                                   std::string_view url,
+                                   lv_obj_t** qr_out = nullptr) {
         auto* panel = lv_obj_create(qr_overlay_);
         lv_obj_remove_style_all(panel);
         reactive::bind_theme(panel, view_model().dark_mode_subject(), reactive::ThemeRole::Button);
-        lv_obj_set_size(panel, 102, 136);
-        lv_obj_set_style_radius(panel, 6, 0);
+        lv_obj_set_size(panel, 74, 122);
+        lv_obj_set_style_radius(panel, 5, 0);
         lv_obj_set_style_pad_all(panel, 0, 0);
         lv_obj_clear_flag(panel, LV_OBJ_FLAG_SCROLLABLE);
 
         auto* qr = lv_qrcode_create(panel);
         lv_obj_set_style_border_width(qr, 0, 0);
         lv_obj_set_style_pad_all(qr, 0, 0);
-        lv_qrcode_set_size(qr, 96);
+        lv_qrcode_set_size(qr, 64);
         lv_qrcode_set_dark_color(qr, lv_color_black());
         lv_qrcode_set_light_color(qr, lv_color_white());
         lv_qrcode_set_quiet_zone(qr, true);
-        lv_obj_align(qr, LV_ALIGN_TOP_MID, 0, 10);
+        lv_obj_align(qr, LV_ALIGN_TOP_MID, 0, 7);
         (void) lv_qrcode_update(qr, url.data(), static_cast<uint32_t>(url.size()));
 
         auto* label = lv_label_create(panel);
         lv_label_set_text(label, label_text);
-        auto* label_font = assets().load_standard_font(10, app::StandardFontWeight::Bold);
+        auto* label_font = assets().load_standard_font(8, app::StandardFontWeight::Bold);
         lv_obj_set_style_text_font(label, label_font ? label_font : &lv_font_montserrat_10, 0);
         lv_obj_align(label, LV_ALIGN_BOTTOM_MID, 0, -4);
         reactive::bind_theme(label, view_model().dark_mode_subject(), reactive::ThemeRole::Text);
+        if (qr_out) {
+            *qr_out = qr;
+        }
         return panel;
     };
 
-    auto* ebay_panel = make_qr_panel("eBay Store", kEbayStoreUrl);
-    lv_obj_align(ebay_panel, LV_ALIGN_TOP_LEFT, 4, 22);
+    const auto webui_url = platform::webui::access_url();
+    auto* webui_panel = make_qr_panel("WebUI", webui_url, &qr_webui_qr_);
+    lv_obj_align(webui_panel, LV_ALIGN_TOP_LEFT, 4, 24);
+    auto* ebay_panel = make_qr_panel("eBay", kEbayStoreUrl);
+    lv_obj_align(ebay_panel, LV_ALIGN_TOP_LEFT, 83, 24);
     auto* youtube_panel = make_qr_panel("YouTube", kYouTubeChannelUrl);
-    lv_obj_align(youtube_panel, LV_ALIGN_TOP_MID, 0, 22);
+    lv_obj_align(youtube_panel, LV_ALIGN_TOP_LEFT, 162, 24);
     auto* github_panel = make_qr_panel("GitHub", kGitHubRepoUrl);
-    lv_obj_align(github_panel, LV_ALIGN_TOP_RIGHT, -4, 22);
+    lv_obj_align(github_panel, LV_ALIGN_TOP_LEFT, 241, 24);
+
+    qr_webui_hint_ = lv_label_create(qr_overlay_);
+    lv_label_set_text(qr_webui_hint_, "");
+    lv_obj_set_width(qr_webui_hint_, 310);
+    lv_label_set_long_mode(qr_webui_hint_, LV_LABEL_LONG_CLIP);
+    lv_obj_set_style_text_align(qr_webui_hint_, LV_TEXT_ALIGN_CENTER, 0);
+    auto* webui_qr_overlay_font = assets().load_standard_font(8, app::StandardFontWeight::Regular);
+    lv_obj_set_style_text_font(qr_webui_hint_, webui_qr_overlay_font ? webui_qr_overlay_font : &lv_font_montserrat_10, 0);
+    lv_obj_align(qr_webui_hint_, LV_ALIGN_BOTTOM_MID, 0, -3);
+    reactive::bind_theme(qr_webui_hint_, view_model().dark_mode_subject(), reactive::ThemeRole::Text);
 
     lv_obj_add_flag(qr_overlay_, LV_OBJ_FLAG_HIDDEN);
 }
@@ -536,6 +594,18 @@ bool ButterScreen::handle_key(uint32_t key, bool long_pressed) {
             case FocusField::ScreensaverTimeout:
                 select_previous_screensaver_timeout();
                 return true;
+            case FocusField::ApiGroup:
+                if (api_group_expanded_) {
+                    toggle_api_group();
+                }
+                return true;
+            case FocusField::ChatGroup:
+                if (chat_group_expanded_) {
+                    toggle_chat_group();
+                }
+                return true;
+            case FocusField::WebUiQr:
+                return true;
             case FocusField::QrCodes:
                 return true;
         }
@@ -585,6 +655,19 @@ bool ButterScreen::handle_key(uint32_t key, bool long_pressed) {
             case FocusField::ScreensaverTimeout:
                 select_next_screensaver_timeout();
                 return true;
+            case FocusField::ApiGroup:
+                if (!api_group_expanded_) {
+                    toggle_api_group();
+                }
+                return true;
+            case FocusField::ChatGroup:
+                if (!chat_group_expanded_) {
+                    toggle_chat_group();
+                }
+                return true;
+            case FocusField::WebUiQr:
+                open_qr_overlay();
+                return true;
             case FocusField::QrCodes:
                 open_qr_overlay();
                 return true;
@@ -592,7 +675,15 @@ bool ButterScreen::handle_key(uint32_t key, bool long_pressed) {
     }
 
     if (key == LV_KEY_ENTER || key == '\r' || key == '\n') {
-        if (focus_ == FocusField::QrCodes) {
+        if (focus_ == FocusField::ApiGroup) {
+            toggle_api_group();
+            return true;
+        }
+        if (focus_ == FocusField::ChatGroup) {
+            toggle_chat_group();
+            return true;
+        }
+        if (focus_ == FocusField::WebUiQr || focus_ == FocusField::QrCodes) {
             open_qr_overlay();
             return true;
         }
@@ -799,6 +890,88 @@ void ButterScreen::refresh_status_display() {
         lv_label_set_text(status_label_, status.c_str());
     }
     view_model().set_header_status(status.c_str());
+    refresh_group_display();
+}
+
+void ButterScreen::refresh_group_display() {
+    if (api_group_label_) {
+        lv_label_set_text(api_group_label_, api_group_expanded_ ? "v API Keys" : "> API Keys");
+    }
+    if (api_group_hint_) {
+        const auto provider_name = std::string(app::provider_label(selected_provider()));
+        const auto hint = provider_name + (active_api_key_buffer().empty() ? " • no key" : " • key set");
+        lv_label_set_text(api_group_hint_, hint.c_str());
+    }
+    if (chat_group_label_) {
+        lv_label_set_text(chat_group_label_, chat_group_expanded_ ? "v Chat & Voice" : "> Chat & Voice");
+    }
+    if (chat_group_hint_) {
+        const auto provider_name = std::string(app::chat_provider_label(selected_chat_provider()));
+        const auto hint = provider_name + " • Voice " + (selected_voice_mode_index_ != 0 ? "On" : "Off");
+        lv_label_set_text(chat_group_hint_, hint.c_str());
+    }
+    if (webui_qr_hint_label_) {
+        const auto hint = platform::webui::access_host() +
+                          (platform::webui::using_default_password(paths_.settings_file())
+                               ? " • dali"
+                               : " • password set");
+        lv_label_set_text(webui_qr_hint_label_, hint.c_str());
+    }
+}
+
+void ButterScreen::apply_group_visibility() {
+    const auto set_hidden = [](lv_obj_t* row, bool hidden) {
+        if (!row) {
+            return;
+        }
+        if (hidden) {
+            lv_obj_add_flag(row, LV_OBJ_FLAG_HIDDEN);
+        }
+        else {
+            lv_obj_remove_flag(row, LV_OBJ_FLAG_HIDDEN);
+        }
+    };
+    set_hidden(provider_row_, !api_group_expanded_);
+    set_hidden(api_key_row_, !api_group_expanded_);
+    set_hidden(model_row_, !api_group_expanded_);
+    set_hidden(chat_provider_row_, !chat_group_expanded_);
+    set_hidden(chat_model_row_, !chat_group_expanded_);
+    set_hidden(deepseek_key_row_, !chat_group_expanded_);
+    set_hidden(chat_personality_row_, !chat_group_expanded_);
+    set_hidden(voice_mode_row_, !chat_group_expanded_);
+    set_hidden(voice_row_, !chat_group_expanded_);
+}
+
+void ButterScreen::toggle_api_group() {
+    api_group_expanded_ = !api_group_expanded_;
+    apply_group_visibility();
+    refresh_group_display();
+    refresh_focus_display();
+}
+
+void ButterScreen::toggle_chat_group() {
+    chat_group_expanded_ = !chat_group_expanded_;
+    apply_group_visibility();
+    refresh_group_display();
+    refresh_focus_display();
+}
+
+bool ButterScreen::field_visible(FocusField field) const {
+    switch (field) {
+        case FocusField::Provider:
+        case FocusField::ApiKey:
+        case FocusField::Model:
+            return api_group_expanded_;
+        case FocusField::ChatProvider:
+        case FocusField::ChatModel:
+        case FocusField::DeepSeekKey:
+        case FocusField::ChatPersonality:
+        case FocusField::VoiceMode:
+        case FocusField::Voice:
+            return chat_group_expanded_;
+        default:
+            return true;
+    }
 }
 
 void ButterScreen::refresh_focus_display() {
@@ -812,9 +985,11 @@ void ButterScreen::refresh_focus_display() {
         lv_obj_set_style_border_color(row, active ? colors.primary : colors.border, 0);
     };
 
+    set_row_style(api_group_row_, focus_ == FocusField::ApiGroup);
     set_row_style(provider_row_, focus_ == FocusField::Provider);
     set_row_style(api_key_row_, focus_ == FocusField::ApiKey);
     set_row_style(model_row_, focus_ == FocusField::Model);
+    set_row_style(chat_group_row_, focus_ == FocusField::ChatGroup);
     set_row_style(chat_provider_row_, focus_ == FocusField::ChatProvider);
     set_row_style(chat_model_row_, focus_ == FocusField::ChatModel);
     set_row_style(deepseek_key_row_, focus_ == FocusField::DeepSeekKey);
@@ -825,11 +1000,21 @@ void ButterScreen::refresh_focus_display() {
     set_row_style(camera_filter_row_, focus_ == FocusField::CameraFilter);
     set_row_style(screensaver_row_, focus_ == FocusField::Screensaver);
     set_row_style(screensaver_timeout_row_, focus_ == FocusField::ScreensaverTimeout);
+    set_row_style(webui_qr_row_, focus_ == FocusField::WebUiQr);
     set_row_style(qr_row_, focus_ == FocusField::QrCodes);
 
     lv_obj_t* focus_row = nullptr;
     lv_obj_t* focus_widget = nullptr;
     switch (focus_) {
+        case FocusField::ApiGroup:
+            focus_row = api_group_row_;
+            break;
+        case FocusField::ChatGroup:
+            focus_row = chat_group_row_;
+            break;
+        case FocusField::WebUiQr:
+            focus_row = webui_qr_row_;
+            break;
         case FocusField::Provider:
             focus_row = provider_row_;
             focus_widget = provider_dropdown_;
@@ -922,96 +1107,68 @@ void ButterScreen::set_focus(FocusField field) {
 }
 
 void ButterScreen::focus_previous() {
-    switch (focus_) {
-        case FocusField::Provider:
-            set_focus(FocusField::QrCodes);
-            break;
-        case FocusField::ApiKey:
-            set_focus(FocusField::Provider);
-            break;
-        case FocusField::Model:
-            set_focus(FocusField::ApiKey);
-            break;
-        case FocusField::ChatProvider:
-            set_focus(FocusField::Model);
-            break;
-        case FocusField::ChatModel:
-            set_focus(FocusField::ChatProvider);
-            break;
-        case FocusField::DeepSeekKey:
-            set_focus(FocusField::ChatModel);
-            break;
-        case FocusField::Personality:
-            set_focus(FocusField::DeepSeekKey);
-            break;
-        case FocusField::ChatPersonality:
-            set_focus(FocusField::Personality);
-            break;
-        case FocusField::VoiceMode:
-            set_focus(FocusField::ChatPersonality);
-            break;
-        case FocusField::Voice:
-            set_focus(FocusField::VoiceMode);
-            break;
-        case FocusField::CameraFilter:
-            set_focus(FocusField::Voice);
-            break;
-        case FocusField::Screensaver:
-            set_focus(FocusField::CameraFilter);
-            break;
-        case FocusField::ScreensaverTimeout:
-            set_focus(FocusField::Screensaver);
-            break;
-        case FocusField::QrCodes:
-            set_focus(FocusField::ScreensaverTimeout);
-            break;
+    static constexpr std::array<FocusField, 17> kOrder = {
+        FocusField::ApiGroup,
+        FocusField::Provider,
+        FocusField::ApiKey,
+        FocusField::Model,
+        FocusField::ChatGroup,
+        FocusField::ChatProvider,
+        FocusField::ChatModel,
+        FocusField::DeepSeekKey,
+        FocusField::ChatPersonality,
+        FocusField::VoiceMode,
+        FocusField::Voice,
+        FocusField::Personality,
+        FocusField::CameraFilter,
+        FocusField::Screensaver,
+        FocusField::ScreensaverTimeout,
+        FocusField::WebUiQr,
+        FocusField::QrCodes,
+    };
+    const auto current = std::find(kOrder.begin(), kOrder.end(), focus_);
+    const auto start_index = current == kOrder.end()
+                                 ? 0
+                                 : static_cast<std::size_t>(std::distance(kOrder.begin(), current));
+    for (std::size_t step = 1; step <= kOrder.size(); ++step) {
+        const auto index = (start_index + kOrder.size() - step) % kOrder.size();
+        if (field_visible(kOrder[index])) {
+            set_focus(kOrder[index]);
+            return;
+        }
     }
 }
 
 void ButterScreen::focus_next() {
-    switch (focus_) {
-        case FocusField::Provider:
-            set_focus(FocusField::ApiKey);
-            break;
-        case FocusField::ApiKey:
-            set_focus(FocusField::Model);
-            break;
-        case FocusField::Model:
-            set_focus(FocusField::ChatProvider);
-            break;
-        case FocusField::ChatProvider:
-            set_focus(FocusField::ChatModel);
-            break;
-        case FocusField::ChatModel:
-            set_focus(FocusField::DeepSeekKey);
-            break;
-        case FocusField::DeepSeekKey:
-            set_focus(FocusField::Personality);
-            break;
-        case FocusField::Personality:
-            set_focus(FocusField::ChatPersonality);
-            break;
-        case FocusField::ChatPersonality:
-            set_focus(FocusField::VoiceMode);
-            break;
-        case FocusField::VoiceMode:
-            set_focus(FocusField::Voice);
-            break;
-        case FocusField::Voice:
-            set_focus(FocusField::CameraFilter);
-            break;
-        case FocusField::CameraFilter:
-            set_focus(FocusField::Screensaver);
-            break;
-        case FocusField::Screensaver:
-            set_focus(FocusField::ScreensaverTimeout);
-            break;
-        case FocusField::ScreensaverTimeout:
-            set_focus(FocusField::QrCodes);
-            break;
-        case FocusField::QrCodes:
-            set_focus(FocusField::Provider);
-            break;
+    static constexpr std::array<FocusField, 17> kOrder = {
+        FocusField::ApiGroup,
+        FocusField::Provider,
+        FocusField::ApiKey,
+        FocusField::Model,
+        FocusField::ChatGroup,
+        FocusField::ChatProvider,
+        FocusField::ChatModel,
+        FocusField::DeepSeekKey,
+        FocusField::ChatPersonality,
+        FocusField::VoiceMode,
+        FocusField::Voice,
+        FocusField::Personality,
+        FocusField::CameraFilter,
+        FocusField::Screensaver,
+        FocusField::ScreensaverTimeout,
+        FocusField::WebUiQr,
+        FocusField::QrCodes,
+    };
+    const auto current = std::find(kOrder.begin(), kOrder.end(), focus_);
+    const auto start_index = current == kOrder.end()
+                                 ? kOrder.size() - 1
+                                 : static_cast<std::size_t>(std::distance(kOrder.begin(), current));
+    for (std::size_t step = 1; step <= kOrder.size(); ++step) {
+        const auto index = (start_index + step) % kOrder.size();
+        if (field_visible(kOrder[index])) {
+            set_focus(kOrder[index]);
+            return;
+        }
     }
 }
 
@@ -1492,6 +1649,16 @@ void ButterScreen::open_qr_overlay() {
     if (!qr_overlay_ || !lv_obj_is_valid(qr_overlay_)) {
         return;
     }
+    const auto url = platform::webui::access_url();
+    if (qr_webui_qr_) {
+        (void) lv_qrcode_update(qr_webui_qr_, url.c_str(), static_cast<uint32_t>(url.size()));
+    }
+    if (qr_webui_hint_) {
+        const auto hint = std::string("WebUI: ") + platform::webui::access_host() + "  •  " +
+                          platform::webui::password_hint(paths_.settings_file());
+        lv_label_set_text(qr_webui_hint_, hint.c_str());
+    }
+    refresh_group_display();
     lv_obj_move_foreground(qr_overlay_);
     lv_obj_remove_flag(qr_overlay_, LV_OBJ_FLAG_HIDDEN);
 }
@@ -1884,6 +2051,15 @@ void ButterScreen::screensaver_timeout_dropdown_changed_cb(lv_event_t* event) {
     const auto selected = lv_dropdown_get_selected(screen->screensaver_timeout_dropdown_);
     screen->set_focus(FocusField::ScreensaverTimeout);
     screen->select_screensaver_timeout_by_index(selected);
+}
+
+void ButterScreen::webui_qr_row_clicked_cb(lv_event_t* event) {
+    auto* screen = static_cast<ButterScreen*>(lv_event_get_user_data(event));
+    if (!screen) {
+        return;
+    }
+    screen->set_focus(FocusField::WebUiQr);
+    screen->open_qr_overlay();
 }
 
 void ButterScreen::qr_row_clicked_cb(lv_event_t* event) {
