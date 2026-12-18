@@ -1221,6 +1221,56 @@ bool ImageViewerServer::handle_client(int client_fd) const {
         return send_text(client_fd, 200, "OK", "application/json", build_chat_state_json());
     }
 
+    if (request.method == "POST" && path == "/api/chat/provider") {
+        const auto fields = parse_urlencoded_form(request.body);
+        const auto field = [&](std::string_view name) -> std::string {
+            const auto it = fields.find(std::string(name));
+            return it == fields.end() ? std::string() : it->second;
+        };
+        const auto requested = lowercase(trim(field("provider")));
+        const bool valid = requested == "gemini" || requested == "openai" ||
+                           requested == "meta" || requested == "deepseek";
+        if (!valid) {
+            return send_text(client_fd, 400, "Bad Request", "application/json",
+                             json_error_body("Unsupported chat provider."));
+        }
+        auto settings = load_settings_snapshot();
+        settings.chat_provider = requested;
+        std::string save_error;
+        if (!settings.save(settings_path_, save_error)) {
+            return send_text(client_fd, 500, "Internal Server Error", "application/json",
+                             json_error_body(save_error));
+        }
+        return send_text(client_fd, 200, "OK", "application/json", build_chat_state_json());
+    }
+
+    if (request.method == "POST" && path == "/api/chat/deepseek-settings") {
+        const auto fields = parse_urlencoded_form(request.body);
+        const auto field = [&](std::string_view name) -> std::string {
+            const auto it = fields.find(std::string(name));
+            return it == fields.end() ? std::string() : it->second;
+        };
+        auto settings = load_settings_snapshot();
+        const auto api_key = trim(field("api_key"));
+        if (!api_key.empty()) {
+            settings.deepseek_api_key = api_key;
+        }
+        const auto thinking_mode = lowercase(trim(field("thinking_mode")));
+        if (!thinking_mode.empty()) {
+            if (!app::Settings::is_supported_deepseek_thinking(thinking_mode)) {
+                return send_text(client_fd, 400, "Bad Request", "application/json",
+                                 json_error_body("Unsupported DeepSeek thinking mode."));
+            }
+            settings.deepseek_thinking = thinking_mode;
+        }
+        std::string save_error;
+        if (!settings.save(settings_path_, save_error)) {
+            return send_text(client_fd, 500, "Internal Server Error", "application/json",
+                             json_error_body(save_error));
+        }
+        return send_text(client_fd, 200, "OK", "application/json", build_chat_state_json());
+    }
+
     if (request.method == "POST" && path == "/api/chat/model") {
         const auto fields = parse_urlencoded_form(request.body);
         const auto field = [&](std::string_view name) -> std::string {
@@ -1229,18 +1279,26 @@ bool ImageViewerServer::handle_client(int client_fd) const {
         };
         const auto model = trim(field("model"));
         auto settings = load_settings_snapshot();
-        const auto provider = app::Settings::provider_from_setting(settings.generation_provider);
+        const auto provider = app::effective_chat_provider(
+            settings.chat_provider,
+            app::Settings::provider_from_setting(settings.generation_provider));
         bool supported = false;
-        if (provider == app::GenerationProvider::OpenAI) {
+        if (provider == app::ChatProvider::OpenAI) {
             supported = app::Settings::is_supported_openai_chat_model(model);
             if (supported) {
                 settings.openai_chat_model = model;
             }
         }
-        else if (provider == app::GenerationProvider::Meta) {
+        else if (provider == app::ChatProvider::Meta) {
             supported = app::Settings::is_supported_meta_chat_model(model);
             if (supported) {
                 settings.meta_chat_model = model;
+            }
+        }
+        else if (provider == app::ChatProvider::DeepSeek) {
+            supported = app::Settings::is_supported_deepseek_chat_model(model);
+            if (supported) {
+                settings.deepseek_chat_model = model;
             }
         }
         else {
@@ -1252,7 +1310,7 @@ bool ImageViewerServer::handle_client(int client_fd) const {
         if (!supported) {
             return send_text(client_fd, 400, "Bad Request", "application/json",
                              json_error_body("Unsupported chat model for " +
-                                             std::string(app::provider_label(provider)) + "."));
+                                             std::string(app::chat_provider_label(provider)) + "."));
         }
         std::string save_error;
         if (!settings.save(settings_path_, save_error)) {
@@ -1424,20 +1482,26 @@ bool ImageViewerServer::handle_client(int client_fd) const {
         }
 
         const auto settings = load_settings_snapshot();
-        const auto provider = app::Settings::provider_from_setting(settings.generation_provider);
-        const auto& api_key = provider == app::GenerationProvider::OpenAI
+        const auto provider = app::effective_chat_provider(
+            settings.chat_provider,
+            app::Settings::provider_from_setting(settings.generation_provider));
+        const auto& api_key = provider == app::ChatProvider::OpenAI
                                   ? settings.openai_api_key
-                                  : (provider == app::GenerationProvider::Meta
+                                  : (provider == app::ChatProvider::Meta
                                          ? settings.meta_api_key
-                                         : settings.gemini_api_key);
-        const auto& model = provider == app::GenerationProvider::OpenAI
+                                         : (provider == app::ChatProvider::DeepSeek
+                                                ? settings.deepseek_api_key
+                                                : settings.gemini_api_key));
+        const auto& model = provider == app::ChatProvider::OpenAI
                                 ? settings.openai_chat_model
-                                : (provider == app::GenerationProvider::Meta
+                                : (provider == app::ChatProvider::Meta
                                        ? settings.meta_chat_model
-                                       : settings.gemini_chat_model);
+                                       : (provider == app::ChatProvider::DeepSeek
+                                              ? settings.deepseek_chat_model
+                                              : settings.gemini_chat_model));
         if (api_key.empty()) {
             return send_text(client_fd, 400, "Bad Request", "application/json",
-                             json_error_body("Set the " + std::string(app::provider_label(provider)) +
+                             json_error_body("Set the " + std::string(app::chat_provider_label(provider)) +
                                              " API key in DaliCam settings first."));
         }
 
@@ -1493,7 +1557,8 @@ bool ImageViewerServer::handle_client(int client_fd) const {
                                                        model,
                                                        personality_it->prompt,
                                                        history,
-                                                       temp_dir);
+                                                       temp_dir,
+                                                       settings.deepseek_thinking);
         if (!completion.ok) {
             return send_text(client_fd, 502, "Bad Gateway", "application/json",
                              json_error_body(completion.message.empty()
@@ -2694,24 +2759,32 @@ std::string ImageViewerServer::build_state_json(const app::SyncState& state,
 std::string ImageViewerServer::build_chat_state_json() const {
     std::string store_error;
     const auto settings = load_settings_snapshot();
-    const auto provider = app::Settings::provider_from_setting(settings.generation_provider);
-    const auto provider_value = std::string(app::provider_to_string(provider));
-    const auto provider_name = std::string(app::provider_label(provider));
-    const auto& api_key = provider == app::GenerationProvider::OpenAI
+    const auto provider = app::effective_chat_provider(
+        settings.chat_provider,
+        app::Settings::provider_from_setting(settings.generation_provider));
+    const auto provider_value = std::string(app::chat_provider_to_string(provider));
+    const auto provider_name = std::string(app::chat_provider_label(provider));
+    const auto& api_key = provider == app::ChatProvider::OpenAI
                               ? settings.openai_api_key
-                              : (provider == app::GenerationProvider::Meta
+                              : (provider == app::ChatProvider::Meta
                                      ? settings.meta_api_key
-                                     : settings.gemini_api_key);
-    const auto& model = provider == app::GenerationProvider::OpenAI
+                                     : (provider == app::ChatProvider::DeepSeek
+                                            ? settings.deepseek_api_key
+                                            : settings.gemini_api_key));
+    const auto& model = provider == app::ChatProvider::OpenAI
                             ? settings.openai_chat_model
-                            : (provider == app::GenerationProvider::Meta
+                            : (provider == app::ChatProvider::Meta
                                    ? settings.meta_chat_model
-                                   : settings.gemini_chat_model);
-    const auto& chat_models = provider == app::GenerationProvider::OpenAI
+                                   : (provider == app::ChatProvider::DeepSeek
+                                          ? settings.deepseek_chat_model
+                                          : settings.gemini_chat_model));
+    const auto& chat_models = provider == app::ChatProvider::OpenAI
                                   ? app::kOpenAIChatModelOptions
-                                  : (provider == app::GenerationProvider::Meta
+                                  : (provider == app::ChatProvider::Meta
                                          ? app::kMetaChatModelOptions
-                                         : app::kGeminiChatModelOptions);
+                                         : (provider == app::ChatProvider::DeepSeek
+                                                ? app::kDeepSeekChatModelOptions
+                                                : app::kGeminiChatModelOptions));
 
     auto personalities = platform::chat::load_personalities(chat_dir_, store_error);
     auto state = platform::chat::load_state(chat_dir_, store_error);
@@ -2758,7 +2831,17 @@ std::string ImageViewerServer::build_chat_state_json() const {
         << ",\"providerId\":\"" << json_escape(provider_value) << "\""
         << ",\"model\":\"" << json_escape(model) << "\""
         << ",\"apiKeyConfigured\":" << (api_key.empty() ? "false" : "true")
-        << ",\"chatModels\":[";
+        << ",\"deepseekKeyConfigured\":" << (settings.deepseek_api_key.empty() ? "false" : "true")
+        << ",\"deepseekThinking\":\"" << json_escape(settings.deepseek_thinking) << "\""
+        << ",\"chatProviders\":[";
+    for (std::size_t index = 0; index < app::kChatProviderOptions.size(); ++index) {
+        if (index > 0) {
+            out << ',';
+        }
+        out << "{\"id\":\"" << json_escape(app::kChatProviderOptions[index].id) << "\""
+            << ",\"label\":\"" << json_escape(app::kChatProviderOptions[index].label) << "\"}";
+    }
+    out << "],\"chatModels\":[";
     for (std::size_t index = 0; index < chat_models.size(); ++index) {
         if (index > 0) {
             out << ',';
@@ -2835,6 +2918,8 @@ button:disabled{opacity:.55;cursor:not-allowed;}
 .status{min-height:1.2em;font-size:.9rem;color:#9fd3ff;margin-top:8px;}
 .status.error{color:#ff8a8a;}
 .editor{margin-top:10px;border-top:1px solid #2b2b2b;padding-top:10px;}
+summary{cursor:pointer;font-weight:600;color:#ddd;}
+summary .small{font-weight:400;}
 .divider{border-top:1px solid #2b2b2b;margin:14px 0;}
 .messages{height:45vh;min-height:240px;max-height:540px;overflow-y:auto;background:#0b0b0b;border:1px solid #2b2b2b;border-radius:8px;padding:12px;display:flex;flex-direction:column;gap:10px;}
 .msg{max-width:88%;padding:9px 11px;border-radius:10px;}
@@ -2850,6 +2935,7 @@ button:disabled{opacity:.55;cursor:not-allowed;}
 <div class="layout">
 <section class="card">
   <div class="section-title"><strong>Chat settings</strong><span id="providerNote" class="small"></span></div>
+  <div class="field"><label for="chatProviderSelect">Chat provider</label><select id="chatProviderSelect"></select></div>
   <div class="field"><label for="chatModelSelect">Chat model</label><select id="chatModelSelect"></select></div>
   <div class="field"><label for="personalitySelect">Personality</label><select id="personalitySelect"></select></div>
   <div class="actions">
@@ -2874,6 +2960,20 @@ button:disabled{opacity:.55;cursor:not-allowed;}
     <button id="deleteChatBtn" class="danger" type="button">Delete Chat</button>
   </div>
   <div id="sessionStatus" class="status"></div>
+  <div class="divider"></div>
+  <details id="deepseekPanel" class="editor">
+    <summary>DeepSeek chat settings <span id="deepseekKeyState" class="small"></span></summary>
+    <div class="field"><label for="deepseekKeyInput">DeepSeek API key</label><input id="deepseekKeyInput" type="password" value="" placeholder="Leave blank to keep the current key" autocomplete="off" spellcheck="false"></div>
+    <div class="field"><label for="deepseekThinkingSelect">Thinking mode</label><select id="deepseekThinkingSelect">
+      <option value="off">Off (fast casual chat)</option>
+      <option value="low">Low</option>
+      <option value="high">High</option>
+      <option value="max">Max</option>
+    </select></div>
+    <div class="actions"><button id="saveDeepseekBtn" type="button">Save DeepSeek</button></div>
+    <div class="small">DeepSeek off-peak hours are half price: peak is 01:00–04:00 and 06:00–10:00 UTC on weekdays (excluding Chinese public holidays); all other times are off-peak. DeepSeek context caching is automatic and reuses the stable system prompt + conversation prefix.</div>
+    <div id="deepseekStatus" class="status"></div>
+  </details>
 </section>
 <section class="card">
   <div class="section-title"><strong id="chatTitle">New Chat</strong><span id="chatMeta" class="small"></span></div>
@@ -2911,6 +3011,19 @@ async function postForm(url, fields) {
 function selectedPersonality() {
   if (!state || !Array.isArray(state.personalities)) return null;
   return state.personalities.find(p => p.id === state.selectedPersonalityId) || state.personalities[0] || null;
+}
+function renderChatProviders() {
+  const select = $('chatProviderSelect');
+  const list = Array.isArray(state.chatProviders) ? state.chatProviders : [];
+  select.innerHTML = '';
+  for (const item of list) {
+    const opt = document.createElement('option');
+    opt.value = item.id;
+    opt.textContent = item.label || item.id;
+    select.appendChild(opt);
+  }
+  if (state.providerId) select.value = state.providerId;
+  select.disabled = busy || !list.length;
 }
 function renderModels() {
   const select = $('chatModelSelect');
@@ -2980,7 +3093,14 @@ function renderMessages() {
 function applyState(next) {
   state = next || state || { provider: '', model: '', apiKeyConfigured: false, chatModels: [], personalities: [], sessions: [], messages: [] };
   $('providerNote').textContent = (state.provider || 'AI') + ' • ' + (state.model || '') + (state.apiKeyConfigured ? ' • key ready' : ' • key missing');
+  renderChatProviders();
   renderModels();
+  $('deepseekKeyState').textContent = state.deepseekKeyConfigured ? 'key ready' : 'key missing';
+  $('deepseekThinkingSelect').value = state.deepseekThinking || 'off';
+  const deepseekPanel = $('deepseekPanel');
+  if (deepseekPanel && state.providerId === 'deepseek' && !state.deepseekKeyConfigured) {
+    deepseekPanel.open = true;
+  }
   renderPersonalities();
   renderSessions();
   $('chatTitle').textContent = state.sessionTitle || 'New Chat';
@@ -3033,6 +3153,26 @@ async function sendMessage() {
     input.focus();
   }
 }
+$('chatProviderSelect')?.addEventListener('change', async () => {
+  try {
+    const payload = await postForm('/api/chat/provider', { provider: $('chatProviderSelect').value });
+    applyState(payload);
+    setStatus('personalityStatus', 'Chat provider saved.');
+  } catch (error) { setStatus('personalityStatus', error instanceof Error ? error.message : 'Failed to save chat provider.', true); }
+});
+$('saveDeepseekBtn')?.addEventListener('click', async () => {
+  setStatus('deepseekStatus', 'Saving DeepSeek settings…');
+  try {
+    const payload = await postForm('/api/chat/deepseek-settings', {
+      api_key: $('deepseekKeyInput').value || '',
+      thinking_mode: $('deepseekThinkingSelect').value || 'off'
+    });
+    applyState(payload);
+    $('deepseekKeyInput').value = '';
+    $('deepseekPanel').open = false;
+    setStatus('deepseekStatus', 'DeepSeek settings saved.');
+  } catch (error) { setStatus('deepseekStatus', error instanceof Error ? error.message : 'Failed to save DeepSeek settings.', true); }
+});
 $('chatModelSelect')?.addEventListener('change', async () => {
   try {
     const payload = await postForm('/api/chat/model', { model: $('chatModelSelect').value });

@@ -1,6 +1,6 @@
 # DaliCam
 
-DaliCam is a CardputerZero image, video, and text workflow app for capturing photos, uploading test images, browsing galleries, generating new images with Gemini, OpenAI, and Meta models, and chatting with a text-only **Chatbot** on the device or in the WebUI. It also includes a browser-based **Online Listings** workspace that turns an item photo into a copy-ready store listing, and a **Video Editor / Video Gallery** powered by Meta Muse Video 2 or Gemini Omni 1.2 Flash using the provider selected in DaliCam settings.
+DaliCam is a CardputerZero image, video, and text workflow app for capturing photos, uploading test images, browsing galleries, generating new images with Gemini, OpenAI, and Meta models, and chatting with a text-only **Chatbot** on the device or in the WebUI using Gemini, OpenAI, Meta, or DeepSeek chat models. It also includes a browser-based **Online Listings** workspace that turns an item photo into a copy-ready store listing, and a **Video Editor / Video Gallery** powered by Meta Muse Video 2 or Gemini Omni 1.2 Flash using the provider selected in DaliCam settings.
 
 It is designed to run **stand-alone on the device first**, with a WebUI companion on port `8080` for settings, gallery browsing, uploads, remote capture, and Online Listings.
 
@@ -22,7 +22,7 @@ DaliCam currently provides:
 - compact camera-first device layout with a letterboxed preview and clean preview cancellation
 - auto-hiding gallery overlays that stay out of the way while browsing
 - compact scrollable settings with provider-aware API key and model controls
-- text-only **Chatbot** with provider-aware chat models, curated personalities, custom personality editing, and saved conversations
+- text-only **Chatbot** with separate chat-provider selection (Gemini, OpenAI, Meta, or DeepSeek), curated personalities, custom personality editing, saved conversations, and DeepSeek thinking-mode control
 - 5-button device toolbar that toggles between Image Bot and Chat Bot
 - QR code overlay in device settings for the eBay store, YouTube channel, and GitHub repository
 - idle screensaver with selectable timeout, an AI gallery slideshow, and procedural Scope, Rain, Orbit, Pulse, and CRT animations
@@ -153,7 +153,9 @@ The settings screen uses a compact scrollable row layout:
 - **Provider** — Gemini, OpenAI, or Meta
 - **API key** — for the selected provider
 - **Model** — for the selected provider
-- **Chat model** — text model used by the Chatbot for the selected provider
+- **Chat provider** — Gemini, OpenAI, Meta, or DeepSeek (chat-only; DeepSeek is not an image provider)
+- **Chat model** — text model used by the Chatbot for the selected chat provider
+- **DeepSeek key** — DeepSeek API key for chat only (chat-only provider; separate from image providers)
 - **Personality** — image generation preset
 - **Chat persona** — conversational personality used by the Chatbot
 - **Screensaver** — Off, AI, Camera, Mixed, Scope, Rain, Orbit, Pulse, or CRT
@@ -286,6 +288,11 @@ Chat models:
 - **Gemini** — `gemini-3.5-flash-lite` (default), `gemini-4-hydrogen`
 - **OpenAI** — `gpt-6-luna` (default), `gpt-5.6-luna`
 - **Meta** — `muse-spark-1.3` (default), `muse-ember-1.1`
+- **DeepSeek** — `deepseek-flash` (default; DeepSeek-V4.1 Flash), `deepseek-v4-pro` (stronger reasoning/research-style answers)
+
+DeepSeek is **chat-only** and is not available as an image generation provider. Select **DeepSeek** as the Chat provider and enter the DeepSeek API key in the Chatbot page (or the **DeepSeek key** row in device Settings). DeepSeek has no separate research model ID in the current API; `deepseek-v4-pro` is the closest option for deeper reasoning.
+
+DeepSeek thinking mode is **off by default** for fast casual chat and can be changed from the WebUI Chatbot page between **Off**, **Low**, **High**, and **Max**. DeepSeek's off-peak hours are half price: peak is 01:00–04:00 and 06:00–10:00 UTC on weekdays (excluding Chinese public holidays); all other times are off-peak. DeepSeek context caching is automatic and uses the stable system prompt + conversation prefix; no extra cache setup is required.
 
 Chatbot features:
 
@@ -345,6 +352,8 @@ OpenAI video generation is not available yet.
 - `gpt-5.6-luna` — OpenAI GPT-5.6 Luna
 - `muse-spark-1.3` — Meta Muse Spark 1.3 (default Meta chat model)
 - `muse-ember-1.1` — Meta Muse Ember 1.1
+- `deepseek-flash` — DeepSeek Flash / V4.1 (default DeepSeek chat model)
+- `deepseek-v4-pro` — DeepSeek V4 Pro (reasoning/research-style answers)
 
 ### Included chatbot personalities
 
@@ -492,6 +501,6 @@ These are the next ideas being considered for later work:
 - The WebUI is meant for testing, administration, and image management while still keeping the device usable on its own.
 - Online Listings is browser-only; it uses the uploaded item image and the AI provider selected in DaliCam settings (Meta uses `muse-spark-1.3` for listing text).
 - Video generation is WebUI-only and uses the provider selected in DaliCam settings: Meta `muse-video-2.0` or Gemini `gemini-omni-1.2-flash`; it does not add controls to the device UI. OpenAI video generation is not available yet.
-- Chatbot is available on both the device and WebUI. It uses the provider, API key, and chat model selected in DaliCam settings, shares bounded conversation history, and automatically prunes the oldest chat history after 10 saved sessions or 1 GB of stored chat data.
+- Chatbot is available on both the device and WebUI. It uses the selected chat provider (Gemini, OpenAI, Meta, or DeepSeek), matching API key, and chat model, shares bounded conversation history, and automatically prunes the oldest chat history after 10 saved sessions or 1 GB of stored chat data. DeepSeek is chat-only and does not appear in the image provider selector.
 - The repository is MIT licensed.
 - "Good artists copy; great artists steal”

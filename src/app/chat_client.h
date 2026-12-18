@@ -26,11 +26,12 @@ struct ChatCompletionResult {
     std::string reply;
 };
 
-ChatCompletionResult send_chat_request(GenerationProvider provider,
+ChatCompletionResult send_chat_request(ChatProvider provider,
                                        std::string_view api_key,
                                        std::string_view model,
                                        std::string_view system_prompt,
                                        const std::vector<ChatTurn>& history,
-                                       const std::filesystem::path& temp_dir);
+                                       const std::filesystem::path& temp_dir,
+                                       std::string_view deepseek_thinking = "off");
 
 } // namespace app

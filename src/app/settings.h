@@ -18,6 +18,7 @@ namespace app {
 class Settings {
 public:
     std::string generation_provider = std::string(kDefaultGenerationProvider);
+    std::string chat_provider;
     std::string gemini_api_key;
     std::string gemini_model = std::string(kDefaultGeminiModel);
     std::string openai_api_key;
@@ -27,6 +28,9 @@ public:
     std::string gemini_chat_model = std::string(kDefaultGeminiChatModel);
     std::string openai_chat_model = std::string(kDefaultOpenAIChatModel);
     std::string meta_chat_model = std::string(kDefaultMetaChatModel);
+    std::string deepseek_api_key;
+    std::string deepseek_chat_model = std::string(kDefaultDeepSeekChatModel);
+    std::string deepseek_thinking = std::string(kDefaultDeepSeekThinking);
     std::string default_personality = "dali-dream";
     std::string custom_personality_prompt;
     std::uint32_t preview_refresh_interval_ms = 2000;
@@ -43,6 +47,8 @@ public:
     static bool is_supported_gemini_chat_model(std::string_view model);
     static bool is_supported_openai_chat_model(std::string_view model);
     static bool is_supported_meta_chat_model(std::string_view model);
+    static bool is_supported_deepseek_chat_model(std::string_view model);
+    static bool is_supported_deepseek_thinking(std::string_view mode);
     static GenerationProvider provider_from_setting(std::string_view provider);
     static std::string_view provider_to_setting(GenerationProvider provider);
     static bool is_custom_personality(std::string_view personality);

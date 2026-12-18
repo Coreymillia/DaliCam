@@ -250,6 +250,14 @@ bool Settings::is_supported_meta_chat_model(std::string_view model) {
     });
 }
 
+bool Settings::is_supported_deepseek_chat_model(std::string_view model) {
+    return app::is_supported_deepseek_chat_model(model);
+}
+
+bool Settings::is_supported_deepseek_thinking(std::string_view mode) {
+    return mode == "off" || mode == "low" || mode == "high" || mode == "max";
+}
+
 bool Settings::is_custom_personality(std::string_view personality) {
     return lowercase(trim(std::string(personality))) == "custom";
 }
@@ -325,6 +333,23 @@ bool Settings::load(const std::filesystem::path& path, std::string& error) {
             }
             else if (key == "chat_model") {
                 meta_chat_model = value;
+            }
+        }
+        else if (section == "deepseek") {
+            if (key == "api_key") {
+                deepseek_api_key = value;
+            }
+            else if (key == "chat_model") {
+                deepseek_chat_model = value;
+            }
+            else if (key == "thinking_mode") {
+                deepseek_thinking = lowercase(trim(value));
+            }
+        }
+        else if (section == "chat") {
+            if (key == "provider") {
+                const auto normalized = lowercase(trim(value));
+                chat_provider = (normalized.empty() || normalized == "same") ? std::string() : normalized;
             }
         }
         else if (section == "generation") {
@@ -403,6 +428,20 @@ bool Settings::load(const std::filesystem::path& path, std::string& error) {
     if (!is_supported_meta_chat_model(meta_chat_model)) {
         meta_chat_model = std::string(kDefaultMetaChatModel);
     }
+    if (!is_supported_deepseek_chat_model(deepseek_chat_model)) {
+        deepseek_chat_model = std::string(kDefaultDeepSeekChatModel);
+    }
+    if (!is_supported_deepseek_thinking(deepseek_thinking)) {
+        deepseek_thinking = std::string(kDefaultDeepSeekThinking);
+    }
+    if (!chat_provider.empty()) {
+        const auto normalized = std::string(chat_provider_to_string(chat_provider_from_string(chat_provider)));
+        // Preserve an explicit provider only when it is one of the supported values.
+        const bool valid = normalized == chat_provider &&
+                           (chat_provider == "gemini" || chat_provider == "openai" ||
+                            chat_provider == "meta" || chat_provider == "deepseek");
+        chat_provider = valid ? normalized : std::string();
+    }
 
     generation_provider = normalize_provider(generation_provider);
     default_personality = normalize_personality(default_personality);
@@ -444,6 +483,12 @@ bool Settings::save(const std::filesystem::path& path, std::string& error) const
     const std::string meta_chat_model_to_save = is_supported_meta_chat_model(meta_chat_model)
                                                     ? meta_chat_model
                                                     : std::string(kDefaultMetaChatModel);
+    const std::string deepseek_chat_model_to_save = is_supported_deepseek_chat_model(deepseek_chat_model)
+                                                        ? deepseek_chat_model
+                                                        : std::string(kDefaultDeepSeekChatModel);
+    const std::string deepseek_thinking_to_save = is_supported_deepseek_thinking(deepseek_thinking)
+                                                      ? deepseek_thinking
+                                                      : std::string(kDefaultDeepSeekThinking);
 
     std::ofstream output(path, std::ios::trunc);
     if (!output) {
@@ -465,6 +510,14 @@ bool Settings::save(const std::filesystem::path& path, std::string& error) const
     output << "api_key=" << meta_api_key << '\n';
     output << "model=" << meta_model_to_save << '\n';
     output << "chat_model=" << meta_chat_model_to_save << "\n\n";
+
+    output << "[deepseek]\n";
+    output << "api_key=" << deepseek_api_key << '\n';
+    output << "chat_model=" << deepseek_chat_model_to_save << '\n';
+    output << "thinking_mode=" << deepseek_thinking_to_save << "\n\n";
+
+    output << "[chat]\n";
+    output << "provider=" << chat_provider << "\n\n";
 
     output << "[generation]\n";
     output << "provider=" << normalize_provider(generation_provider) << '\n';

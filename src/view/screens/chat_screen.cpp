@@ -162,18 +162,24 @@ void ChatScreen::build_content(lv_obj_t* content) {
 }
 
 void ChatScreen::load_chat_context() {
-    const auto provider = app::Settings::provider_from_setting(settings_.generation_provider);
-    provider_name_ = std::string(app::provider_label(provider));
-    const auto& api_key = provider == app::GenerationProvider::OpenAI
+    const auto provider = app::effective_chat_provider(
+        settings_.chat_provider,
+        app::Settings::provider_from_setting(settings_.generation_provider));
+    provider_name_ = std::string(app::chat_provider_label(provider));
+    const auto& api_key = provider == app::ChatProvider::OpenAI
                               ? settings_.openai_api_key
-                              : (provider == app::GenerationProvider::Meta
+                              : (provider == app::ChatProvider::Meta
                                      ? settings_.meta_api_key
-                                     : settings_.gemini_api_key);
-    chat_model_ = provider == app::GenerationProvider::OpenAI
+                                     : (provider == app::ChatProvider::DeepSeek
+                                            ? settings_.deepseek_api_key
+                                            : settings_.gemini_api_key));
+    chat_model_ = provider == app::ChatProvider::OpenAI
                       ? settings_.openai_chat_model
-                      : (provider == app::GenerationProvider::Meta
+                      : (provider == app::ChatProvider::Meta
                              ? settings_.meta_chat_model
-                             : settings_.gemini_chat_model);
+                             : (provider == app::ChatProvider::DeepSeek
+                                    ? settings_.deepseek_chat_model
+                                    : settings_.gemini_chat_model));
     has_api_key_ = !api_key.empty();
 
     const auto chat_root = platform::chat::root_from_settings_path(paths_.settings_file());
@@ -438,35 +444,44 @@ void ChatScreen::begin_send() {
     std::reverse(history.begin(), history.end());
     history.push_back(app::ChatTurn{"user", message_text});
 
-    const auto provider = app::Settings::provider_from_setting(settings_.generation_provider);
-    const auto api_key = provider == app::GenerationProvider::OpenAI
+    const auto provider = app::effective_chat_provider(
+        settings_.chat_provider,
+        app::Settings::provider_from_setting(settings_.generation_provider));
+    const auto api_key = provider == app::ChatProvider::OpenAI
                              ? settings_.openai_api_key
-                             : (provider == app::GenerationProvider::Meta
+                             : (provider == app::ChatProvider::Meta
                                     ? settings_.meta_api_key
-                                    : settings_.gemini_api_key);
-    const auto model = provider == app::GenerationProvider::OpenAI
+                                    : (provider == app::ChatProvider::DeepSeek
+                                           ? settings_.deepseek_api_key
+                                           : settings_.gemini_api_key));
+    const auto model = provider == app::ChatProvider::OpenAI
                            ? settings_.openai_chat_model
-                           : (provider == app::GenerationProvider::Meta
+                           : (provider == app::ChatProvider::Meta
                                   ? settings_.meta_chat_model
-                                  : settings_.gemini_chat_model);
+                                  : (provider == app::ChatProvider::DeepSeek
+                                         ? settings_.deepseek_chat_model
+                                         : settings_.gemini_chat_model));
 
     auto state = std::make_shared<WorkerState>();
     worker_state_ = state;
     const auto system_prompt = personality_prompt_;
     const auto temp_dir = paths_.temp_dir();
+    const auto thinking = settings_.deepseek_thinking;
     std::thread([state,
                  provider,
                  api_key = std::string(api_key),
                  model = std::string(model),
                  system_prompt,
                  history = std::move(history),
-                 temp_dir]() {
+                 temp_dir,
+                 thinking]() {
         auto result = app::send_chat_request(provider,
                                              api_key,
                                              model,
                                              system_prompt,
                                              history,
-                                             temp_dir);
+                                             temp_dir,
+                                             thinking);
         std::lock_guard<std::mutex> lock(state->mutex);
         state->result = std::move(result);
         state->done = true;

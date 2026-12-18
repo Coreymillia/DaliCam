@@ -27,6 +27,8 @@ constexpr std::string_view kGeminiEndpointPrefix =
 constexpr std::string_view kGeminiEndpointSuffix = ":generateContent?key=";
 constexpr std::string_view kOpenAIResponsesEndpoint = "https://api.openai.com/v1/responses";
 constexpr std::string_view kMetaChatCompletionsEndpoint = "https://api.meta.ai/v1/chat/completions";
+constexpr std::string_view kDeepSeekChatCompletionsEndpoint = "https://api.deepseek.com/chat/completions";
+constexpr int kDeepSeekMaxTokens = 8192;
 
 std::string shell_quote(std::string_view value) {
     std::string quoted;
@@ -481,6 +483,51 @@ std::string build_meta_request(std::string_view model,
     return body;
 }
 
+std::string build_deepseek_request(std::string_view model,
+                                   std::string_view system_prompt,
+                                   const std::vector<ChatTurn>& history,
+                                   std::string_view thinking) {
+    std::string body;
+    body.append("{\n");
+    body.append("  \"model\": \"");
+    body.append(escape_json(model));
+    body.append("\",\n");
+    body.append("  \"messages\": [\n");
+    bool first = true;
+    if (!system_prompt.empty()) {
+        body.append("    {\"role\": \"system\", \"content\": \"");
+        body.append(escape_json(system_prompt));
+        body.append("\"}");
+        first = false;
+    }
+    for (const auto& turn : history) {
+        if (!first) {
+            body.append(",\n");
+        }
+        first = false;
+        body.append("    {\"role\": \"");
+        body.append(turn.role == "assistant" ? "assistant" : "user");
+        body.append("\", \"content\": \"");
+        body.append(escape_json(turn.content));
+        body.append("\"}");
+    }
+    body.append("\n  ],\n");
+    body.append("  \"max_tokens\": ");
+    body.append(std::to_string(kDeepSeekMaxTokens));
+    if (thinking.empty() || thinking == "off" || thinking == "disabled") {
+        body.append(",\n  \"thinking\": {\"type\": \"disabled\"}");
+    }
+    else {
+        body.append(",\n  \"thinking\": {\"type\": \"enabled\"}");
+        const auto effort = thinking == "max" ? "max" : (thinking == "high" ? "high" : "low");
+        body.append(",\n  \"reasoning_effort\": \"");
+        body.append(effort);
+        body.append("\"");
+    }
+    body.append("\n}\n");
+    return body;
+}
+
 bool run_curl(std::string_view provider_name,
               const std::string& command,
               const std::filesystem::path& response_path,
@@ -510,14 +557,15 @@ bool run_curl(std::string_view provider_name,
 
 } // namespace
 
-ChatCompletionResult send_chat_request(GenerationProvider provider,
+ChatCompletionResult send_chat_request(ChatProvider provider,
                                        std::string_view api_key,
                                        std::string_view model,
                                        std::string_view system_prompt,
                                        const std::vector<ChatTurn>& history,
-                                       const std::filesystem::path& temp_dir) {
+                                       const std::filesystem::path& temp_dir,
+                                       std::string_view deepseek_thinking) {
     ChatCompletionResult result;
-    const std::string provider_name(provider_label(provider));
+    const std::string provider_name(chat_provider_label(provider));
     if (api_key.empty()) {
         result.message = provider_name + " API key is empty.";
         return result;
@@ -544,7 +592,7 @@ ChatCompletionResult send_chat_request(GenerationProvider provider,
 
     std::string request_body;
     std::string command;
-    if (provider == GenerationProvider::Gemini) {
+    if (provider == ChatProvider::Gemini) {
         request_body = build_gemini_request(system_prompt, history);
         const auto url = std::string(kGeminiEndpointPrefix) + std::string(model) +
                          std::string(kGeminiEndpointSuffix) + std::string(api_key);
@@ -555,7 +603,7 @@ ChatCompletionResult send_chat_request(GenerationProvider provider,
         command += " " + shell_quote(url);
         command += " 2> " + shell_quote(error_path.string());
     }
-    else if (provider == GenerationProvider::OpenAI) {
+    else if (provider == ChatProvider::OpenAI) {
         request_body = build_openai_request(model, system_prompt, history);
         command = "curl --silent --show-error --max-time 180 ";
         command += "--header " + shell_quote("Content-Type: application/json");
@@ -565,7 +613,7 @@ ChatCompletionResult send_chat_request(GenerationProvider provider,
         command += " " + shell_quote(std::string(kOpenAIResponsesEndpoint));
         command += " 2> " + shell_quote(error_path.string());
     }
-    else {
+    else if (provider == ChatProvider::Meta) {
         request_body = build_meta_request(model, system_prompt, history);
         command = "curl --silent --show-error --max-time 180 ";
         command += "--header " + shell_quote("Content-Type: application/json");
@@ -573,6 +621,16 @@ ChatCompletionResult send_chat_request(GenerationProvider provider,
         command += " --data-binary @" + shell_quote(request_path.string());
         command += " --output " + shell_quote(response_path.string());
         command += " " + shell_quote(std::string(kMetaChatCompletionsEndpoint));
+        command += " 2> " + shell_quote(error_path.string());
+    }
+    else {
+        request_body = build_deepseek_request(model, system_prompt, history, deepseek_thinking);
+        command = "curl --silent --show-error --max-time 180 ";
+        command += "--header " + shell_quote("Content-Type: application/json");
+        command += " --header " + shell_quote(std::string("Authorization: Bearer ") + std::string(api_key));
+        command += " --data-binary @" + shell_quote(request_path.string());
+        command += " --output " + shell_quote(response_path.string());
+        command += " " + shell_quote(std::string(kDeepSeekChatCompletionsEndpoint));
         command += " 2> " + shell_quote(error_path.string());
     }
 
@@ -599,10 +657,10 @@ ChatCompletionResult send_chat_request(GenerationProvider provider,
     }
 
     std::string reply;
-    if (provider == GenerationProvider::Gemini) {
+    if (provider == ChatProvider::Gemini) {
         reply = extract_gemini_candidate_text(response);
     }
-    else if (provider == GenerationProvider::OpenAI) {
+    else if (provider == ChatProvider::OpenAI) {
         reply = extract_openai_output_text(response);
     }
     else {

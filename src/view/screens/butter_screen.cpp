@@ -36,6 +36,7 @@ constexpr std::string_view kGitHubRepoUrl =
 constexpr std::string_view kCustomPersonalityId = "custom";
 constexpr std::string_view kCustomPersonalityLabel = "Custom";
 constexpr std::string_view kProviderDropdownOptions = "Gemini\nOpenAI\nMeta";
+constexpr std::string_view kChatProviderDropdownOptions = "Gemini\nOpenAI\nMeta\nDeepSeek";
 constexpr std::string_view kCameraFilterOptions =
     "Original\nSolarize\nNeon Edge\nThermal\nComic\nGame Boy\nVHS\nGlitch\nNoir\nBloom";
 constexpr std::string_view kScreensaverModeOptions =
@@ -130,6 +131,7 @@ ButterScreen::ButterScreen(viewmodel::BaseViewModel& view_model,
       gemini_api_key_buffer_(settings.gemini_api_key),
       openai_api_key_buffer_(settings.openai_api_key),
       meta_api_key_buffer_(settings.meta_api_key),
+      deepseek_api_key_buffer_(settings.deepseek_api_key),
       selected_provider_index_(app::provider_from_string(settings.generation_provider) == app::GenerationProvider::OpenAI
                                    ? 1U
                                    : (app::provider_from_string(settings.generation_provider) == app::GenerationProvider::Meta ? 2U : 0U)),
@@ -138,11 +140,15 @@ ButterScreen::ButterScreen(viewmodel::BaseViewModel& view_model,
       selected_meta_model_index_(meta_model_index_for(settings.meta_model)),
       selected_gemini_chat_model_index_(gemini_chat_model_index_for(settings.gemini_chat_model)),
       selected_openai_chat_model_index_(openai_chat_model_index_for(settings.openai_chat_model)),
+      selected_chat_provider_index_(static_cast<std::size_t>(app::effective_chat_provider(
+          settings.chat_provider, app::Settings::provider_from_setting(settings.generation_provider)))),
       selected_meta_chat_model_index_(meta_chat_model_index_for(settings.meta_chat_model)),
+      selected_deepseek_chat_model_index_(deepseek_chat_model_index_for(settings.deepseek_chat_model)),
       selected_personality_index_(personality_index_for(settings.default_personality)),
       selected_camera_filter_index_(app::image_filter_index(app::image_filter_from_id(settings.camera_filter))),
       selected_screensaver_mode_index_(screensaver_mode_index_for(settings.screensaver_mode)),
-      selected_screensaver_timeout_index_(screensaver_timeout_index_for(settings.screensaver_idle_seconds)) {
+      selected_screensaver_timeout_index_(screensaver_timeout_index_for(settings.screensaver_idle_seconds)),
+      chat_provider_explicit_(!settings.chat_provider.empty()) {
     {
         std::string chat_error;
         const auto chat_root = platform::chat::root_from_settings_path(paths_.settings_file());
@@ -168,12 +174,17 @@ ButterScreen::ButterScreen(viewmodel::BaseViewModel& view_model,
         }
     }
     settings_.generation_provider = std::string(app::provider_to_string(selected_provider()));
+    if (chat_provider_explicit_) {
+        settings_.chat_provider = std::string(app::chat_provider_to_string(selected_chat_provider()));
+    }
     settings_.gemini_model = std::string(selected_gemini_model());
     settings_.openai_model = std::string(selected_openai_model());
     settings_.meta_model = std::string(selected_meta_model());
     settings_.gemini_chat_model = std::string(selected_gemini_chat_model());
     settings_.openai_chat_model = std::string(selected_openai_chat_model());
     settings_.meta_chat_model = std::string(selected_meta_chat_model());
+    settings_.deepseek_api_key = deepseek_api_key_buffer_;
+    settings_.deepseek_chat_model = std::string(selected_deepseek_chat_model());
     settings_.default_personality = std::string(selected_personality_id());
     settings_.camera_filter = std::string(app::image_filter_id(app::image_filter_from_index(selected_camera_filter_index_)));
     settings_.screensaver_mode = std::string(selected_screensaver_mode_id());
@@ -283,10 +294,24 @@ void ButterScreen::build_content(lv_obj_t* content) {
     style_control(model_dropdown_);
     lv_obj_add_event_cb(model_dropdown_, model_dropdown_changed_cb, LV_EVENT_VALUE_CHANGED, this);
 
+    chat_provider_row_ = make_row("Chat provider");
+    chat_provider_dropdown_ = lv_dropdown_create(chat_provider_row_);
+    style_control(chat_provider_dropdown_);
+    lv_dropdown_set_options(chat_provider_dropdown_, kChatProviderDropdownOptions.data());
+    lv_obj_add_event_cb(chat_provider_dropdown_, chat_provider_dropdown_changed_cb, LV_EVENT_VALUE_CHANGED, this);
+
     chat_model_row_ = make_row("Chat model");
     chat_model_dropdown_ = lv_dropdown_create(chat_model_row_);
     style_control(chat_model_dropdown_);
     lv_obj_add_event_cb(chat_model_dropdown_, chat_model_dropdown_changed_cb, LV_EVENT_VALUE_CHANGED, this);
+
+    deepseek_key_row_ = make_row("DeepSeek key");
+    deepseek_key_textarea_ = lv_textarea_create(deepseek_key_row_);
+    style_control(deepseek_key_textarea_);
+    lv_textarea_set_one_line(deepseek_key_textarea_, true);
+    lv_textarea_set_max_length(deepseek_key_textarea_, kMaxApiKeyLength);
+    lv_textarea_set_placeholder_text(deepseek_key_textarea_, "Paste DeepSeek key (chat only)");
+    lv_textarea_set_cursor_pos(deepseek_key_textarea_, LV_TEXTAREA_CURSOR_LAST);
 
     personality_row_ = make_row("Personality");
     personality_dropdown_ = lv_dropdown_create(personality_row_);
@@ -334,7 +359,9 @@ void ButterScreen::build_content(lv_obj_t* content) {
     refresh_provider_display();
     refresh_active_api_key_display();
     refresh_active_model_display();
+    refresh_chat_provider_display();
     refresh_active_chat_model_display();
+    refresh_deepseek_api_key_display();
     refresh_personality_display();
     refresh_chat_personality_display();
     refresh_camera_filter_display();
@@ -446,9 +473,14 @@ bool ButterScreen::handle_key(uint32_t key, bool long_pressed) {
             case FocusField::Model:
                 select_previous_model();
                 return true;
+            case FocusField::ChatProvider:
+                select_previous_chat_provider();
+                return true;
             case FocusField::ChatModel:
                 select_previous_chat_model();
                 return true;
+            case FocusField::DeepSeekKey:
+                return false;
             case FocusField::Personality:
                 select_previous_personality();
                 return true;
@@ -479,9 +511,14 @@ bool ButterScreen::handle_key(uint32_t key, bool long_pressed) {
             case FocusField::Model:
                 select_next_model();
                 return true;
+            case FocusField::ChatProvider:
+                select_next_chat_provider();
+                return true;
             case FocusField::ChatModel:
                 select_next_chat_model();
                 return true;
+            case FocusField::DeepSeekKey:
+                return false;
             case FocusField::Personality:
                 select_next_personality();
                 return true;
@@ -522,6 +559,15 @@ bool ButterScreen::handle_key(uint32_t key, bool long_pressed) {
                 refresh_status_display();
             }
         }
+        else if (focus_ == FocusField::DeepSeekKey) {
+            if (!deepseek_api_key_buffer_.empty()) {
+                deepseek_api_key_buffer_.pop_back();
+                dirty_ = true;
+                action_status_.clear();
+                refresh_deepseek_api_key_display();
+                refresh_status_display();
+            }
+        }
         return true;
     }
 
@@ -529,16 +575,21 @@ bool ButterScreen::handle_key(uint32_t key, bool long_pressed) {
         return false;
     }
 
-    if (focus_ != FocusField::ApiKey) {
+    if (focus_ != FocusField::ApiKey && focus_ != FocusField::DeepSeekKey) {
         return false;
     }
 
-    auto& buffer = active_api_key_buffer();
+    auto& buffer = focus_ == FocusField::DeepSeekKey ? deepseek_api_key_buffer_ : active_api_key_buffer();
     if (buffer.size() < kMaxApiKeyLength) {
         buffer.push_back(static_cast<char>(key));
         dirty_ = true;
         action_status_.clear();
-        refresh_active_api_key_display();
+        if (focus_ == FocusField::DeepSeekKey) {
+            refresh_deepseek_api_key_display();
+        }
+        else {
+            refresh_active_api_key_display();
+        }
         refresh_status_display();
     }
     return true;
@@ -587,23 +638,44 @@ void ButterScreen::refresh_active_model_display() {
     lv_dropdown_set_selected(model_dropdown_, static_cast<uint16_t>(selected_index));
 }
 
+void ButterScreen::refresh_chat_provider_display() {
+    if (!chat_provider_dropdown_) {
+        return;
+    }
+    lv_dropdown_set_selected(chat_provider_dropdown_,
+                             static_cast<uint16_t>(selected_chat_provider_index_));
+}
+
+void ButterScreen::refresh_deepseek_api_key_display() {
+    if (!deepseek_key_textarea_) {
+        return;
+    }
+    lv_textarea_set_text(deepseek_key_textarea_, deepseek_api_key_buffer_.c_str());
+    lv_textarea_set_cursor_pos(deepseek_key_textarea_, LV_TEXTAREA_CURSOR_LAST);
+}
+
 void ButterScreen::refresh_active_chat_model_display() {
     if (!chat_model_dropdown_) {
         return;
     }
-    const auto provider = selected_provider();
+    const auto provider = selected_chat_provider();
     const std::string options =
-        provider == app::GenerationProvider::OpenAI
+        provider == app::ChatProvider::OpenAI
             ? model_dropdown_options(app::kOpenAIChatModelOptions)
-            : (provider == app::GenerationProvider::Meta
+            : (provider == app::ChatProvider::Meta
                    ? model_dropdown_options(app::kMetaChatModelOptions)
-                   : model_dropdown_options(app::kGeminiChatModelOptions));
+                   : (provider == app::ChatProvider::DeepSeek
+                          ? model_dropdown_options(app::kDeepSeekChatModelOptions)
+                          : model_dropdown_options(app::kGeminiChatModelOptions)));
     lv_dropdown_set_options(chat_model_dropdown_, options.c_str());
     const std::size_t selected_index =
-        provider == app::GenerationProvider::OpenAI
+        provider == app::ChatProvider::OpenAI
             ? selected_openai_chat_model_index_
-            : (provider == app::GenerationProvider::Meta ? selected_meta_chat_model_index_
-                                                         : selected_gemini_chat_model_index_);
+            : (provider == app::ChatProvider::Meta
+                   ? selected_meta_chat_model_index_
+                   : (provider == app::ChatProvider::DeepSeek
+                          ? selected_deepseek_chat_model_index_
+                          : selected_gemini_chat_model_index_));
     lv_dropdown_set_selected(chat_model_dropdown_, static_cast<uint16_t>(selected_index));
 }
 
@@ -679,7 +751,9 @@ void ButterScreen::refresh_focus_display() {
     set_row_style(provider_row_, focus_ == FocusField::Provider);
     set_row_style(api_key_row_, focus_ == FocusField::ApiKey);
     set_row_style(model_row_, focus_ == FocusField::Model);
+    set_row_style(chat_provider_row_, focus_ == FocusField::ChatProvider);
     set_row_style(chat_model_row_, focus_ == FocusField::ChatModel);
+    set_row_style(deepseek_key_row_, focus_ == FocusField::DeepSeekKey);
     set_row_style(personality_row_, focus_ == FocusField::Personality);
     set_row_style(chat_personality_row_, focus_ == FocusField::ChatPersonality);
     set_row_style(camera_filter_row_, focus_ == FocusField::CameraFilter);
@@ -702,9 +776,17 @@ void ButterScreen::refresh_focus_display() {
             focus_row = model_row_;
             focus_widget = model_dropdown_;
             break;
+        case FocusField::ChatProvider:
+            focus_row = chat_provider_row_;
+            focus_widget = chat_provider_dropdown_;
+            break;
         case FocusField::ChatModel:
             focus_row = chat_model_row_;
             focus_widget = chat_model_dropdown_;
+            break;
+        case FocusField::DeepSeekKey:
+            focus_row = deepseek_key_row_;
+            focus_widget = deepseek_key_textarea_;
             break;
         case FocusField::Personality:
             focus_row = personality_row_;
@@ -731,11 +813,13 @@ void ButterScreen::refresh_focus_display() {
             break;
     }
 
-    const std::array<lv_obj_t*, 9> widgets = {
+    const std::array<lv_obj_t*, 11> widgets = {
         provider_dropdown_,
         api_key_textarea_,
         model_dropdown_,
+        chat_provider_dropdown_,
         chat_model_dropdown_,
+        deepseek_key_textarea_,
         personality_dropdown_,
         chat_personality_dropdown_,
         camera_filter_dropdown_,
@@ -772,11 +856,17 @@ void ButterScreen::focus_previous() {
         case FocusField::Model:
             set_focus(FocusField::ApiKey);
             break;
-        case FocusField::ChatModel:
+        case FocusField::ChatProvider:
             set_focus(FocusField::Model);
             break;
-        case FocusField::Personality:
+        case FocusField::ChatModel:
+            set_focus(FocusField::ChatProvider);
+            break;
+        case FocusField::DeepSeekKey:
             set_focus(FocusField::ChatModel);
+            break;
+        case FocusField::Personality:
+            set_focus(FocusField::DeepSeekKey);
             break;
         case FocusField::ChatPersonality:
             set_focus(FocusField::Personality);
@@ -805,9 +895,15 @@ void ButterScreen::focus_next() {
             set_focus(FocusField::Model);
             break;
         case FocusField::Model:
+            set_focus(FocusField::ChatProvider);
+            break;
+        case FocusField::ChatProvider:
             set_focus(FocusField::ChatModel);
             break;
         case FocusField::ChatModel:
+            set_focus(FocusField::DeepSeekKey);
+            break;
+        case FocusField::DeepSeekKey:
             set_focus(FocusField::Personality);
             break;
         case FocusField::Personality:
@@ -846,6 +942,12 @@ void ButterScreen::select_provider_by_index(std::size_t index) {
 
     selected_provider_index_ = index;
     settings_.generation_provider = std::string(app::provider_to_string(selected_provider()));
+    if (!chat_provider_explicit_) {
+        selected_chat_provider_index_ = static_cast<std::size_t>(
+            app::chat_provider_from_generation(selected_provider()));
+        refresh_chat_provider_display();
+        refresh_active_chat_model_display();
+    }
     dirty_ = true;
     action_status_.clear();
     refresh_provider_display();
@@ -927,17 +1029,58 @@ void ButterScreen::select_model_by_index(std::size_t index) {
     refresh_status_display();
 }
 
+void ButterScreen::select_previous_chat_provider() {
+    selected_chat_provider_index_ = (selected_chat_provider_index_ + 3U) % 4U;
+    chat_provider_explicit_ = true;
+    settings_.chat_provider = std::string(app::chat_provider_to_string(selected_chat_provider()));
+    dirty_ = true;
+    action_status_.clear();
+    refresh_chat_provider_display();
+    refresh_active_chat_model_display();
+    refresh_status_display();
+}
+
+void ButterScreen::select_next_chat_provider() {
+    selected_chat_provider_index_ = (selected_chat_provider_index_ + 1U) % 4U;
+    chat_provider_explicit_ = true;
+    settings_.chat_provider = std::string(app::chat_provider_to_string(selected_chat_provider()));
+    dirty_ = true;
+    action_status_.clear();
+    refresh_chat_provider_display();
+    refresh_active_chat_model_display();
+    refresh_status_display();
+}
+
+void ButterScreen::select_chat_provider_by_index(std::size_t index) {
+    if (index >= 4) {
+        return;
+    }
+    selected_chat_provider_index_ = index;
+    chat_provider_explicit_ = true;
+    settings_.chat_provider = std::string(app::chat_provider_to_string(selected_chat_provider()));
+    dirty_ = true;
+    action_status_.clear();
+    refresh_chat_provider_display();
+    refresh_active_chat_model_display();
+    refresh_status_display();
+}
+
 void ButterScreen::select_previous_chat_model() {
-    const auto provider = selected_provider();
-    if (provider == app::GenerationProvider::OpenAI) {
+    const auto provider = selected_chat_provider();
+    if (provider == app::ChatProvider::OpenAI) {
         selected_openai_chat_model_index_ = (selected_openai_chat_model_index_ + app::kOpenAIChatModelOptions.size() - 1U) %
                                             app::kOpenAIChatModelOptions.size();
         settings_.openai_chat_model = std::string(selected_openai_chat_model());
     }
-    else if (provider == app::GenerationProvider::Meta) {
+    else if (provider == app::ChatProvider::Meta) {
         selected_meta_chat_model_index_ = (selected_meta_chat_model_index_ + app::kMetaChatModelOptions.size() - 1U) %
                                           app::kMetaChatModelOptions.size();
         settings_.meta_chat_model = std::string(selected_meta_chat_model());
+    }
+    else if (provider == app::ChatProvider::DeepSeek) {
+        selected_deepseek_chat_model_index_ = (selected_deepseek_chat_model_index_ + app::kDeepSeekChatModelOptions.size() - 1U) %
+                                              app::kDeepSeekChatModelOptions.size();
+        settings_.deepseek_chat_model = std::string(selected_deepseek_chat_model());
     }
     else {
         selected_gemini_chat_model_index_ = (selected_gemini_chat_model_index_ + app::kGeminiChatModelOptions.size() - 1U) %
@@ -951,14 +1094,18 @@ void ButterScreen::select_previous_chat_model() {
 }
 
 void ButterScreen::select_next_chat_model() {
-    const auto provider = selected_provider();
-    if (provider == app::GenerationProvider::OpenAI) {
+    const auto provider = selected_chat_provider();
+    if (provider == app::ChatProvider::OpenAI) {
         selected_openai_chat_model_index_ = (selected_openai_chat_model_index_ + 1U) % app::kOpenAIChatModelOptions.size();
         settings_.openai_chat_model = std::string(selected_openai_chat_model());
     }
-    else if (provider == app::GenerationProvider::Meta) {
+    else if (provider == app::ChatProvider::Meta) {
         selected_meta_chat_model_index_ = (selected_meta_chat_model_index_ + 1U) % app::kMetaChatModelOptions.size();
         settings_.meta_chat_model = std::string(selected_meta_chat_model());
+    }
+    else if (provider == app::ChatProvider::DeepSeek) {
+        selected_deepseek_chat_model_index_ = (selected_deepseek_chat_model_index_ + 1U) % app::kDeepSeekChatModelOptions.size();
+        settings_.deepseek_chat_model = std::string(selected_deepseek_chat_model());
     }
     else {
         selected_gemini_chat_model_index_ = (selected_gemini_chat_model_index_ + 1U) % app::kGeminiChatModelOptions.size();
@@ -971,20 +1118,27 @@ void ButterScreen::select_next_chat_model() {
 }
 
 void ButterScreen::select_chat_model_by_index(std::size_t index) {
-    const auto provider = selected_provider();
-    if (provider == app::GenerationProvider::OpenAI) {
+    const auto provider = selected_chat_provider();
+    if (provider == app::ChatProvider::OpenAI) {
         if (index >= app::kOpenAIChatModelOptions.size()) {
             return;
         }
         selected_openai_chat_model_index_ = index;
         settings_.openai_chat_model = std::string(selected_openai_chat_model());
     }
-    else if (provider == app::GenerationProvider::Meta) {
+    else if (provider == app::ChatProvider::Meta) {
         if (index >= app::kMetaChatModelOptions.size()) {
             return;
         }
         selected_meta_chat_model_index_ = index;
         settings_.meta_chat_model = std::string(selected_meta_chat_model());
+    }
+    else if (provider == app::ChatProvider::DeepSeek) {
+        if (index >= app::kDeepSeekChatModelOptions.size()) {
+            return;
+        }
+        selected_deepseek_chat_model_index_ = index;
+        settings_.deepseek_chat_model = std::string(selected_deepseek_chat_model());
     }
     else {
         if (index >= app::kGeminiChatModelOptions.size()) {
@@ -1234,6 +1388,9 @@ bool ButterScreen::qr_overlay_visible() const {
 
 bool ButterScreen::save_settings() {
     settings_.generation_provider = std::string(app::provider_to_string(selected_provider()));
+    settings_.chat_provider = chat_provider_explicit_
+                                  ? std::string(app::chat_provider_to_string(selected_chat_provider()))
+                                  : std::string();
     settings_.gemini_api_key = gemini_api_key_buffer_;
     settings_.gemini_model = std::string(selected_gemini_model());
     settings_.openai_api_key = openai_api_key_buffer_;
@@ -1243,6 +1400,8 @@ bool ButterScreen::save_settings() {
     settings_.gemini_chat_model = std::string(selected_gemini_chat_model());
     settings_.openai_chat_model = std::string(selected_openai_chat_model());
     settings_.meta_chat_model = std::string(selected_meta_chat_model());
+    settings_.deepseek_api_key = deepseek_api_key_buffer_;
+    settings_.deepseek_chat_model = std::string(selected_deepseek_chat_model());
     settings_.default_personality = std::string(selected_personality_id());
     settings_.camera_filter = std::string(app::image_filter_id(
         app::image_filter_from_index(selected_camera_filter_index_)));
@@ -1362,6 +1521,17 @@ std::size_t ButterScreen::meta_chat_model_index_for(std::string_view model) {
     return static_cast<std::size_t>(std::distance(models.begin(), it));
 }
 
+std::size_t ButterScreen::deepseek_chat_model_index_for(std::string_view model) {
+    const auto& models = app::kDeepSeekChatModelOptions;
+    const auto it = std::find_if(models.begin(), models.end(), [&](const auto& option) {
+        return option.id == model;
+    });
+    if (it == models.end()) {
+        return 0;
+    }
+    return static_cast<std::size_t>(std::distance(models.begin(), it));
+}
+
 std::size_t ButterScreen::personality_index_for(std::string_view personality_id) {
     const auto& presets = app::prompt_presets();
     if (app::Settings::is_custom_personality(personality_id)) {
@@ -1424,6 +1594,23 @@ std::string_view ButterScreen::selected_meta_chat_model() const {
     return models[selected_meta_chat_model_index_].id;
 }
 
+std::string_view ButterScreen::selected_deepseek_chat_model() const {
+    const auto& models = app::kDeepSeekChatModelOptions;
+    if (selected_deepseek_chat_model_index_ >= models.size()) {
+        return app::kDefaultDeepSeekChatModel;
+    }
+    return models[selected_deepseek_chat_model_index_].id;
+}
+
+app::ChatProvider ButterScreen::selected_chat_provider() const {
+    switch (selected_chat_provider_index_) {
+        case 1: return app::ChatProvider::OpenAI;
+        case 2: return app::ChatProvider::Meta;
+        case 3: return app::ChatProvider::DeepSeek;
+        default: return app::ChatProvider::Gemini;
+    }
+}
+
 std::string_view ButterScreen::selected_personality_id() const {
     const auto& presets = app::prompt_presets();
     if (selected_personality_index_ >= presets.size()) {
@@ -1460,6 +1647,16 @@ void ButterScreen::model_dropdown_changed_cb(lv_event_t* event) {
     const auto selected = lv_dropdown_get_selected(screen->model_dropdown_);
     screen->set_focus(FocusField::Model);
     screen->select_model_by_index(selected);
+}
+
+void ButterScreen::chat_provider_dropdown_changed_cb(lv_event_t* event) {
+    auto* screen = static_cast<ButterScreen*>(lv_event_get_user_data(event));
+    if (!screen || !screen->chat_provider_dropdown_) {
+        return;
+    }
+    const auto selected = lv_dropdown_get_selected(screen->chat_provider_dropdown_);
+    screen->set_focus(FocusField::ChatProvider);
+    screen->select_chat_provider_by_index(selected);
 }
 
 void ButterScreen::chat_model_dropdown_changed_cb(lv_event_t* event) {

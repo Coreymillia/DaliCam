@@ -17,6 +17,13 @@ enum class GenerationProvider {
     Meta,
 };
 
+enum class ChatProvider {
+    Gemini,
+    OpenAI,
+    Meta,
+    DeepSeek,
+};
+
 struct ModelOption {
     std::string_view id;
     std::string_view label;
@@ -29,6 +36,8 @@ inline constexpr std::string_view kMetaListingModel = "muse-spark-1.3";
 inline constexpr std::string_view kDefaultGeminiChatModel = "gemini-3.5-flash-lite";
 inline constexpr std::string_view kDefaultOpenAIChatModel = "gpt-6-luna";
 inline constexpr std::string_view kDefaultMetaChatModel = "muse-spark-1.3";
+inline constexpr std::string_view kDefaultDeepSeekChatModel = "deepseek-flash";
+inline constexpr std::string_view kDefaultDeepSeekThinking = "off";
 inline constexpr std::string_view kMetaVideoModel = "muse-video-2.0";
 inline constexpr double kMetaVideoPricePerSecond = 0.08;
 inline constexpr std::string_view kGeminiVideoModel = "gemini-omni-1.2-flash";
@@ -73,6 +82,18 @@ inline constexpr std::array<ModelOption, 2> kMetaChatModelOptions = {{
     {"muse-ember-1.1", "Muse Ember 1.1"},
 }};
 
+inline constexpr std::array<ModelOption, 2> kDeepSeekChatModelOptions = {{
+    {"deepseek-flash", "DeepSeek Flash (V4.1)"},
+    {"deepseek-v4-pro", "DeepSeek V4 Pro"},
+}};
+
+inline constexpr std::array<ModelOption, 4> kChatProviderOptions = {{
+    {"gemini", "Gemini"},
+    {"openai", "OpenAI"},
+    {"meta", "Meta"},
+    {"deepseek", "DeepSeek"},
+}};
+
 inline constexpr std::string_view provider_to_string(GenerationProvider provider) {
     switch (provider) {
         case GenerationProvider::Gemini:
@@ -105,6 +126,60 @@ inline constexpr std::string_view provider_label(GenerationProvider provider) {
             return "Meta";
     }
     return "Gemini";
+}
+
+inline constexpr std::string_view chat_provider_to_string(ChatProvider provider) {
+    switch (provider) {
+        case ChatProvider::Gemini: return "gemini";
+        case ChatProvider::OpenAI: return "openai";
+        case ChatProvider::Meta: return "meta";
+        case ChatProvider::DeepSeek: return "deepseek";
+    }
+    return "gemini";
+}
+
+inline constexpr ChatProvider chat_provider_from_string(std::string_view provider) {
+    if (provider == "openai") {
+        return ChatProvider::OpenAI;
+    }
+    if (provider == "meta") {
+        return ChatProvider::Meta;
+    }
+    if (provider == "deepseek") {
+        return ChatProvider::DeepSeek;
+    }
+    return ChatProvider::Gemini;
+}
+
+inline constexpr std::string_view chat_provider_label(ChatProvider provider) {
+    switch (provider) {
+        case ChatProvider::Gemini: return "Gemini";
+        case ChatProvider::OpenAI: return "OpenAI";
+        case ChatProvider::Meta: return "Meta";
+        case ChatProvider::DeepSeek: return "DeepSeek";
+    }
+    return "Gemini";
+}
+
+inline constexpr ChatProvider chat_provider_from_generation(GenerationProvider provider) {
+    switch (provider) {
+        case GenerationProvider::Gemini: return ChatProvider::Gemini;
+        case GenerationProvider::OpenAI: return ChatProvider::OpenAI;
+        case GenerationProvider::Meta: return ChatProvider::Meta;
+    }
+    return ChatProvider::Gemini;
+}
+
+inline constexpr ChatProvider effective_chat_provider(std::string_view chat_provider_setting,
+                                                      GenerationProvider image_provider) {
+    if (chat_provider_setting.empty()) {
+        return chat_provider_from_generation(image_provider);
+    }
+    return chat_provider_from_string(chat_provider_setting);
+}
+
+inline constexpr const std::array<ModelOption, 2>& supported_deepseek_chat_models() {
+    return kDeepSeekChatModelOptions;
 }
 
 inline constexpr const std::array<ModelOption, 3>& supported_gemini_models() {
@@ -158,6 +233,29 @@ inline constexpr const ModelOption* find_chat_model_option(GenerationProvider pr
 
 inline constexpr bool is_supported_chat_model(GenerationProvider provider, std::string_view model) {
     return find_chat_model_option(provider, model) != nullptr;
+}
+
+inline constexpr const ModelOption* find_deepseek_chat_model_option(std::string_view model) {
+    for (const auto& option : kDeepSeekChatModelOptions) {
+        if (option.id == model) {
+            return &option;
+        }
+    }
+    return nullptr;
+}
+
+inline constexpr bool is_supported_deepseek_chat_model(std::string_view model) {
+    return find_deepseek_chat_model_option(model) != nullptr;
+}
+
+inline constexpr std::string_view default_chat_model_for(ChatProvider provider) {
+    switch (provider) {
+        case ChatProvider::Gemini: return kDefaultGeminiChatModel;
+        case ChatProvider::OpenAI: return kDefaultOpenAIChatModel;
+        case ChatProvider::Meta: return kDefaultMetaChatModel;
+        case ChatProvider::DeepSeek: return kDefaultDeepSeekChatModel;
+    }
+    return kDefaultGeminiChatModel;
 }
 
 inline constexpr std::string_view default_chat_model_for(GenerationProvider provider) {
