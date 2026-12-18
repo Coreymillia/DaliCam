@@ -3856,6 +3856,8 @@ std::string ImageViewerServer::build_settings_page(const app::Settings& settings
          << ".generate-status{min-height:1.2em;color:#9fd3ff;}"
          << ".side-column{display:grid;gap:14px;}"
          << ".section-title{display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin-bottom:10px;}"
+         << "details summary{cursor:pointer;font-weight:600;color:#ddd;}"
+         << "details[open] summary{margin-bottom:10px;}"
          << "</style></head><body>"
          << "<header><div><h1>DaliCam Home</h1><div class=\"small\">Latest photo, uploads, and settings for the main app.</div></div>"
          << "<div class=\"actions\" style=\"margin-top:0\"><a class=\"button\" href=\"/chatbot\">Chatbot</a><a class=\"button\" href=\"/videos\">Video Editor</a><a class=\"button\" href=\"/video-gallery\">Video Gallery</a><a class=\"button\" href=\"/listings\">Online Listings</a></div></header>"
@@ -3865,13 +3867,18 @@ std::string ImageViewerServer::build_settings_page(const app::Settings& settings
         html << *message;
     }
 
+    const bool webui_default_password =
+        load_webui_credentials(webui_credentials_path(settings_path_)).hash.empty();
     html << "<div class=\"card\"><div class=\"section-title\"><strong>WebUI access</strong>"
-         << "<span class=\"small\">Password protects the browser UI</span></div>";
-    if (load_webui_credentials(webui_credentials_path(settings_path_)).hash.empty()) {
+         << "<form method=\"post\" action=\"/logout\" style=\"margin:0\">"
+         << "<button type=\"submit\" class=\"danger\" style=\"padding:6px 10px\">Log out</button></form></div>";
+    if (webui_default_password) {
         html << "<div class=\"message error\" style=\"margin-bottom:10px\">The WebUI is using the default password "
              << "(<code>dali</code>). Change it below.</div>";
     }
-    html << "<form method=\"post\" action=\"/password\">"
+    html << "<details id=\"webui-access\"" << (webui_default_password ? " open" : "") << ">"
+         << "<summary>Change WebUI password</summary>"
+         << "<form method=\"post\" action=\"/password\">"
          << "<div class=\"row\"><div><label for=\"current_password\">Current password</label>"
          << "<input id=\"current_password\" name=\"current_password\" type=\"password\" autocomplete=\"current-password\" required></div>"
          << "<div><label for=\"new_password\">New password</label>"
@@ -3879,9 +3886,7 @@ std::string ImageViewerServer::build_settings_page(const app::Settings& settings
          << "<div style=\"margin-top:10px\"><label for=\"confirm_password\">Confirm new password</label>"
          << "<input id=\"confirm_password\" name=\"confirm_password\" type=\"password\" autocomplete=\"new-password\" required></div>"
          << "<div class=\"actions\" style=\"margin-top:10px\"><button type=\"submit\">Change WebUI password</button></div>"
-         << "</form>"
-         << "<form method=\"post\" action=\"/logout\" style=\"margin-top:10px\">"
-         << "<button type=\"submit\" class=\"danger\">Log out</button></form>"
+         << "</form></details>"
          << "</div>";
 
     html << "<div class=\"grid\">";
