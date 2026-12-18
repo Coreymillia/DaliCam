@@ -22,6 +22,7 @@
 #include "base_viewmodel.h"
 #include "theme.h"
 #include "toast.h"
+#include "voice_client.h"
 
 #include <cstdlib>
 #include <filesystem>
@@ -143,6 +144,13 @@ private:
             return true;
         }
         screensaver_.notify_activity();
+
+        if (key == platform::kKeyVolumeUp || key == platform::kKeyVolumeDown) {
+            if (!long_pressed) {
+                (void) adjust_system_volume(key == platform::kKeyVolumeUp ? 1 : -1);
+            }
+            return true;
+        }
 
         if (key == platform::kKeyHelp) {
             if (!long_pressed) {

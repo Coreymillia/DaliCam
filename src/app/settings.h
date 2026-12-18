@@ -40,6 +40,8 @@ public:
     bool allow_text_only_generation = true;
     bool save_source_images = true;
     bool save_generated_images = true;
+    bool voice_mode_enabled = false;
+    std::string voice_name = "auto";
 
     static bool is_supported_gemini_model(std::string_view model);
     static bool is_supported_openai_model(std::string_view model);
@@ -49,6 +51,7 @@ public:
     static bool is_supported_meta_chat_model(std::string_view model);
     static bool is_supported_deepseek_chat_model(std::string_view model);
     static bool is_supported_deepseek_thinking(std::string_view mode);
+    static bool is_supported_voice(std::string_view voice);
     static GenerationProvider provider_from_setting(std::string_view provider);
     static std::string_view provider_to_setting(GenerationProvider provider);
     static bool is_custom_personality(std::string_view personality);

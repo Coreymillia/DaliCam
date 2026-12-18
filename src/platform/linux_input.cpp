@@ -292,6 +292,10 @@ uint32_t map_evdev_key(uint16_t code, bool shift_active) {
             return kKeyPrintScreen;
         case KEY_HELP:
             return kKeyHelp;
+        case KEY_VOLUMEDOWN:
+            return kKeyVolumeDown;
+        case KEY_VOLUMEUP:
+            return kKeyVolumeUp;
         default:
             return 0;
     }
@@ -311,7 +315,8 @@ bool has_nav_keys(int fd) {
     return has_key(KEY_ESC) || has_key(KEY_LEFT) || has_key(KEY_RIGHT) || has_key(KEY_UP) ||
            has_key(KEY_DOWN) || has_key(KEY_BACKSPACE) || has_key(KEY_DELETE) ||
            has_key(KEY_ENTER) || has_key(KEY_KPENTER) || has_key(KEY_SPACE) ||
-           has_key(KEY_SYSRQ) || has_key(KEY_HELP) || has_key_in_range(key_bits, KEY_A, KEY_Z) ||
+           has_key(KEY_SYSRQ) || has_key(KEY_HELP) || has_key(KEY_VOLUMEUP) ||
+           has_key(KEY_VOLUMEDOWN) || has_key_in_range(key_bits, KEY_A, KEY_Z) ||
            has_key_in_range(key_bits, KEY_0, KEY_9);
 }
 
@@ -534,6 +539,10 @@ const char* describe_key(uint32_t key) {
             return "PrintScreen";
         case kKeyHelp:
             return "Help";
+        case kKeyVolumeDown:
+            return "VolumeDown";
+        case kKeyVolumeUp:
+            return "VolumeUp";
         default:
             break;
     }

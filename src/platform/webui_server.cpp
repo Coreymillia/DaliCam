@@ -1271,6 +1271,37 @@ bool ImageViewerServer::handle_client(int client_fd) const {
         return send_text(client_fd, 200, "OK", "application/json", build_chat_state_json());
     }
 
+    if (request.method == "POST" && path == "/api/chat/voice-settings") {
+        const auto fields = parse_urlencoded_form(request.body);
+        const auto field = [&](std::string_view name) -> std::string {
+            const auto it = fields.find(std::string(name));
+            return it == fields.end() ? std::string() : it->second;
+        };
+        auto settings = load_settings_snapshot();
+        const auto enabled = lowercase(trim(field("enabled")));
+        if (!enabled.empty()) {
+            if (enabled != "yes" && enabled != "no" && enabled != "on" && enabled != "off") {
+                return send_text(client_fd, 400, "Bad Request", "application/json",
+                                 json_error_body("Unsupported voice mode value."));
+            }
+            settings.voice_mode_enabled = enabled == "yes" || enabled == "on";
+        }
+        const auto voice = trim(field("voice"));
+        if (!voice.empty()) {
+            if (!app::Settings::is_supported_voice(voice)) {
+                return send_text(client_fd, 400, "Bad Request", "application/json",
+                                 json_error_body("Unsupported Gemini voice."));
+            }
+            settings.voice_name = voice;
+        }
+        std::string save_error;
+        if (!settings.save(settings_path_, save_error)) {
+            return send_text(client_fd, 500, "Internal Server Error", "application/json",
+                             json_error_body(save_error));
+        }
+        return send_text(client_fd, 200, "OK", "application/json", build_chat_state_json());
+    }
+
     if (request.method == "POST" && path == "/api/chat/model") {
         const auto fields = parse_urlencoded_form(request.body);
         const auto field = [&](std::string_view name) -> std::string {
@@ -2849,6 +2880,16 @@ std::string ImageViewerServer::build_chat_state_json() const {
         out << "{\"id\":\"" << json_escape(chat_models[index].id) << "\""
             << ",\"label\":\"" << json_escape(chat_models[index].label) << "\"}";
     }
+    out << "],\"voiceModeEnabled\":" << (settings.voice_mode_enabled ? "true" : "false")
+        << ",\"voiceName\":\"" << json_escape(settings.voice_name) << "\""
+        << ",\"personalityVoice\":\""
+        << json_escape(std::string(app::default_voice_for_personality(selected_personality_id))) << "\""
+        << ",\"voiceOptions\":[";
+    out << "{\"id\":\"auto\",\"tone\":\"Personality default\"}";
+    for (std::size_t index = 0; index < app::kVoiceOptions.size(); ++index) {
+        out << ",{\"id\":\"" << json_escape(app::kVoiceOptions[index].id) << "\""
+            << ",\"tone\":\"" << json_escape(app::kVoiceOptions[index].tone) << "\"}";
+    }
     out << "],\"personalities\":[";
     for (std::size_t index = 0; index < personalities.size(); ++index) {
         if (index > 0) {
@@ -2974,6 +3015,17 @@ summary .small{font-weight:400;}
     <div class="small">DeepSeek off-peak hours are half price: peak is 01:00–04:00 and 06:00–10:00 UTC on weekdays (excluding Chinese public holidays); all other times are off-peak. DeepSeek context caching is automatic and reuses the stable system prompt + conversation prefix.</div>
     <div id="deepseekStatus" class="status"></div>
   </details>
+  <details id="voicePanel" class="editor">
+    <summary>Device voice settings <span id="voiceState" class="small"></span></summary>
+    <div class="field"><label for="voiceModeSelect">Voice mode (device)</label><select id="voiceModeSelect">
+      <option value="no">Off</option>
+      <option value="yes">On</option>
+    </select></div>
+    <div class="field"><label for="voiceSelect">Gemini voice</label><select id="voiceSelect"></select></div>
+    <div class="actions"><button id="saveVoiceBtn" type="button">Save Voice Settings</button></div>
+    <div class="small">Voice input and spoken replies run on the device only. Auto uses each personality's assigned voice; custom personalities fall back to Kore. WebUI does not record or play audio.</div>
+    <div id="voiceStatus" class="status"></div>
+  </details>
 </section>
 <section class="card">
   <div class="section-title"><strong id="chatTitle">New Chat</strong><span id="chatMeta" class="small"></span></div>
@@ -3090,6 +3142,22 @@ function renderMessages() {
   }).join('');
   box.scrollTop = box.scrollHeight;
 }
+function renderVoiceOptions() {
+  const select = $('voiceSelect');
+  const options = Array.isArray(state.voiceOptions) ? state.voiceOptions : [{ id: 'auto', tone: 'Personality default' }];
+  select.innerHTML = '';
+  for (const item of options) {
+    const opt = document.createElement('option');
+    opt.value = item.id;
+    if (item.id === 'auto') {
+      opt.textContent = 'Auto (personality default: ' + (state.personalityVoice || 'Kore') + ')';
+    } else {
+      opt.textContent = item.id + ' — ' + item.tone;
+    }
+    select.appendChild(opt);
+  }
+  select.value = state.voiceName || 'auto';
+}
 function applyState(next) {
   state = next || state || { provider: '', model: '', apiKeyConfigured: false, chatModels: [], personalities: [], sessions: [], messages: [] };
   $('providerNote').textContent = (state.provider || 'AI') + ' • ' + (state.model || '') + (state.apiKeyConfigured ? ' • key ready' : ' • key missing');
@@ -3097,6 +3165,9 @@ function applyState(next) {
   renderModels();
   $('deepseekKeyState').textContent = state.deepseekKeyConfigured ? 'key ready' : 'key missing';
   $('deepseekThinkingSelect').value = state.deepseekThinking || 'off';
+  $('voiceModeSelect').value = state.voiceModeEnabled ? 'yes' : 'no';
+  renderVoiceOptions();
+  $('voiceState').textContent = (state.voiceModeEnabled ? 'on' : 'off') + ' • ' + (state.voiceName === 'auto' ? 'Auto' : (state.voiceName || 'auto'));
   const deepseekPanel = $('deepseekPanel');
   if (deepseekPanel && state.providerId === 'deepseek' && !state.deepseekKeyConfigured) {
     deepseekPanel.open = true;
@@ -3153,6 +3224,17 @@ async function sendMessage() {
     input.focus();
   }
 }
+$('saveVoiceBtn')?.addEventListener('click', async () => {
+  setStatus('voiceStatus', 'Saving voice settings…');
+  try {
+    const payload = await postForm('/api/chat/voice-settings', {
+      enabled: $('voiceModeSelect').value || 'no',
+      voice: $('voiceSelect').value || 'auto'
+    });
+    applyState(payload);
+    setStatus('voiceStatus', 'Voice settings saved.');
+  } catch (error) { setStatus('voiceStatus', error instanceof Error ? error.message : 'Failed to save voice settings.', true); }
+});
 $('chatProviderSelect')?.addEventListener('change', async () => {
   try {
     const payload = await postForm('/api/chat/provider', { provider: $('chatProviderSelect').value });

@@ -37,6 +37,7 @@ constexpr std::string_view kCustomPersonalityId = "custom";
 constexpr std::string_view kCustomPersonalityLabel = "Custom";
 constexpr std::string_view kProviderDropdownOptions = "Gemini\nOpenAI\nMeta";
 constexpr std::string_view kChatProviderDropdownOptions = "Gemini\nOpenAI\nMeta\nDeepSeek";
+constexpr std::string_view kVoiceModeOptions = "Off\nOn";
 constexpr std::string_view kCameraFilterOptions =
     "Original\nSolarize\nNeon Edge\nThermal\nComic\nGame Boy\nVHS\nGlitch\nNoir\nBloom";
 constexpr std::string_view kScreensaverModeOptions =
@@ -104,6 +105,15 @@ std::string personality_dropdown_options() {
     return options;
 }
 
+std::string voice_dropdown_options() {
+    std::string options = "Auto";
+    for (const auto& voice : app::kVoiceOptions) {
+        options.push_back('\n');
+        options.append(voice.id);
+    }
+    return options;
+}
+
 std::string screensaver_timeout_dropdown_options() {
     std::string options;
     for (std::size_t index = 0; index < kScreensaverTimeoutOptions.size(); ++index) {
@@ -145,6 +155,8 @@ ButterScreen::ButterScreen(viewmodel::BaseViewModel& view_model,
       selected_meta_chat_model_index_(meta_chat_model_index_for(settings.meta_chat_model)),
       selected_deepseek_chat_model_index_(deepseek_chat_model_index_for(settings.deepseek_chat_model)),
       selected_personality_index_(personality_index_for(settings.default_personality)),
+      selected_voice_mode_index_(settings.voice_mode_enabled ? 1U : 0U),
+      selected_voice_index_(voice_index_for(settings.voice_name)),
       selected_camera_filter_index_(app::image_filter_index(app::image_filter_from_id(settings.camera_filter))),
       selected_screensaver_mode_index_(screensaver_mode_index_for(settings.screensaver_mode)),
       selected_screensaver_timeout_index_(screensaver_timeout_index_for(settings.screensaver_idle_seconds)),
@@ -189,6 +201,8 @@ ButterScreen::ButterScreen(viewmodel::BaseViewModel& view_model,
     settings_.camera_filter = std::string(app::image_filter_id(app::image_filter_from_index(selected_camera_filter_index_)));
     settings_.screensaver_mode = std::string(selected_screensaver_mode_id());
     settings_.screensaver_idle_seconds = selected_screensaver_idle_seconds();
+    settings_.voice_mode_enabled = selected_voice_mode_index_ != 0;
+    settings_.voice_name = std::string(selected_voice_name());
     init();
 }
 
@@ -325,6 +339,19 @@ void ButterScreen::build_content(lv_obj_t* content) {
     style_control(chat_personality_dropdown_);
     lv_obj_add_event_cb(chat_personality_dropdown_, chat_personality_dropdown_changed_cb, LV_EVENT_VALUE_CHANGED, this);
 
+    voice_mode_row_ = make_row("Voice mode");
+    voice_mode_dropdown_ = lv_dropdown_create(voice_mode_row_);
+    style_control(voice_mode_dropdown_);
+    lv_dropdown_set_options(voice_mode_dropdown_, kVoiceModeOptions.data());
+    lv_obj_add_event_cb(voice_mode_dropdown_, voice_mode_dropdown_changed_cb, LV_EVENT_VALUE_CHANGED, this);
+
+    voice_row_ = make_row("Voice");
+    voice_dropdown_ = lv_dropdown_create(voice_row_);
+    style_control(voice_dropdown_);
+    const auto voice_options = voice_dropdown_options();
+    lv_dropdown_set_options(voice_dropdown_, voice_options.c_str());
+    lv_obj_add_event_cb(voice_dropdown_, voice_dropdown_changed_cb, LV_EVENT_VALUE_CHANGED, this);
+
     camera_filter_row_ = make_row("FX Filter");
     camera_filter_dropdown_ = lv_dropdown_create(camera_filter_row_);
     style_control(camera_filter_dropdown_);
@@ -364,6 +391,8 @@ void ButterScreen::build_content(lv_obj_t* content) {
     refresh_deepseek_api_key_display();
     refresh_personality_display();
     refresh_chat_personality_display();
+    refresh_voice_mode_display();
+    refresh_voice_display();
     refresh_camera_filter_display();
     refresh_screensaver_mode_display();
     refresh_screensaver_timeout_display();
@@ -487,6 +516,17 @@ bool ButterScreen::handle_key(uint32_t key, bool long_pressed) {
             case FocusField::ChatPersonality:
                 select_previous_chat_personality();
                 return true;
+            case FocusField::VoiceMode:
+                selected_voice_mode_index_ = selected_voice_mode_index_ == 0 ? 1U : 0U;
+                settings_.voice_mode_enabled = selected_voice_mode_index_ != 0;
+                dirty_ = true;
+                action_status_.clear();
+                refresh_voice_mode_display();
+                refresh_status_display();
+                return true;
+            case FocusField::Voice:
+                select_previous_voice();
+                return true;
             case FocusField::CameraFilter:
                 select_previous_camera_filter();
                 return true;
@@ -524,6 +564,17 @@ bool ButterScreen::handle_key(uint32_t key, bool long_pressed) {
                 return true;
             case FocusField::ChatPersonality:
                 select_next_chat_personality();
+                return true;
+            case FocusField::VoiceMode:
+                selected_voice_mode_index_ = selected_voice_mode_index_ == 0 ? 1U : 0U;
+                settings_.voice_mode_enabled = selected_voice_mode_index_ != 0;
+                dirty_ = true;
+                action_status_.clear();
+                refresh_voice_mode_display();
+                refresh_status_display();
+                return true;
+            case FocusField::Voice:
+                select_next_voice();
                 return true;
             case FocusField::CameraFilter:
                 select_next_camera_filter();
@@ -705,6 +756,19 @@ void ButterScreen::refresh_chat_personality_display() {
                              static_cast<uint16_t>(selected_chat_personality_index_));
 }
 
+void ButterScreen::refresh_voice_mode_display() {
+    if (voice_mode_dropdown_) {
+        lv_dropdown_set_selected(voice_mode_dropdown_,
+                                 static_cast<uint16_t>(selected_voice_mode_index_));
+    }
+}
+
+void ButterScreen::refresh_voice_display() {
+    if (voice_dropdown_) {
+        lv_dropdown_set_selected(voice_dropdown_, static_cast<uint16_t>(selected_voice_index_));
+    }
+}
+
 void ButterScreen::refresh_camera_filter_display() {
     if (!camera_filter_dropdown_) {
         return;
@@ -756,6 +820,8 @@ void ButterScreen::refresh_focus_display() {
     set_row_style(deepseek_key_row_, focus_ == FocusField::DeepSeekKey);
     set_row_style(personality_row_, focus_ == FocusField::Personality);
     set_row_style(chat_personality_row_, focus_ == FocusField::ChatPersonality);
+    set_row_style(voice_mode_row_, focus_ == FocusField::VoiceMode);
+    set_row_style(voice_row_, focus_ == FocusField::Voice);
     set_row_style(camera_filter_row_, focus_ == FocusField::CameraFilter);
     set_row_style(screensaver_row_, focus_ == FocusField::Screensaver);
     set_row_style(screensaver_timeout_row_, focus_ == FocusField::ScreensaverTimeout);
@@ -796,6 +862,14 @@ void ButterScreen::refresh_focus_display() {
             focus_row = chat_personality_row_;
             focus_widget = chat_personality_dropdown_;
             break;
+        case FocusField::VoiceMode:
+            focus_row = voice_mode_row_;
+            focus_widget = voice_mode_dropdown_;
+            break;
+        case FocusField::Voice:
+            focus_row = voice_row_;
+            focus_widget = voice_dropdown_;
+            break;
         case FocusField::CameraFilter:
             focus_row = camera_filter_row_;
             focus_widget = camera_filter_dropdown_;
@@ -813,7 +887,7 @@ void ButterScreen::refresh_focus_display() {
             break;
     }
 
-    const std::array<lv_obj_t*, 11> widgets = {
+    const std::array<lv_obj_t*, 13> widgets = {
         provider_dropdown_,
         api_key_textarea_,
         model_dropdown_,
@@ -822,6 +896,8 @@ void ButterScreen::refresh_focus_display() {
         deepseek_key_textarea_,
         personality_dropdown_,
         chat_personality_dropdown_,
+        voice_mode_dropdown_,
+        voice_dropdown_,
         camera_filter_dropdown_,
         screensaver_mode_dropdown_,
         screensaver_timeout_dropdown_,
@@ -871,8 +947,14 @@ void ButterScreen::focus_previous() {
         case FocusField::ChatPersonality:
             set_focus(FocusField::Personality);
             break;
-        case FocusField::CameraFilter:
+        case FocusField::VoiceMode:
             set_focus(FocusField::ChatPersonality);
+            break;
+        case FocusField::Voice:
+            set_focus(FocusField::VoiceMode);
+            break;
+        case FocusField::CameraFilter:
+            set_focus(FocusField::Voice);
             break;
         case FocusField::Screensaver:
             set_focus(FocusField::CameraFilter);
@@ -910,6 +992,12 @@ void ButterScreen::focus_next() {
             set_focus(FocusField::ChatPersonality);
             break;
         case FocusField::ChatPersonality:
+            set_focus(FocusField::VoiceMode);
+            break;
+        case FocusField::VoiceMode:
+            set_focus(FocusField::Voice);
+            break;
+        case FocusField::Voice:
             set_focus(FocusField::CameraFilter);
             break;
         case FocusField::CameraFilter:
@@ -1190,6 +1278,39 @@ void ButterScreen::select_chat_personality_by_index(std::size_t index) {
     refresh_status_display();
 }
 
+void ButterScreen::select_previous_voice() {
+    constexpr std::size_t total = app::kVoiceOptions.size() + 1;
+    selected_voice_index_ = (selected_voice_index_ + total - 1U) % total;
+    settings_.voice_name = std::string(selected_voice_name());
+    dirty_ = true;
+    action_status_.clear();
+    refresh_voice_display();
+    refresh_status_display();
+}
+
+void ButterScreen::select_next_voice() {
+    constexpr std::size_t total = app::kVoiceOptions.size() + 1;
+    selected_voice_index_ = (selected_voice_index_ + 1U) % total;
+    settings_.voice_name = std::string(selected_voice_name());
+    dirty_ = true;
+    action_status_.clear();
+    refresh_voice_display();
+    refresh_status_display();
+}
+
+void ButterScreen::select_voice_by_index(std::size_t index) {
+    constexpr std::size_t total = app::kVoiceOptions.size() + 1;
+    if (index >= total) {
+        return;
+    }
+    selected_voice_index_ = index;
+    settings_.voice_name = std::string(selected_voice_name());
+    dirty_ = true;
+    action_status_.clear();
+    refresh_voice_display();
+    refresh_status_display();
+}
+
 void ButterScreen::select_previous_personality() {
     const auto& presets = app::prompt_presets();
     const std::size_t total = presets.size() + 1;
@@ -1407,6 +1528,8 @@ bool ButterScreen::save_settings() {
         app::image_filter_from_index(selected_camera_filter_index_)));
     settings_.screensaver_mode = std::string(selected_screensaver_mode_id());
     settings_.screensaver_idle_seconds = selected_screensaver_idle_seconds();
+    settings_.voice_mode_enabled = selected_voice_mode_index_ != 0;
+    settings_.voice_name = std::string(selected_voice_name());
 
     std::string error;
     if (!settings_.save(paths_.settings_file(), error)) {
@@ -1532,6 +1655,18 @@ std::size_t ButterScreen::deepseek_chat_model_index_for(std::string_view model) 
     return static_cast<std::size_t>(std::distance(models.begin(), it));
 }
 
+std::size_t ButterScreen::voice_index_for(std::string_view voice) {
+    if (voice.empty() || voice == "auto") {
+        return 0;
+    }
+    for (std::size_t index = 0; index < app::kVoiceOptions.size(); ++index) {
+        if (app::kVoiceOptions[index].id == voice) {
+            return index + 1;
+        }
+    }
+    return 0;
+}
+
 std::size_t ButterScreen::personality_index_for(std::string_view personality_id) {
     const auto& presets = app::prompt_presets();
     if (app::Settings::is_custom_personality(personality_id)) {
@@ -1611,6 +1746,13 @@ app::ChatProvider ButterScreen::selected_chat_provider() const {
     }
 }
 
+std::string_view ButterScreen::selected_voice_name() const {
+    if (selected_voice_index_ == 0 || selected_voice_index_ > app::kVoiceOptions.size()) {
+        return "auto";
+    }
+    return app::kVoiceOptions[selected_voice_index_ - 1].id;
+}
+
 std::string_view ButterScreen::selected_personality_id() const {
     const auto& presets = app::prompt_presets();
     if (selected_personality_index_ >= presets.size()) {
@@ -1677,6 +1819,31 @@ void ButterScreen::chat_personality_dropdown_changed_cb(lv_event_t* event) {
     const auto selected = lv_dropdown_get_selected(screen->chat_personality_dropdown_);
     screen->set_focus(FocusField::ChatPersonality);
     screen->select_chat_personality_by_index(selected);
+}
+
+void ButterScreen::voice_mode_dropdown_changed_cb(lv_event_t* event) {
+    auto* screen = static_cast<ButterScreen*>(lv_event_get_user_data(event));
+    if (!screen || !screen->voice_mode_dropdown_) {
+        return;
+    }
+    const auto selected = lv_dropdown_get_selected(screen->voice_mode_dropdown_);
+    screen->set_focus(FocusField::VoiceMode);
+    screen->selected_voice_mode_index_ = selected == 0 ? 0U : 1U;
+    screen->settings_.voice_mode_enabled = screen->selected_voice_mode_index_ != 0;
+    screen->dirty_ = true;
+    screen->action_status_.clear();
+    screen->refresh_voice_mode_display();
+    screen->refresh_status_display();
+}
+
+void ButterScreen::voice_dropdown_changed_cb(lv_event_t* event) {
+    auto* screen = static_cast<ButterScreen*>(lv_event_get_user_data(event));
+    if (!screen || !screen->voice_dropdown_) {
+        return;
+    }
+    const auto selected = lv_dropdown_get_selected(screen->voice_dropdown_);
+    screen->set_focus(FocusField::Voice);
+    screen->select_voice_by_index(selected);
 }
 
 void ButterScreen::personality_dropdown_changed_cb(lv_event_t* event) {

@@ -29,6 +29,11 @@ struct ModelOption {
     std::string_view label;
 };
 
+struct VoiceOption {
+    std::string_view id;
+    std::string_view tone;
+};
+
 inline constexpr std::string_view kDefaultGeminiModel = "gemini-nano-banana-2.1";
 inline constexpr std::string_view kDefaultOpenAIModel = "gpt-image-2.5-flare";
 inline constexpr std::string_view kDefaultMetaModel = "muse-image-2.0";
@@ -92,6 +97,39 @@ inline constexpr std::array<ModelOption, 4> kChatProviderOptions = {{
     {"openai", "OpenAI"},
     {"meta", "Meta"},
     {"deepseek", "DeepSeek"},
+}};
+
+inline constexpr std::array<VoiceOption, 30> kVoiceOptions = {{
+    {"Zephyr", "Bright"},
+    {"Puck", "Upbeat"},
+    {"Charon", "Informative"},
+    {"Kore", "Firm"},
+    {"Fenrir", "Excitable"},
+    {"Leda", "Youthful"},
+    {"Orus", "Firm"},
+    {"Aoede", "Breezy"},
+    {"Callirrhoe", "Easy-going"},
+    {"Autonoe", "Bright"},
+    {"Enceladus", "Breathy"},
+    {"Iapetus", "Clear"},
+    {"Umbriel", "Easy-going"},
+    {"Algieba", "Smooth"},
+    {"Despina", "Smooth"},
+    {"Erinome", "Clear"},
+    {"Algenib", "Gravelly"},
+    {"Rasalgethi", "Informative"},
+    {"Laomedeia", "Upbeat"},
+    {"Achernar", "Soft"},
+    {"Alnilam", "Firm"},
+    {"Schedar", "Even"},
+    {"Gacrux", "Mature"},
+    {"Pulcherrima", "Forward"},
+    {"Achird", "Friendly"},
+    {"Zubenelgenubi", "Casual"},
+    {"Vindemiatrix", "Gentle"},
+    {"Sadachbia", "Lively"},
+    {"Sadaltager", "Knowledgeable"},
+    {"Sulafat", "Warm"},
 }};
 
 inline constexpr std::string_view provider_to_string(GenerationProvider provider) {
@@ -176,6 +214,61 @@ inline constexpr ChatProvider effective_chat_provider(std::string_view chat_prov
         return chat_provider_from_generation(image_provider);
     }
     return chat_provider_from_string(chat_provider_setting);
+}
+
+inline constexpr const VoiceOption* find_voice_option(std::string_view id) {
+    for (const auto& option : kVoiceOptions) {
+        if (option.id == id) {
+            return &option;
+        }
+    }
+    return nullptr;
+}
+
+inline constexpr bool is_supported_voice(std::string_view id) {
+    return id == "auto" || find_voice_option(id) != nullptr;
+}
+
+inline constexpr std::string_view default_voice_for_personality(std::string_view personality_id) {
+    if (personality_id == "neutral") {
+        return "Schedar";
+    }
+    if (personality_id == "friendly") {
+        return "Achird";
+    }
+    if (personality_id == "tutor") {
+        return "Charon";
+    }
+    if (personality_id == "detective") {
+        return "Algenib";
+    }
+    if (personality_id == "philosopher") {
+        return "Algieba";
+    }
+    if (personality_id == "zen") {
+        return "Achernar";
+    }
+    if (personality_id == "mythic-oracle") {
+        return "Enceladus";
+    }
+    if (personality_id == "roast-bot") {
+        return "Fenrir";
+    }
+    if (personality_id == "word-game") {
+        return "Sadachbia";
+    }
+    if (personality_id == "occams-razor") {
+        return "Iapetus";
+    }
+    return "Kore";
+}
+
+inline constexpr std::string_view effective_voice_name(std::string_view voice_setting,
+                                                       std::string_view personality_id) {
+    if (!voice_setting.empty() && voice_setting != "auto") {
+        return voice_setting;
+    }
+    return default_voice_for_personality(personality_id);
 }
 
 inline constexpr const std::array<ModelOption, 2>& supported_deepseek_chat_models() {

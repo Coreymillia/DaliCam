@@ -23,6 +23,7 @@ DaliCam currently provides:
 - auto-hiding gallery overlays that stay out of the way while browsing
 - compact scrollable settings with provider-aware API key and model controls
 - text-only **Chatbot** with separate chat-provider selection (Gemini, OpenAI, Meta, or DeepSeek), curated personalities, custom personality editing, saved conversations, and DeepSeek thinking-mode control
+- optional on-device **voice mode** using Gemini transcription and Gemini TTS with 30 voices, personality-linked voice defaults, mute, and physical volume-key support
 - 5-button device toolbar that toggles between Image Bot and Chat Bot
 - QR code overlay in device settings for the eBay store, YouTube channel, and GitHub repository
 - idle screensaver with selectable timeout, an AI gallery slideshow, and procedural Scope, Rain, Orbit, Pulse, and CRT animations
@@ -158,6 +159,8 @@ The settings screen uses a compact scrollable row layout:
 - **DeepSeek key** — DeepSeek API key for chat only (chat-only provider; separate from image providers)
 - **Personality** — image generation preset
 - **Chat persona** — conversational personality used by the Chatbot
+- **Voice mode** — Off/On for on-device voice input and spoken replies
+- **Voice** — Auto (personality voice) or one of 30 Gemini voice names
 - **Screensaver** — Off, AI, Camera, Mixed, Scope, Rain, Orbit, Pulse, or CRT
 - **Timeout** — 30 seconds through 3 minutes in 30-second steps
 - **QR Codes** — opens a full-screen overlay with QR codes for the eBay store, YouTube channel, and GitHub repository
@@ -294,6 +297,37 @@ DeepSeek is **chat-only** and is not available as an image generation provider. 
 
 DeepSeek thinking mode is **off by default** for fast casual chat and can be changed from the WebUI Chatbot page between **Off**, **Low**, **High**, and **Max**. DeepSeek's off-peak hours are half price: peak is 01:00–04:00 and 06:00–10:00 UTC on weekdays (excluding Chinese public holidays); all other times are off-peak. DeepSeek context caching is automatic and uses the stable system prompt + conversation prefix; no extra cache setup is required.
 
+### Device voice mode
+
+Voice mode is **device-only**; the WebUI can configure it but does not record or play audio. Voice mode is **Off by default** and persists in `settings.ini`.
+
+When enabled, the on-device Chatbot uses:
+
+1. **Speech to text:** `gemini-transcribe-1`
+2. The normal selected text Chat provider/model and Chatbot personality
+3. **Text to speech:** `gemini-3.8-flash-lite-tts` with the selected Gemini voice
+
+The transcript becomes the normal user message and the assistant reply stays in the same shared text chat history. Voice mode requires a Gemini API key even when the text chat provider is OpenAI, Meta, or DeepSeek.
+
+The Chat screen adds **Talk/Stop** and **Mute/Unmute** controls. Talk records a short clip with the device microphone, stops, transcribes, sends the text message, and speaks the reply when Voice mode is on. Mute stops current speech and suppresses playback while keeping text and voice input working. Physical volume keys adjust the system output volume through `wpctl`.
+
+Voice selection supports all 30 Gemini TTS voices. The WebUI shows each voice with its tone descriptor (for example `Kore — Firm`); the device lists the voice names only. **Auto** uses the selected personality's default voice:
+
+| Personality | Default voice | Tone |
+| --- | --- | --- |
+| Neutral | Schedar | Even |
+| Friendly | Achird | Friendly |
+| Tutor | Charon | Informative |
+| Detective | Algenib | Gravelly |
+| Philosopher | Algieba | Smooth |
+| Zen | Achernar | Soft |
+| Mythic Oracle | Enceladus | Breathy |
+| Roast Bot | Fenrir | Excitable |
+| Word Game Bot | Sadachbia | Lively |
+| Occam's Razor | Iapetus | Clear |
+
+Custom personalities fall back to `Kore` in Auto mode. Selecting a specific voice overrides the personality default until set back to Auto.
+
 Chatbot features:
 
 - text conversations with multi-turn history sent to the selected provider
@@ -354,6 +388,11 @@ OpenAI video generation is not available yet.
 - `muse-ember-1.1` — Meta Muse Ember 1.1
 - `deepseek-flash` — DeepSeek Flash / V4.1 (default DeepSeek chat model)
 - `deepseek-v4-pro` — DeepSeek V4 Pro (reasoning/research-style answers)
+
+### Supported voice models
+
+- `gemini-transcribe-1` — Gemini Transcribe 1 (device speech-to-text)
+- `gemini-3.8-flash-lite-tts` — Gemini 3.8 Flash-Lite TTS (device spoken replies)
 
 ### Included chatbot personalities
 
@@ -502,5 +541,6 @@ These are the next ideas being considered for later work:
 - Online Listings is browser-only; it uses the uploaded item image and the AI provider selected in DaliCam settings (Meta uses `muse-spark-1.3` for listing text).
 - Video generation is WebUI-only and uses the provider selected in DaliCam settings: Meta `muse-video-2.0` or Gemini `gemini-omni-1.2-flash`; it does not add controls to the device UI. OpenAI video generation is not available yet.
 - Chatbot is available on both the device and WebUI. It uses the selected chat provider (Gemini, OpenAI, Meta, or DeepSeek), matching API key, and chat model, shares bounded conversation history, and automatically prunes the oldest chat history after 10 saved sessions or 1 GB of stored chat data. DeepSeek is chat-only and does not appear in the image provider selector.
+- Device voice mode uses Gemini Transcribe 1 and Gemini 3.8 Flash-Lite TTS, persists Voice mode/voice selection in `settings.ini`, supports 30 Gemini voices with personality defaults and a global override, includes runtime Mute, and routes physical volume keys through `wpctl`.
 - The repository is MIT licensed.
 - "Good artists copy; great artists steal”

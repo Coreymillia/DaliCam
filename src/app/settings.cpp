@@ -258,6 +258,10 @@ bool Settings::is_supported_deepseek_thinking(std::string_view mode) {
     return mode == "off" || mode == "low" || mode == "high" || mode == "max";
 }
 
+bool Settings::is_supported_voice(std::string_view voice) {
+    return app::is_supported_voice(voice);
+}
+
 bool Settings::is_custom_personality(std::string_view personality) {
     return lowercase(trim(std::string(personality))) == "custom";
 }
@@ -392,6 +396,17 @@ bool Settings::load(const std::filesystem::path& path, std::string& error) {
                 }
             }
         }
+        else if (section == "voice") {
+            if (key == "enabled") {
+                if (!parse_bool(value, voice_mode_enabled)) {
+                    error = "invalid voice enabled value at line " + std::to_string(line_number);
+                    return false;
+                }
+            }
+            else if (key == "voice") {
+                voice_name = trim(value);
+            }
+        }
         else if (section == "storage") {
             if (key == "save_source_images") {
                 if (!parse_bool(value, save_source_images)) {
@@ -433,6 +448,12 @@ bool Settings::load(const std::filesystem::path& path, std::string& error) {
     }
     if (!is_supported_deepseek_thinking(deepseek_thinking)) {
         deepseek_thinking = std::string(kDefaultDeepSeekThinking);
+    }
+    if (!is_supported_voice(voice_name)) {
+        voice_name = "auto";
+    }
+    if (voice_name.empty()) {
+        voice_name = "auto";
     }
     if (!chat_provider.empty()) {
         const auto normalized = std::string(chat_provider_to_string(chat_provider_from_string(chat_provider)));
@@ -525,6 +546,10 @@ bool Settings::save(const std::filesystem::path& path, std::string& error) const
     output << "custom_personality_prompt=" << escape_multiline(custom_personality_prompt) << '\n';
     output << "allow_text_only_generation=" << (allow_text_only_generation ? "yes" : "no")
            << "\n\n";
+
+    output << "[voice]\n";
+    output << "enabled=" << (voice_mode_enabled ? "yes" : "no") << '\n';
+    output << "voice=" << (is_supported_voice(voice_name) ? voice_name : std::string("auto")) << "\n\n";
 
     output << "[ui]\n";
     output << "preview_refresh_interval_ms=" << (preview_refresh_interval_ms == 0 ? kDefaultPreviewRefreshIntervalMs

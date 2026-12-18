@@ -1,0 +1,806 @@
+/*
+ * SPDX-FileCopyrightText: 2026 M5Stack Technology CO LTD
+ *
+ * SPDX-License-Identifier: MIT
+ */
+
+#include "voice_client.h"
+
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <cctype>
+#include <cstdint>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <optional>
+#include <sstream>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#if !defined(_WIN32)
+#include <cerrno>
+#include <csignal>
+#include <sys/types.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#endif
+
+namespace app {
+namespace {
+
+constexpr std::string_view kInteractionsEndpoint =
+    "https://generativelanguage.googleapis.com/v1beta/interactions?key=";
+constexpr std::string_view kTranscribeModel = "gemini-transcribe-1";
+constexpr std::string_view kTtsModel = "gemini-3.8-flash-lite-tts";
+
+std::atomic<pid_t> recording_pid{-1};
+std::atomic<pid_t> playback_pid{-1};
+
+std::string shell_quote(std::string_view value) {
+    std::string quoted;
+    quoted.reserve(value.size() + 2);
+    quoted.push_back('\'');
+    for (const char character : value) {
+        if (character == '\'') {
+            quoted.append("'\\''");
+        }
+        else {
+            quoted.push_back(character);
+        }
+    }
+    quoted.push_back('\'');
+    return quoted;
+}
+
+std::string escape_json(std::string_view value) {
+    std::string escaped;
+    escaped.reserve(value.size() + 8);
+    for (const char character : value) {
+        switch (character) {
+            case '\\': escaped.append("\\\\"); break;
+            case '"': escaped.append("\\\""); break;
+            case '\n': escaped.append("\\n"); break;
+            case '\r': escaped.append("\\r"); break;
+            case '\t': escaped.append("\\t"); break;
+            default: escaped.push_back(character); break;
+        }
+    }
+    return escaped;
+}
+
+std::vector<std::uint8_t> read_binary_file(const std::filesystem::path& path) {
+    std::ifstream input(path, std::ios::binary);
+    if (!input) {
+        return {};
+    }
+    return std::vector<std::uint8_t>(std::istreambuf_iterator<char>(input), {});
+}
+
+std::string read_text_file(const std::filesystem::path& path) {
+    std::ifstream input(path);
+    if (!input) {
+        return {};
+    }
+    std::ostringstream stream;
+    stream << input.rdbuf();
+    return stream.str();
+}
+
+std::string read_file_preview(const std::filesystem::path& path, std::size_t max_chars) {
+    auto text = read_text_file(path);
+    if (text.size() > max_chars) {
+        text.resize(max_chars);
+        text.append("...");
+    }
+    return text;
+}
+
+bool write_text_file(const std::filesystem::path& path,
+                     const std::string& content,
+                     std::string& error) {
+    error.clear();
+    const auto parent = path.parent_path();
+    if (!parent.empty()) {
+        std::error_code filesystem_error;
+        std::filesystem::create_directories(parent, filesystem_error);
+        if (filesystem_error) {
+            error = "could not create directory: " + filesystem_error.message();
+            return false;
+        }
+    }
+    std::ofstream output(path, std::ios::trunc);
+    if (!output) {
+        error = "could not open file for writing";
+        return false;
+    }
+    output << content;
+    if (!output) {
+        error = "failed while writing file";
+        return false;
+    }
+    return true;
+}
+
+bool write_binary_file(const std::filesystem::path& path,
+                       const std::vector<std::uint8_t>& data,
+                       std::string& error) {
+    error.clear();
+    const auto parent = path.parent_path();
+    if (!parent.empty()) {
+        std::error_code filesystem_error;
+        std::filesystem::create_directories(parent, filesystem_error);
+        if (filesystem_error) {
+            error = "could not create directory: " + filesystem_error.message();
+            return false;
+        }
+    }
+    std::ofstream output(path, std::ios::binary | std::ios::trunc);
+    if (!output) {
+        error = "could not open audio file for writing";
+        return false;
+    }
+    output.write(reinterpret_cast<const char*>(data.data()),
+                 static_cast<std::streamsize>(data.size()));
+    if (!output) {
+        error = "failed while writing audio file";
+        return false;
+    }
+    return true;
+}
+
+int system_exit_code(const std::string& command) {
+    const int status = std::system(command.c_str());
+    if (status == -1) {
+        return -1;
+    }
+#if defined(_WIN32)
+    return status;
+#else
+    if (WIFEXITED(status)) {
+        return WEXITSTATUS(status);
+    }
+    if (WIFSIGNALED(status)) {
+        return 128 + WTERMSIG(status);
+    }
+    return status;
+#endif
+}
+
+std::string encode_base64(const std::vector<std::uint8_t>& data) {
+    static constexpr char kAlphabet[] =
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::string output;
+    output.reserve(((data.size() + 2) / 3) * 4);
+    std::size_t index = 0;
+    while (index + 3 <= data.size()) {
+        const std::uint32_t value = (static_cast<std::uint32_t>(data[index]) << 16) |
+                                    (static_cast<std::uint32_t>(data[index + 1]) << 8) |
+                                    static_cast<std::uint32_t>(data[index + 2]);
+        output.push_back(kAlphabet[(value >> 18) & 0x3F]);
+        output.push_back(kAlphabet[(value >> 12) & 0x3F]);
+        output.push_back(kAlphabet[(value >> 6) & 0x3F]);
+        output.push_back(kAlphabet[value & 0x3F]);
+        index += 3;
+    }
+    const std::size_t remaining = data.size() - index;
+    if (remaining == 1) {
+        const std::uint32_t value = static_cast<std::uint32_t>(data[index]) << 16;
+        output.push_back(kAlphabet[(value >> 18) & 0x3F]);
+        output.push_back(kAlphabet[(value >> 12) & 0x3F]);
+        output.push_back('=');
+        output.push_back('=');
+    }
+    else if (remaining == 2) {
+        const std::uint32_t value = (static_cast<std::uint32_t>(data[index]) << 16) |
+                                    (static_cast<std::uint32_t>(data[index + 1]) << 8);
+        output.push_back(kAlphabet[(value >> 18) & 0x3F]);
+        output.push_back(kAlphabet[(value >> 12) & 0x3F]);
+        output.push_back(kAlphabet[(value >> 6) & 0x3F]);
+        output.push_back('=');
+    }
+    return output;
+}
+
+bool decode_base64(std::string_view encoded, std::vector<std::uint8_t>& output, std::string& error) {
+    error.clear();
+    output.clear();
+    output.reserve(encoded.size() * 3 / 4);
+    std::array<int, 256> table{};
+    table.fill(-1);
+    for (char c = 'A'; c <= 'Z'; ++c) {
+        table[static_cast<unsigned char>(c)] = c - 'A';
+    }
+    for (char c = 'a'; c <= 'z'; ++c) {
+        table[static_cast<unsigned char>(c)] = c - 'a' + 26;
+    }
+    for (char c = '0'; c <= '9'; ++c) {
+        table[static_cast<unsigned char>(c)] = c - '0' + 52;
+    }
+    table[static_cast<unsigned char>('+')] = 62;
+    table[static_cast<unsigned char>('/')] = 63;
+    int value = 0;
+    int bits = -8;
+    for (unsigned char character : encoded) {
+        if (std::isspace(character)) {
+            continue;
+        }
+        if (character == '=') {
+            break;
+        }
+        const int decoded = table[character];
+        if (decoded < 0) {
+            error = "invalid base64 audio data";
+            output.clear();
+            return false;
+        }
+        value = (value << 6) | decoded;
+        bits += 6;
+        if (bits >= 0) {
+            output.push_back(static_cast<std::uint8_t>((value >> bits) & 0xFF));
+            bits -= 8;
+        }
+    }
+    return !output.empty();
+}
+
+int hex_digit(char ch) {
+    if (ch >= '0' && ch <= '9') return ch - '0';
+    if (ch >= 'a' && ch <= 'f') return ch - 'a' + 10;
+    if (ch >= 'A' && ch <= 'F') return ch - 'A' + 10;
+    return -1;
+}
+
+void append_utf8(std::string& output, std::uint32_t codepoint) {
+    if (codepoint <= 0x7F) {
+        output.push_back(static_cast<char>(codepoint));
+    }
+    else if (codepoint <= 0x7FF) {
+        output.push_back(static_cast<char>(0xC0 | ((codepoint >> 6) & 0x1F)));
+        output.push_back(static_cast<char>(0x80 | (codepoint & 0x3F)));
+    }
+    else if (codepoint <= 0xFFFF) {
+        output.push_back(static_cast<char>(0xE0 | ((codepoint >> 12) & 0x0F)));
+        output.push_back(static_cast<char>(0x80 | ((codepoint >> 6) & 0x3F)));
+        output.push_back(static_cast<char>(0x80 | (codepoint & 0x3F)));
+    }
+    else if (codepoint <= 0x10FFFF) {
+        output.push_back(static_cast<char>(0xF0 | ((codepoint >> 18) & 0x07)));
+        output.push_back(static_cast<char>(0x80 | ((codepoint >> 12) & 0x3F)));
+        output.push_back(static_cast<char>(0x80 | ((codepoint >> 6) & 0x3F)));
+        output.push_back(static_cast<char>(0x80 | (codepoint & 0x3F)));
+    }
+}
+
+std::optional<std::string> parse_json_string(std::string_view text,
+                                             std::size_t quote_pos,
+                                             std::size_t& next_pos) {
+    if (quote_pos >= text.size() || text[quote_pos] != '"') {
+        return std::nullopt;
+    }
+    std::string value;
+    std::size_t index = quote_pos + 1;
+    while (index < text.size()) {
+        const char ch = text[index++];
+        if (ch == '"') {
+            next_pos = index;
+            return value;
+        }
+        if (ch != '\\') {
+            value.push_back(ch);
+            continue;
+        }
+        if (index >= text.size()) {
+            return std::nullopt;
+        }
+        const char escaped = text[index++];
+        switch (escaped) {
+            case '"': value.push_back('"'); break;
+            case '\\': value.push_back('\\'); break;
+            case '/': value.push_back('/'); break;
+            case 'b': value.push_back('\b'); break;
+            case 'f': value.push_back('\f'); break;
+            case 'n': value.push_back('\n'); break;
+            case 'r': value.push_back('\r'); break;
+            case 't': value.push_back('\t'); break;
+            case 'u': {
+                if (index + 4 > text.size()) {
+                    return std::nullopt;
+                }
+                std::uint32_t codepoint = 0;
+                for (int i = 0; i < 4; ++i) {
+                    const int digit = hex_digit(text[index++]);
+                    if (digit < 0) {
+                        return std::nullopt;
+                    }
+                    codepoint = (codepoint << 4) | static_cast<std::uint32_t>(digit);
+                }
+                if (codepoint >= 0xD800 && codepoint <= 0xDBFF && index + 6 <= text.size() &&
+                    text[index] == '\\' && text[index + 1] == 'u') {
+                    std::uint32_t low = 0;
+                    bool valid = true;
+                    std::size_t lookahead = index + 2;
+                    for (int i = 0; i < 4; ++i) {
+                        const int digit = hex_digit(text[lookahead++]);
+                        if (digit < 0) {
+                            valid = false;
+                            break;
+                        }
+                        low = (low << 4) | static_cast<std::uint32_t>(digit);
+                    }
+                    if (valid && low >= 0xDC00 && low <= 0xDFFF) {
+                        codepoint = 0x10000 + ((codepoint - 0xD800) << 10) + (low - 0xDC00);
+                        index = lookahead;
+                    }
+                }
+                append_utf8(value, codepoint);
+                break;
+            }
+            default: value.push_back(escaped); break;
+        }
+    }
+    return std::nullopt;
+}
+
+std::optional<std::string> extract_string_field(std::string_view json, std::string_view key) {
+    const std::string marker = "\"" + std::string(key) + "\"";
+    const auto position = json.find(marker);
+    if (position == std::string_view::npos) {
+        return std::nullopt;
+    }
+    auto value_start = json.find(':', position + marker.size());
+    if (value_start == std::string_view::npos) {
+        return std::nullopt;
+    }
+    ++value_start;
+    while (value_start < json.size() &&
+           (json[value_start] == ' ' || json[value_start] == '\n' ||
+            json[value_start] == '\r' || json[value_start] == '\t')) {
+        ++value_start;
+    }
+    if (value_start >= json.size() || json[value_start] != '"') {
+        return std::nullopt;
+    }
+    std::size_t next_pos = value_start;
+    return parse_json_string(json, value_start, next_pos);
+}
+
+std::string extract_error_message(std::string_view response) {
+    if (const auto error_position = response.find("\"error\"");
+        error_position != std::string_view::npos) {
+        const auto sub = response.substr(error_position);
+        if (const auto message = extract_string_field(sub, "message"); message && !message->empty()) {
+            return *message;
+        }
+    }
+    if (const auto message = extract_string_field(response, "message"); message && !message->empty()) {
+        return *message;
+    }
+    return {};
+}
+
+std::string extract_interaction_text(std::string_view response) {
+    auto start = response.find("\"model_output\"");
+    if (start == std::string_view::npos) {
+        start = 0;
+    }
+    std::string combined;
+    std::size_t position = start;
+    constexpr std::string_view marker = "\"text\"";
+    while ((position = response.find(marker, position)) != std::string_view::npos) {
+        const auto colon = response.find(':', position + marker.size());
+        if (colon == std::string_view::npos) {
+            break;
+        }
+        std::size_t quote = colon + 1;
+        while (quote < response.size() && (response[quote] == ' ' || response[quote] == '\n' ||
+                                           response[quote] == '\r' || response[quote] == '\t')) {
+            ++quote;
+        }
+        if (quote >= response.size() || response[quote] != '"') {
+            position += marker.size();
+            continue;
+        }
+        std::size_t next_pos = quote;
+        const auto text = parse_json_string(response, quote, next_pos);
+        if (!text) {
+            break;
+        }
+        if (!text->empty()) {
+            if (!combined.empty()) {
+                combined.push_back('\n');
+            }
+            combined += *text;
+        }
+        position = next_pos;
+    }
+    return combined;
+}
+
+std::string extract_audio_payload(std::string_view response) {
+    std::size_t search = 0;
+    while (true) {
+        const auto mime_position = response.find("\"audio/", search);
+        if (mime_position == std::string_view::npos) {
+            break;
+        }
+        auto object_start = response.rfind('{', mime_position);
+        if (object_start == std::string_view::npos) {
+            object_start = search;
+        }
+        auto object_end = response.find('}', mime_position);
+        if (object_end == std::string_view::npos) {
+            object_end = response.size();
+        }
+        const auto segment = response.substr(object_start, object_end - object_start);
+        if (const auto data = extract_string_field(segment, "data"); data && !data->empty()) {
+            return *data;
+        }
+        search = mime_position + 1;
+    }
+    return {};
+}
+
+bool run_curl(std::string_view service,
+              const std::string& command,
+              const std::filesystem::path& response_path,
+              const std::filesystem::path& error_path,
+              const std::filesystem::path& http_code_path,
+              std::string& response,
+              std::string& message) {
+    const int exit_code = system_exit_code(command);
+    const auto http_code_text = read_file_preview(http_code_path, 32);
+    int http_code = 0;
+    if (!http_code_text.empty()) {
+        try {
+            http_code = std::stoi(http_code_text);
+        }
+        catch (...) {
+            http_code = 0;
+        }
+    }
+    response = read_text_file(response_path);
+    if (exit_code == 0 && http_code >= 200 && http_code < 300) {
+        return true;
+    }
+    message = std::string(service) + " request failed";
+    if (http_code > 0) {
+        message.append(" (HTTP ").append(std::to_string(http_code)).append(")");
+    }
+    const auto stderr_text = read_file_preview(error_path, 240);
+    const auto response_preview = read_file_preview(response_path, 480);
+    if (!stderr_text.empty()) {
+        message.append(": ").append(stderr_text);
+    }
+    else if (!response_preview.empty()) {
+        message.append(": ").append(response_preview);
+    }
+    else if (exit_code != 0) {
+        message.append(" (curl exit code ").append(std::to_string(exit_code)).append(")");
+    }
+    return false;
+}
+
+pid_t wait_child(pid_t pid, int& status) {
+#if !defined(_WIN32)
+    status = 0;
+    for (int i = 0; i < 50; ++i) {
+        const pid_t result = waitpid(pid, &status, WNOHANG);
+        if (result == pid || result < 0) {
+            return result;
+        }
+        usleep(40000);
+    }
+    kill(pid, SIGTERM);
+    return waitpid(pid, &status, 0);
+#else
+    (void)pid;
+    (void)status;
+    return -1;
+#endif
+}
+
+} // namespace
+
+bool start_voice_recording(const std::filesystem::path& output_path, std::string& error) {
+    error.clear();
+#if defined(_WIN32)
+    (void)output_path;
+    error = "audio recording is not supported on Windows";
+    return false;
+#else
+    if (recording_pid.load() > 0) {
+        error = "recording is already active";
+        return false;
+    }
+    const auto parent = output_path.parent_path();
+    if (!parent.empty()) {
+        std::error_code filesystem_error;
+        std::filesystem::create_directories(parent, filesystem_error);
+        if (filesystem_error) {
+            error = "could not create recording directory: " + filesystem_error.message();
+            return false;
+        }
+    }
+    std::error_code remove_error;
+    std::filesystem::remove(output_path, remove_error);
+    const pid_t pid = fork();
+    if (pid < 0) {
+        error = "could not start recorder";
+        return false;
+    }
+    if (pid == 0) {
+        const std::string path = output_path.string();
+        execlp("arecord", "arecord", "-q", "-f", "S16_LE", "-r", "16000", "-c", "1", "-t", "60",
+               path.c_str(), static_cast<char*>(nullptr));
+        _exit(127);
+    }
+    recording_pid.store(pid);
+    usleep(120000);
+    if (kill(pid, 0) != 0) {
+        int status = 0;
+        waitpid(pid, &status, 0);
+        recording_pid.store(-1);
+        error = "microphone recorder failed to start";
+        return false;
+    }
+    return true;
+#endif
+}
+
+bool stop_voice_recording(std::string& error) {
+    error.clear();
+#if defined(_WIN32)
+    error = "audio recording is not supported on Windows";
+    return false;
+#else
+    const pid_t pid = recording_pid.exchange(-1);
+    if (pid <= 0) {
+        error = "recording is not active";
+        return false;
+    }
+    kill(pid, SIGINT);
+    int status = 0;
+    wait_child(pid, status);
+    return true;
+#endif
+}
+
+bool voice_is_recording() {
+    return recording_pid.load() > 0;
+}
+
+bool play_voice_audio(const std::filesystem::path& audio_path, std::string& error) {
+    error.clear();
+#if defined(_WIN32)
+    (void)audio_path;
+    error = "audio playback is not supported on Windows";
+    return false;
+#else
+    std::error_code filesystem_error;
+    const auto size = std::filesystem::file_size(audio_path, filesystem_error);
+    if (filesystem_error || size == 0) {
+        error = "audio file is empty";
+        return false;
+    }
+    const pid_t pid = fork();
+    if (pid < 0) {
+        error = "could not start audio player";
+        return false;
+    }
+    if (pid == 0) {
+        const std::string path = audio_path.string();
+        execlp("aplay", "aplay", "-q", path.c_str(), static_cast<char*>(nullptr));
+        _exit(127);
+    }
+    playback_pid.store(pid);
+    int status = 0;
+    const pid_t waited = waitpid(pid, &status, 0);
+    if (playback_pid.load() == pid) {
+        playback_pid.store(-1);
+    }
+    if (waited < 0) {
+        error = "audio playback failed";
+        return false;
+    }
+    if (WIFEXITED(status) && WEXITSTATUS(status) != 0) {
+        error = "audio player exited with code " + std::to_string(WEXITSTATUS(status));
+        return false;
+    }
+    return true;
+#endif
+}
+
+void stop_voice_playback() {
+#if !defined(_WIN32)
+    const pid_t pid = playback_pid.exchange(-1);
+    if (pid > 0) {
+        kill(pid, SIGTERM);
+    }
+#endif
+}
+
+bool adjust_system_volume(int direction) {
+#if defined(_WIN32)
+    (void)direction;
+    return false;
+#else
+    const char* suffix = direction >= 0 ? "5%+" : "5%-";
+    const std::string command = std::string("wpctl set-volume -l 1.0 @DEFAULT_AUDIO_SINK@ ") + suffix;
+    return std::system(command.c_str()) == 0;
+#endif
+}
+
+VoiceTranscriptionResult transcribe_voice_audio(std::string_view api_key,
+                                                const std::filesystem::path& audio_path,
+                                                const std::filesystem::path& temp_dir) {
+    VoiceTranscriptionResult result;
+    if (api_key.empty()) {
+        result.message = "Gemini API key is empty.";
+        return result;
+    }
+    const auto audio_bytes = read_binary_file(audio_path);
+    if (audio_bytes.empty()) {
+        result.message = "Recorded audio is empty.";
+        return result;
+    }
+    std::error_code filesystem_error;
+    std::filesystem::create_directories(temp_dir, filesystem_error);
+    if (filesystem_error) {
+        result.message = "could not create temp directory: " + filesystem_error.message();
+        return result;
+    }
+    const auto request_path = temp_dir / "voice-transcribe-request.json";
+    const auto response_path = temp_dir / "voice-transcribe-response.json";
+    const auto error_path = temp_dir / "voice-transcribe-error.txt";
+    const auto http_code_path = temp_dir / "voice-transcribe-http.txt";
+
+    std::string body;
+    body.append("{\n");
+    body.append("  \"model\": \"");
+    body.append(kTranscribeModel);
+    body.append("\",\n");
+    body.append("  \"input\": [\n");
+    body.append("    {\"type\": \"audio\", \"mime_type\": \"audio/wav\", \"data\": \"");
+    body.append(encode_base64(audio_bytes));
+    body.append("\"}\n");
+    body.append("  ],\n");
+    body.append("  \"generation_config\": {\"transcription_config\": {\"language_codes\": []}}\n");
+    body.append("}\n");
+    std::string write_error;
+    if (!write_text_file(request_path, body, write_error)) {
+        result.message = write_error;
+        return result;
+    }
+
+    const auto url = std::string(kInteractionsEndpoint) + std::string(api_key);
+    std::string command = "curl --silent --show-error --max-time 120 ";
+    command += "--header " + shell_quote("Content-Type: application/json");
+    command += " --data-binary @" + shell_quote(request_path.string());
+    command += " --output " + shell_quote(response_path.string());
+    command += " --write-out " + shell_quote("%{http_code}");
+    command += " " + shell_quote(url);
+    command += " > " + shell_quote(http_code_path.string());
+    command += " 2> " + shell_quote(error_path.string());
+
+    std::string response;
+    std::string error_message;
+    if (!run_curl("Gemini transcription",
+                  command,
+                  response_path,
+                  error_path,
+                  http_code_path,
+                  response,
+                  error_message)) {
+        result.message = error_message;
+        return result;
+    }
+    result.text = extract_interaction_text(response);
+    if (result.text.empty()) {
+        result.message = "Gemini transcription returned no text";
+        const auto api_error = extract_error_message(response);
+        if (!api_error.empty()) {
+            result.message.append(": ").append(api_error);
+        }
+        return result;
+    }
+    result.ok = true;
+    result.message = "Transcription received.";
+    return result;
+}
+
+VoiceSynthesisResult synthesize_voice_speech(std::string_view api_key,
+                                             std::string_view text,
+                                             std::string_view voice_name,
+                                             const std::filesystem::path& output_path,
+                                             const std::filesystem::path& temp_dir) {
+    VoiceSynthesisResult result;
+    result.audio_path = output_path;
+    if (api_key.empty()) {
+        result.message = "Gemini API key is empty.";
+        return result;
+    }
+    if (text.empty()) {
+        result.message = "Speech text is empty.";
+        return result;
+    }
+    std::error_code filesystem_error;
+    std::filesystem::create_directories(temp_dir, filesystem_error);
+    if (filesystem_error) {
+        result.message = "could not create temp directory: " + filesystem_error.message();
+        return result;
+    }
+    const auto request_path = temp_dir / "voice-tts-request.json";
+    const auto response_path = temp_dir / "voice-tts-response.json";
+    const auto error_path = temp_dir / "voice-tts-error.txt";
+    const auto http_code_path = temp_dir / "voice-tts-http.txt";
+
+    std::string body;
+    body.append("{\n");
+    body.append("  \"model\": \"");
+    body.append(kTtsModel);
+    body.append("\",\n");
+    body.append("  \"input\": [{\"type\": \"user_input\", \"content\": [{\"type\": \"text\", \"text\": \"");
+    body.append(escape_json(text));
+    body.append("\"}]}],\n");
+    body.append("  \"response_format\": {\"type\": \"audio\", \"mime_type\": \"audio/wav\"},\n");
+    body.append("  \"generation_config\": {\"speech_config\": [{\"voice\": \"");
+    body.append(escape_json(voice_name.empty() ? std::string_view("Kore") : voice_name));
+    body.append("\"}]}\n");
+    body.append("}\n");
+    std::string write_error;
+    if (!write_text_file(request_path, body, write_error)) {
+        result.message = write_error;
+        return result;
+    }
+
+    const auto url = std::string(kInteractionsEndpoint) + std::string(api_key);
+    std::string command = "curl --silent --show-error --max-time 180 ";
+    command += "--header " + shell_quote("Content-Type: application/json");
+    command += " --data-binary @" + shell_quote(request_path.string());
+    command += " --output " + shell_quote(response_path.string());
+    command += " --write-out " + shell_quote("%{http_code}");
+    command += " " + shell_quote(url);
+    command += " > " + shell_quote(http_code_path.string());
+    command += " 2> " + shell_quote(error_path.string());
+
+    std::string response;
+    std::string error_message;
+    if (!run_curl("Gemini TTS",
+                  command,
+                  response_path,
+                  error_path,
+                  http_code_path,
+                  response,
+                  error_message)) {
+        result.message = error_message;
+        return result;
+    }
+    const auto audio_base64 = extract_audio_payload(response);
+    if (audio_base64.empty()) {
+        result.message = "Gemini TTS returned no audio data";
+        const auto api_error = extract_error_message(response);
+        if (!api_error.empty()) {
+            result.message.append(": ").append(api_error);
+        }
+        return result;
+    }
+    std::vector<std::uint8_t> audio_bytes;
+    std::string decode_error;
+    if (!decode_base64(audio_base64, audio_bytes, decode_error)) {
+        result.message = decode_error.empty() ? "failed to decode Gemini TTS audio" : decode_error;
+        return result;
+    }
+    if (!write_binary_file(output_path, audio_bytes, write_error)) {
+        result.message = write_error;
+        return result;
+    }
+    result.ok = true;
+    result.message = "Speech saved.";
+    return result;
+}
+
+} // namespace app
