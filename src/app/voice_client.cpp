@@ -475,25 +475,100 @@ std::string extract_error_message(std::string_view response) {
 }
 
 std::string extract_interaction_text(std::string_view response) {
-    auto start = response.find("\"model_output\"");
-    if (start == std::string_view::npos) {
-        start = 0;
-    }
-    std::string combined;
-    std::size_t position = start;
-    constexpr std::string_view marker = "\"text\"";
-    while ((position = response.find(marker, position)) != std::string_view::npos) {
-        const auto colon = response.find(':', position + marker.size());
-        if (colon == std::string_view::npos) {
+    // Transcription annotations repeat the transcript text (sometimes per word).
+    // Record the span of every "annotations" array so only model_output content
+    // text is collected below.
+    std::vector<std::pair<std::size_t, std::size_t>> annotation_ranges;
+    std::size_t annotation_search = 0;
+    constexpr std::string_view annotations_marker = "\"annotations\"";
+    while (true) {
+        const auto marker_pos = response.find(annotations_marker, annotation_search);
+        if (marker_pos == std::string_view::npos) {
             break;
         }
+        auto colon = marker_pos + annotations_marker.size();
+        while (colon < response.size() && std::isspace(static_cast<unsigned char>(response[colon]))) {
+            ++colon;
+        }
+        const auto array_start =
+            colon < response.size() && response[colon] == ':'
+                ? response.find('[', colon + 1)
+                : std::string_view::npos;
+        if (array_start == std::string_view::npos) {
+            annotation_search = marker_pos + annotations_marker.size();
+            break;
+        }
+        int depth = 0;
+        bool in_string = false;
+        bool escaped = false;
+        std::size_t array_end = std::string_view::npos;
+        for (std::size_t index = array_start; index < response.size(); ++index) {
+            const char ch = response[index];
+            if (in_string) {
+                if (escaped) {
+                    escaped = false;
+                }
+                else if (ch == '\\') {
+                    escaped = true;
+                }
+                else if (ch == '"') {
+                    in_string = false;
+                }
+                continue;
+            }
+            if (ch == '"') {
+                in_string = true;
+            }
+            else if (ch == '[') {
+                ++depth;
+            }
+            else if (ch == ']') {
+                --depth;
+                if (depth == 0) {
+                    array_end = index;
+                    break;
+                }
+            }
+        }
+        if (array_end == std::string_view::npos) {
+            break;
+        }
+        annotation_ranges.emplace_back(array_start, array_end);
+        annotation_search = array_end + 1;
+    }
+
+    const auto in_annotation = [&](std::size_t position) {
+        for (const auto& range : annotation_ranges) {
+            if (position >= range.first && position <= range.second) {
+                return true;
+            }
+        }
+        return false;
+    };
+
+    std::string combined;
+    std::size_t position = 0;
+    constexpr std::string_view marker = "\"text\"";
+    while ((position = response.find(marker, position)) != std::string_view::npos) {
+        const auto marker_end = position + marker.size();
+        if (in_annotation(position)) {
+            position = marker_end;
+            continue;
+        }
+        auto colon = marker_end;
+        while (colon < response.size() && std::isspace(static_cast<unsigned char>(response[colon]))) {
+            ++colon;
+        }
+        if (colon >= response.size() || response[colon] != ':') {
+            position = marker_end;
+            continue;
+        }
         std::size_t quote = colon + 1;
-        while (quote < response.size() && (response[quote] == ' ' || response[quote] == '\n' ||
-                                           response[quote] == '\r' || response[quote] == '\t')) {
+        while (quote < response.size() && std::isspace(static_cast<unsigned char>(response[quote]))) {
             ++quote;
         }
         if (quote >= response.size() || response[quote] != '"') {
-            position += marker.size();
+            position = marker_end;
             continue;
         }
         std::size_t next_pos = quote;
