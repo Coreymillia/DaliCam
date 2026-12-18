@@ -230,6 +230,9 @@ Each gallery shows the latest/selected image with its date at the top, then a co
 - **multi-select bulk actions** in day view: select all/clear, download selected images individually, or bulk delete selected images
 - open months, scroll position, and selected files are preserved across auto-refresh/navigation
 - the device gallery footer shows date/time and position (for example `AI • Dec 17 15:00 • 12/47`) and `Z/C` jumps between days
+- generated images save lightweight metadata (raw prompt, provider, model, preset, source image, timestamp) in `.meta/`
+- the preview card, thumbnail cards, and lightbox show generation metadata when available
+- **Remix**: opens the prompt/source in the WebUI with the original prompt loaded; adjust prompt/preset/model and Generate. On the device gallery, press `R` to load the image’s prompt and use the image as the next source.
 
 Each image card includes:
 
@@ -491,6 +494,7 @@ Typical paths:
 - `~/.local/share/DaliCam/webui-auth.ini` — salted WebUI password hash (created after changing the default password)
 - `~/.local/share/DaliCam/input/uploads/` — browser-uploaded images
 - `~/.local/share/DaliCam/generated/` — Gemini/OpenAI/Meta output images
+- `~/.local/share/DaliCam/generated/.meta/` — lightweight generation metadata sidecars for new images
 - `~/.local/share/DaliCam/videos/` — downloaded video clips and `jobs.ini` job state
 - `~/.local/share/DaliCam/temp/` — temporary render files
 - `~/.local/share/DaliCam/logs/` — runtime logs

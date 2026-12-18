@@ -27,7 +27,7 @@ constexpr std::array<HelpRow, 7> kAppleRows = {{
     {"Fn+P", "Voice mic"},
     {"Fn+S / Fn+D", "Volume down / up"},
     {"Fn+J", "Screenshot"},
-    {"F/X · Z/C", "Gallery move / day"},
+    {"F/X · Z/C · R", "Gallery move / day / remix"},
     {"Hold Esc / 4", "Exit app"},
 }};
 

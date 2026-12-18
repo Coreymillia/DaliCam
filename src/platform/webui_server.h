@@ -16,6 +16,8 @@
 #include <unordered_map>
 #include <vector>
 
+#include "image_metadata.h"
+
 namespace app {
 class Settings;
 struct SyncState;
@@ -146,7 +148,9 @@ private:
     static std::string source_key(Source source);
     std::string build_settings_page(const app::Settings& settings,
                                     const std::optional<LatestImage>& latest,
-                                    std::optional<std::string> message) const;
+                                    std::optional<std::string> message,
+                                    const std::optional<platform::image_metadata::ImageMetadata>& remix = std::nullopt,
+                                    std::string_view remix_filename = {}) const;
     std::string build_page(Source source,
                            std::optional<std::string> selected_filename,
                            std::optional<std::string> message = std::nullopt,

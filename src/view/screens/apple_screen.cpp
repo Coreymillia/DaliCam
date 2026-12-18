@@ -10,6 +10,7 @@
 #include "bindings.h"
 #include "gemini_client.h"
 #include "image_filters.h"
+#include "image_metadata.h"
 #include "image_preview.h"
 #include "linux_input.h"
 #include "logger.h"
@@ -471,7 +472,7 @@ void AppleScreen::build_content(lv_obj_t* content) {
     lv_obj_set_style_text_color(gallery_info_label_, lv_color_white(), 0);
 
     gallery_nav_label_ = lv_label_create(gallery_footer);
-    lv_label_set_text(gallery_nav_label_, "F/X = move   Z/C = day   Enter = select   D = delete   Esc = back");
+    lv_label_set_text(gallery_nav_label_, "F/X move  Z/C day  R remix  Enter pick  D delete  Esc back");
     lv_obj_set_width(gallery_nav_label_, LV_PCT(100));
     lv_label_set_long_mode(gallery_nav_label_, LV_LABEL_LONG_DOT);
     auto* gallery_nav_font = assets().load_standard_font(8, app::StandardFontWeight::Regular);
@@ -585,6 +586,23 @@ bool AppleScreen::handle_key(uint32_t key, bool long_pressed) {
                 return true;
             }
 
+            if (key == 'r' || key == 'R') {
+                const auto& item = gallery_items_[gallery_selected_index_];
+                const auto metadata = platform::image_metadata::load(item.path);
+                if (!metadata.present) {
+                    action_status_ = "No remix metadata for this image";
+                    refresh_status_display();
+                    return true;
+                }
+                select_gallery_item(gallery_selected_index_);
+                prompt_buffer_ = metadata.prompt;
+                refresh_prompt_display();
+                close_gallery_mode();
+                action_status_ = metadata.prompt.empty() ? "Remix loaded (preset only)" : "Remix prompt loaded";
+                refresh_status_display();
+                return true;
+            }
+
             if (key == 'd' || key == 'D') {
                 pending_confirm_source_path_ = gallery_items_[gallery_selected_index_].path;
                 confirm_action_ = ConfirmAction::DeleteGalleryImage;
@@ -652,6 +670,9 @@ bool AppleScreen::handle_key(uint32_t key, bool long_pressed) {
 
                 std::error_code delete_error;
                 const bool removed = std::filesystem::remove(pending_confirm_source_path_, delete_error);
+                if (removed && !delete_error) {
+                    platform::image_metadata::remove(pending_confirm_source_path_);
+                }
                 if (!removed || delete_error) {
                     LOG_WARN("failed to delete gallery image {}: {}",
                              pending_confirm_source_path_.string(),
@@ -1482,6 +1503,39 @@ bool AppleScreen::generate_image(const std::optional<std::filesystem::path>& sou
                  settings_.default_personality,
                  result.message);
         return false;
+    }
+
+    platform::image_metadata::ImageMetadata metadata;
+    metadata.prompt = prompt_buffer_;
+    metadata.full_prompt = prompt;
+    metadata.provider = std::string(app::provider_to_string(provider));
+    metadata.model = model;
+    metadata.preset_id = settings_.default_personality;
+    if (app::Settings::is_custom_personality(settings_.default_personality)) {
+        metadata.preset_label = "Custom";
+    }
+    else if (const auto* preset = app::find_prompt_preset(settings_.default_personality)) {
+        metadata.preset_label = std::string(preset->label);
+    }
+    else {
+        metadata.preset_label = settings_.default_personality;
+    }
+    if (source_image_path) {
+        metadata.source_filename = source_image_path->filename().string();
+        if (source_image_path->parent_path() == paths_.camera_dir()) {
+            metadata.source = "camera";
+        }
+        else if (source_image_path->parent_path() == paths_.generated_dir()) {
+            metadata.source = "generated";
+        }
+        else if (source_image_path->parent_path() == paths_.uploads_dir()) {
+            metadata.source = "uploads";
+        }
+    }
+    metadata.created_at = platform::image_metadata::current_utc_timestamp();
+    std::string metadata_error;
+    if (!platform::image_metadata::save(result.image_path, metadata, metadata_error)) {
+        LOG_WARN("could not save image metadata for {}: {}", result.image_path.string(), metadata_error);
     }
 
     set_preview_image(result.image_path);

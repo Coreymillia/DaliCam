@@ -1615,6 +1615,7 @@ bool ImageViewerServer::handle_client(int client_fd) {
                 if (const auto image = image_by_name(*bulk_delete_source, filename)) {
                     std::error_code remove_error;
                     if (std::filesystem::remove(image->path, remove_error) && !remove_error) {
+                        platform::image_metadata::remove(image->path);
                         ++deleted;
                         removed_any = true;
                     }
@@ -1662,7 +1663,17 @@ bool ImageViewerServer::handle_client(int client_fd) {
                 }
             }
         }
-        const auto body = build_settings_page(settings, current, std::nullopt);
+        std::optional<platform::image_metadata::ImageMetadata> remix_metadata;
+        std::string remix_filename;
+        if (current && query_fields.find("remix") != query_fields.end()) {
+            auto metadata = platform::image_metadata::load(current->image.path);
+            if (metadata.present) {
+                remix_metadata = std::move(metadata);
+                remix_filename = current->image.filename;
+            }
+        }
+        const auto body = build_settings_page(settings, current, std::nullopt,
+                                              remix_metadata, remix_filename);
         return send_text(client_fd, 200, "OK", "text/html; charset=utf-8", body);
     }
 
@@ -2697,6 +2708,8 @@ bool ImageViewerServer::handle_client(int client_fd) {
         const std::string prompt = app::build_prompt_for_settings(settings, user_prompt);
 
         std::optional<std::filesystem::path> source_image_path;
+        std::string source_kind_name;
+        std::string source_filename_value;
         if (const auto source_it = fields.find("source"); source_it != fields.end()) {
             if (const auto filename_it = fields.find("source_filename"); filename_it != fields.end() && !filename_it->second.empty()) {
                 std::optional<Source> source;
@@ -2714,6 +2727,8 @@ bool ImageViewerServer::handle_client(int client_fd) {
                 if (source) {
                     if (const auto image = image_by_name(*source, filename_it->second)) {
                         source_image_path = image->path;
+                        source_kind_name = source_key(*source);
+                        source_filename_value = image->filename;
                     }
                 }
             }
@@ -2798,6 +2813,27 @@ bool ImageViewerServer::handle_client(int client_fd) {
                                                               false));
             return send_text(client_fd, 500, "Internal Server Error", "text/html; charset=utf-8", body);
         }
+
+        platform::image_metadata::ImageMetadata metadata;
+        metadata.prompt = user_prompt;
+        metadata.full_prompt = prompt;
+        metadata.provider = std::string(app::provider_to_string(provider));
+        metadata.model = model;
+        metadata.preset_id = settings.default_personality;
+        if (app::Settings::is_custom_personality(settings.default_personality)) {
+            metadata.preset_label = "Custom";
+        }
+        else if (const auto* preset = app::find_prompt_preset(settings.default_personality)) {
+            metadata.preset_label = std::string(preset->label);
+        }
+        else {
+            metadata.preset_label = settings.default_personality;
+        }
+        metadata.source = source_kind_name;
+        metadata.source_filename = source_filename_value;
+        metadata.created_at = platform::image_metadata::current_utc_timestamp();
+        std::string metadata_error;
+        (void) platform::image_metadata::save(result.image_path, metadata, metadata_error);
 
         std::optional<LatestImage> current;
         if (const auto image = image_by_name(Source::Generated, output_path.filename().string())) {
@@ -2953,6 +2989,9 @@ bool ImageViewerServer::handle_client(int client_fd) {
 
         std::error_code remove_error;
         const auto removed = std::filesystem::remove(image->path, remove_error);
+        if (removed && !remove_error) {
+            platform::image_metadata::remove(image->path);
+        }
         if (!removed || remove_error) {
             const auto body = build_page(route->source,
                                          std::nullopt,
@@ -4230,9 +4269,12 @@ std::string ImageViewerServer::build_login_page(std::optional<std::string> messa
     return html.str();
 }
 
-std::string ImageViewerServer::build_settings_page(const app::Settings& settings,
-                                                   const std::optional<LatestImage>& latest,
-                                                   std::optional<std::string> message) const {
+std::string ImageViewerServer::build_settings_page(
+    const app::Settings& settings,
+    const std::optional<LatestImage>& latest,
+    std::optional<std::string> message,
+    const std::optional<platform::image_metadata::ImageMetadata>& remix,
+    std::string_view remix_filename) const {
     std::ostringstream html;
     html << "<!doctype html><html><head><meta charset=\"utf-8\">"
          << "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
@@ -4279,6 +4321,18 @@ std::string ImageViewerServer::build_settings_page(const app::Settings& settings
 
     if (message) {
         html << *message;
+    }
+    if (remix && remix->present) {
+        html << "<div class=\"message ok\"><strong>Remixing " << escape_html(remix_filename) << "</strong>"
+             << "<div>Prompt and source image loaded from generation metadata. "
+             << "Adjust the prompt or change provider/model/preset below (save settings if you change them), then Generate.</div>";
+        if (!remix->provider.empty() || !remix->model.empty() || !remix->preset_label.empty()) {
+            html << "<div class=\"small\" style=\"margin-top:6px\">Original: "
+                 << escape_html(remix->provider.empty() ? "AI" : remix->provider)
+                 << (remix->model.empty() ? "" : " / " + escape_html(remix->model))
+                 << (remix->preset_label.empty() ? "" : " • " + escape_html(remix->preset_label)) << "</div>";
+        }
+        html << "</div>";
     }
 
     const bool webui_default_password =
@@ -4364,10 +4418,13 @@ std::string ImageViewerServer::build_settings_page(const app::Settings& settings
          << "</div>"
          << "<div class=\"card\">"
          << "<div class=\"section-title\"><strong>Generate image</strong><span class=\"small\">Press Enter or click Generate</span></div>"
-         << "<form id=\"generate-form\" method=\"post\" action=\"/generate\" data-has-image=\"" << (latest ? "yes" : "no") << "\">"
+         << "<form id=\"generate-form\" method=\"post\" action=\"/generate\" data-has-image=\"" << (latest ? "yes" : "no") << "\""
+         << (remix && remix->present ? " data-remix=\"yes\"" : "") << ">"
          << "<input id=\"generate-source\" type=\"hidden\" name=\"source\" value=\"" << (latest ? source_key(latest->source) : std::string()) << "\">"
          << "<input id=\"generate-source-filename\" type=\"hidden\" name=\"source_filename\" value=\"" << (latest ? escape_html(latest->image.filename) : std::string()) << "\">"
-         << "<input id=\"generate-prompt\" name=\"prompt\" type=\"text\" placeholder=\"Optional prompt — blank uses preset only\" autocomplete=\"off\" spellcheck=\"true\">";
+         << "<input id=\"generate-prompt\" name=\"prompt\" type=\"text\" value=\""
+         << escape_html(remix && remix->present ? remix->prompt : std::string())
+         << "\" placeholder=\"Optional prompt — blank uses preset only\" autocomplete=\"off\" spellcheck=\"true\">";
 
     html << "<div class=\"actions\" style=\"margin-top:10px\">"
          << "<button id=\"generate-button\" type=\"submit\">Generate image</button>"
@@ -4382,13 +4439,16 @@ std::string ImageViewerServer::build_settings_page(const app::Settings& settings
          << "<div class=\"small\" style=\"margin-top:10px\">Take a photo without touching the device.</div>"
          << "</div>"
          << "<script>"
-         << "(function(){const form=document.getElementById('generate-form');const prompt=document.getElementById('generate-prompt');const button=document.getElementById('generate-button');const status=document.getElementById('generate-status');if(!form||!prompt||!button||!status){return;}form.addEventListener('submit',async function(event){event.preventDefault();const hasImage=form.dataset.hasImage==='yes';const text=(prompt.value||'').trim();const confirmText=hasImage?(text?'Generate from the latest image with this prompt?':'Generate from the latest image using the preset only?'):(text?'Generate a new image with this prompt?':'Generate a new image using the preset only?');if(!window.confirm(confirmText)){return;}button.disabled=true;button.textContent='Generating…';status.textContent='Generating image… this can take a moment. Please keep this page open.';prompt.disabled=true;try{const body=new URLSearchParams(new FormData(form));const response=await fetch(form.action,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body});const html=await response.text();document.open();document.write(html);document.close();}catch(error){button.disabled=false;button.textContent='Generate image';prompt.disabled=false;status.textContent='Generation failed.';}});})();"
+         << "(function(){const form=document.getElementById('generate-form');const prompt=document.getElementById('generate-prompt');const source=document.getElementById('generate-source');const filename=document.getElementById('generate-source-filename');if(!form||!prompt){return;}const key='dalicam-remix-draft';try{if(form.dataset.remix==='yes'){sessionStorage.setItem(key,JSON.stringify({prompt:prompt.value||'',source:source?source.value:'',file:filename?filename.value:''}));}else{const raw=sessionStorage.getItem(key);if(raw){const draft=JSON.parse(raw);if(draft&&typeof draft.prompt==='string'){prompt.value=draft.prompt;if(source&&draft.source){source.value=draft.source;}if(filename&&draft.file){filename.value=draft.file;}form.dataset.remix='yes';}}}}catch(_){}prompt.addEventListener('input',function(){if(form.dataset.remix!=='yes'){return;}try{sessionStorage.setItem(key,JSON.stringify({prompt:prompt.value||'',source:source?source.value:'',file:filename?filename.value:''}));}catch(_){}});})();"
+         << "</script>"
+         << "<script>"
+         << "(function(){const form=document.getElementById('generate-form');const prompt=document.getElementById('generate-prompt');const button=document.getElementById('generate-button');const status=document.getElementById('generate-status');if(!form||!prompt||!button||!status){return;}form.addEventListener('submit',async function(event){event.preventDefault();const hasImage=form.dataset.hasImage==='yes';const text=(prompt.value||'').trim();const confirmText=hasImage?(text?'Generate from the latest image with this prompt?':'Generate from the latest image using the preset only?'):(text?'Generate a new image with this prompt?':'Generate a new image using the preset only?');if(!window.confirm(confirmText)){return;}button.disabled=true;button.textContent='Generating…';status.textContent='Generating image… this can take a moment. Please keep this page open.';prompt.disabled=true;try{const body=new URLSearchParams(new FormData(form));const response=await fetch(form.action,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body});const html=await response.text();try{sessionStorage.removeItem('dalicam-remix-draft');}catch(_){}document.open();document.write(html);document.close();}catch(error){button.disabled=false;button.textContent='Generate image';prompt.disabled=false;status.textContent='Generation failed.';}});})();"
          << "</script>"
          << "<script>"
          << "(function(){const form=document.getElementById('capture-form');const button=document.getElementById('capture-button');const status=document.getElementById('capture-status');if(!form||!button||!status){return;}form.addEventListener('submit',async function(event){event.preventDefault();if(!window.confirm('Capture a new photo now?')){return;}button.disabled=true;status.textContent='Capturing…';try{const response=await fetch(form.action,{method:'POST'});const html=await response.text();document.open();document.write(html);document.close();}catch(error){button.disabled=false;status.textContent='Capture failed.';}});})();"
          << "</script>"
          << "<script>"
-         << "(function(){const latestImage=document.getElementById('latest-image');const latestSource=document.getElementById('latest-source');const latestFile=document.getElementById('latest-file');const latestSize=document.getElementById('latest-size');const latestDimensions=document.getElementById('latest-dimensions');const generateForm=document.getElementById('generate-form');const generateSource=document.getElementById('generate-source');const generateSourceFilename=document.getElementById('generate-source-filename');async function refreshState(){try{const response=await fetch('/api/state',{cache:'no-store'});if(!response.ok){return;}const state=await response.json();if(generateForm){generateForm.dataset.hasImage=state.has_image?'yes':'no';}if(latestImage){if(state.current_url){latestImage.src=state.current_url;latestImage.style.display='';}else{latestImage.style.display='none';}}if(latestSource){latestSource.textContent=state.current_source?('Source: '+state.current_source):'Source: none';}if(latestFile){latestFile.textContent=state.current_filename?('File: '+state.current_filename):'No image';}if(latestSize){latestSize.textContent=state.current_size_bytes>0?('Size: '+state.current_size_bytes+' bytes'):'';}if(latestDimensions){latestDimensions.textContent=(state.current_width>0&&state.current_height>0)?('Dimensions: '+state.current_width+' × '+state.current_height):'';}if(generateSource){generateSource.value=state.current_source||'';}if(generateSourceFilename){generateSourceFilename.value=state.current_filename||'';}}catch(error){}}refreshState();setInterval(refreshState,2000);})();"
+         << "(function(){const latestImage=document.getElementById('latest-image');const latestSource=document.getElementById('latest-source');const latestFile=document.getElementById('latest-file');const latestSize=document.getElementById('latest-size');const latestDimensions=document.getElementById('latest-dimensions');const generateForm=document.getElementById('generate-form');const generateSource=document.getElementById('generate-source');const generateSourceFilename=document.getElementById('generate-source-filename');async function refreshState(){try{const response=await fetch('/api/state',{cache:'no-store'});if(!response.ok){return;}const state=await response.json();if(generateForm){generateForm.dataset.hasImage=state.has_image?'yes':'no';}if(latestImage){if(state.current_url){latestImage.src=state.current_url;latestImage.style.display='';}else{latestImage.style.display='none';}}if(latestSource){latestSource.textContent=state.current_source?('Source: '+state.current_source):'Source: none';}if(latestFile){latestFile.textContent=state.current_filename?('File: '+state.current_filename):'No image';}if(latestSize){latestSize.textContent=state.current_size_bytes>0?('Size: '+state.current_size_bytes+' bytes'):'';}if(latestDimensions){latestDimensions.textContent=(state.current_width>0&&state.current_height>0)?('Dimensions: '+state.current_width+' × '+state.current_height):'';}if(generateForm&&generateForm.dataset.remix!=='yes'){if(generateSource){generateSource.value=state.current_source||'';}if(generateSourceFilename){generateSourceFilename.value=state.current_filename||'';}}}catch(error){}}refreshState();setInterval(refreshState,2000);})();"
          << "</script>"
          << "</div>"
          << "</div>";
@@ -5570,6 +5630,7 @@ std::string ImageViewerServer::build_page(Source source,
          << "@media (max-width:600px){.lightbox-stage{grid-template-columns:1fr;}.lightbox-stage .gallery-btn{display:none;}}"
          << ".section-title{display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin-bottom:10px;}"
          << ".small{color:#bbb;font-size:0.92rem;}"
+         << ".prompt-meta{white-space:pre-wrap;overflow-wrap:anywhere;color:#ddd;font-size:0.9rem;line-height:1.35;margin-top:4px;}"
          << ".notice{padding:16px;}"
          << "code{background:#222;padding:2px 6px;border-radius:4px;}"
          << "</style></head><body>"
@@ -5613,15 +5674,40 @@ std::string ImageViewerServer::build_page(Source source,
         if (selected_image->width > 0 && selected_image->height > 0) {
             html << "<span>Dimensions: " << selected_image->width << " × " << selected_image->height << "</span>";
         }
+        const auto selected_metadata = platform::image_metadata::load(selected_image->path);
+        if (selected_metadata.present) {
+            html << "<div class=\"meta\">"
+                 << "<span>Provider: " << escape_html(selected_metadata.provider.empty() ? "AI" : selected_metadata.provider) << "</span>";
+            if (!selected_metadata.model.empty()) {
+                html << "<span>Model: " << escape_html(selected_metadata.model) << "</span>";
+            }
+            if (!selected_metadata.preset_label.empty()) {
+                html << "<span>Preset: " << escape_html(selected_metadata.preset_label) << "</span>";
+            }
+            if (!selected_metadata.source_filename.empty()) {
+                html << "<span>Source: " << escape_html(selected_metadata.source)
+                     << (selected_metadata.source.empty() ? "" : " / ")
+                     << escape_html(selected_metadata.source_filename) << "</span>";
+            }
+            html << "</div>";
+            if (!selected_metadata.prompt.empty() || !selected_metadata.full_prompt.empty()) {
+                html << "<div class=\"prompt-meta\"><strong>Prompt:</strong> "
+                     << escape_html(selected_metadata.prompt.empty() ? selected_metadata.full_prompt : selected_metadata.prompt)
+                     << "</div>";
+            }
+        }
         html << "</div>"
              << "<div class=\"actions\">"
              << "<a href=\"" << raw_base << "/" << selected_image->filename << "\" target=\"_blank\" rel=\"noopener\">Open raw</a>"
              << "<a href=\"" << gallery_base << "\">All dates</a>";
+        const auto selected_source_key = std::string(source_key(source));
+        if (selected_metadata.present) {
+            html << "<a href=\"/settings?source=" << url_encode(selected_source_key)
+                 << "&file=" << url_encode(selected_image->filename)
+                 << "&remix=1\">Remix</a>";
+        }
         if (selected_filename) {
-            html << "<a href=\"/settings?source="
-                 << url_encode(source == Source::Camera ? "camera"
-                              : source == Source::Generated ? "generated"
-                                                            : "uploads")
+            html << "<a href=\"/settings?source=" << url_encode(selected_source_key)
                  << "&file=" << url_encode(selected_image->filename) << "\">Select for editing</a>";
         }
         html << "</div></section>";
@@ -5673,6 +5759,13 @@ std::string ImageViewerServer::build_page(Source source,
                                                 "?day=" + url_encode(*selected_day);
                 const std::string raw_link = raw_base + "/" + entry->filename;
                 const std::string thumb_link = thumb_base + "/" + entry->filename;
+                const std::string remix_link = std::string("/settings?source=") + url_encode(source_key_value) +
+                                               "&file=" + url_encode(entry->filename) + "&remix=1";
+                const auto metadata = platform::image_metadata::load(entry->path);
+                const std::string source_label_text = metadata.source_filename.empty()
+                                                          ? std::string()
+                                                          : (metadata.source.empty() ? metadata.source_filename
+                                                                                     : metadata.source + " / " + metadata.source_filename);
                 const std::string dimensions_text = entry->width > 0 && entry->height > 0
                                                        ? std::to_string(entry->width) + " × " + std::to_string(entry->height)
                                                        : std::string("Unknown");
@@ -5683,7 +5776,14 @@ std::string ImageViewerServer::build_page(Source source,
                      << "\" data-delete=\"" << escape_html(delete_link)
                      << "\" data-date=\"" << escape_html(format_date_time_label(entry->modified_at))
                      << "\" data-size=\"" << escape_html(format_bytes(entry->size_bytes))
-                     << "\" data-dimensions=\"" << escape_html(dimensions_text) << "\">"
+                     << "\" data-dimensions=\"" << escape_html(dimensions_text)
+                     << "\" data-meta-present=\"" << (metadata.present ? "1" : "0")
+                     << "\" data-prompt=\"" << escape_html(metadata.prompt)
+                     << "\" data-provider=\"" << escape_html(metadata.provider)
+                     << "\" data-model=\"" << escape_html(metadata.model)
+                     << "\" data-preset=\"" << escape_html(metadata.preset_label)
+                     << "\" data-source=\"" << escape_html(source_label_text)
+                     << "\" data-remix=\"" << (metadata.present ? escape_html(remix_link) : std::string()) << "\">"
                      << "<input type=\"checkbox\" class=\"thumb-select\" value=\""
                      << escape_html(entry->filename) << "\" aria-label=\"Select " << escape_html(entry->filename) << "\">"
                      << "<a class=\"thumb-image\" href=\"" << raw_link << "\">"
@@ -5691,10 +5791,17 @@ std::string ImageViewerServer::build_page(Source source,
                      << "\" alt=\"" << escape_html(entry->filename) << "\"></a>"
                      << "<span class=\"thumb-meta\">" << escape_html(entry->filename) << "</span>"
                      << "<span class=\"thumb-sub\">" << escape_html(format_date_time_label(entry->modified_at)) << " • "
-                     << escape_html(format_bytes(entry->size_bytes)) << "</span>"
-                     << "<div class=\"thumb-actions\">"
-                     << "<a href=\"" << select_link << "\">Select for editing</a>"
-                     << "<a href=\"" << raw_link << "\" target=\"_blank\" rel=\"noopener\">Open raw</a>"
+                     << escape_html(format_bytes(entry->size_bytes)) << "</span>";
+                if (metadata.present && (!metadata.preset_label.empty() || !metadata.model.empty())) {
+                    html << "<span class=\"thumb-sub\">" << escape_html(metadata.preset_label)
+                         << (metadata.model.empty() ? "" : " • " + escape_html(metadata.model)) << "</span>";
+                }
+                html << "<div class=\"thumb-actions\">"
+                     << "<a href=\"" << select_link << "\">Select for editing</a>";
+                if (metadata.present) {
+                    html << "<a href=\"" << escape_html(remix_link) << "\">Remix</a>";
+                }
+                html << "<a href=\"" << raw_link << "\" target=\"_blank\" rel=\"noopener\">Open raw</a>"
                      << "<a href=\"" << download_link << "\" download>Download</a>"
                      << "<form method=\"post\" action=\"" << delete_link << "\" onsubmit=\"return confirm('Delete this image?');\">"
                      << "<button type=\"submit\">Delete</button>"
@@ -5754,8 +5861,11 @@ std::string ImageViewerServer::build_page(Source source,
              << "<button type=\"button\" class=\"gallery-btn\" id=\"lb-next\" aria-label=\"Next image\">›</button>"
              << "</div>"
              << "<div class=\"lightbox-info\">"
+             << "<div style=\"flex:1 1 100%;display:grid;gap:4px;\">"
              << "<div id=\"lb-meta\" class=\"meta\"></div>"
+             << "<div id=\"lb-prompt\" class=\"prompt-meta\"></div></div>"
              << "<div class=\"actions\">"
+             << "<a id=\"lb-remix\" class=\"gallery-btn primary\" style=\"display:none\">Remix</a>"
              << "<a id=\"lb-raw\" class=\"gallery-btn\" target=\"_blank\" rel=\"noopener\">Open raw</a>"
              << "<a id=\"lb-download\" class=\"gallery-btn\" download>Download</a>"
              << "<form id=\"lb-delete-form\" method=\"post\" onsubmit=\"return confirm('Delete this image?');\">"
@@ -5901,7 +6011,28 @@ std::string ImageViewerServer::build_page(Source source,
     const deleteForm = document.getElementById('lb-delete-form');
     if (image) { image.src = card.dataset.raw; image.alt = card.dataset.filename || 'Image'; }
     if (title) title.textContent = (card.dataset.filename || 'Image') + '  (' + (lightboxIndex + 1) + '/' + cards.length + ')';
-    if (meta) meta.textContent = [card.dataset.date, card.dataset.size, card.dataset.dimensions ? 'Dimensions: ' + card.dataset.dimensions : ''].filter(Boolean).join(' • ');
+    const metaParts = [card.dataset.date, card.dataset.size, card.dataset.dimensions ? 'Dimensions: ' + card.dataset.dimensions : ''];
+    if (card.dataset.metaPresent === '1') {
+      if (card.dataset.provider) metaParts.push(card.dataset.provider + (card.dataset.model ? ' / ' + card.dataset.model : ''));
+      if (card.dataset.preset) metaParts.push('Preset: ' + card.dataset.preset);
+      if (card.dataset.source) metaParts.push('Source: ' + card.dataset.source);
+    }
+    if (meta) meta.textContent = metaParts.filter(Boolean).join(' • ');
+    const promptEl = document.getElementById('lb-prompt');
+    if (promptEl) {
+      if (card.dataset.metaPresent === '1') {
+        promptEl.style.display = '';
+        promptEl.textContent = 'Prompt: ' + (card.dataset.prompt || '(preset only)');
+      } else {
+        promptEl.style.display = 'none';
+        promptEl.textContent = '';
+      }
+    }
+    const remixEl = document.getElementById('lb-remix');
+    if (remixEl) {
+      if (card.dataset.remix) { remixEl.href = card.dataset.remix; remixEl.style.display = ''; }
+      else { remixEl.style.display = 'none'; remixEl.removeAttribute('href'); }
+    }
     if (raw) raw.href = card.dataset.raw;
     if (download) { download.href = card.dataset.download; download.download = card.dataset.filename || ''; }
     if (deleteForm) deleteForm.action = card.dataset.delete;
