@@ -1,6 +1,6 @@
 # DaliCam
 
-DaliCam is a CardputerZero image, video, and text workflow app for capturing photos, uploading test images, browsing galleries, generating new images with Gemini, OpenAI, and Meta models, and chatting with a text-only **Chatbot** on the device or in the WebUI using Gemini, OpenAI, Meta, or DeepSeek chat models. It also includes a browser-based **Online Listings** workspace that turns an item photo into a copy-ready store listing, and a **Video Editor / Video Gallery** powered by Meta Muse Video 2 or Gemini Omni 1.2 Flash using the provider selected in DaliCam settings.
+DaliCam is a CardputerZero image, video, and chat workflow app for capturing photos, uploading test images, browsing galleries, generating new images with Gemini, OpenAI, and Meta models, and using a **Chatbot** on the device or in the WebUI. Text chat works with Gemini, OpenAI, Meta, or DeepSeek chat models; the device also supports optional voice input and spoken replies using Gemini transcription and Gemini TTS. **Voice mode requires a Gemini API key**, even when the text Chat provider uses OpenAI, Meta, or DeepSeek. DaliCam also includes a browser-based **Online Listings** workspace that turns an item photo into a copy-ready store listing, and a **Video Editor / Video Gallery** powered by Meta Muse Video 2 or Gemini Omni 1.2 Flash using the provider selected in DaliCam settings.
 
 It is designed to run **stand-alone on the device first**, with a WebUI companion on port `8080` for settings, gallery browsing, uploads, remote capture, and Online Listings.
 
@@ -22,8 +22,8 @@ DaliCam currently provides:
 - compact camera-first device layout with a letterboxed preview and clean preview cancellation
 - auto-hiding gallery overlays that stay out of the way while browsing
 - compact scrollable settings with provider-aware API key and model controls
-- text-only **Chatbot** with separate chat-provider selection (Gemini, OpenAI, Meta, or DeepSeek), curated personalities, custom personality editing, saved conversations, and DeepSeek thinking-mode control
-- optional on-device **voice mode** using Gemini transcription and Gemini TTS with 30 voices, personality-linked voice defaults, mute, and physical volume-key support
+- **Chatbot** for text chat on the device and in the WebUI with separate chat-provider selection (Gemini, OpenAI, Meta, or DeepSeek), curated personalities, custom personality editing, saved conversations, and DeepSeek thinking-mode control
+- optional on-device **voice chatbot** using Gemini transcription and Gemini TTS with 30 voices, personality-linked voice defaults, Talk/Stop, Mute/Unmute, and physical volume-key support — **voice mode requires a Gemini API key**
 - 5-button device toolbar that toggles between Image Bot and Chat Bot
 - QR code overlay in device settings for the eBay store, YouTube channel, and GitHub repository
 - idle screensaver with selectable timeout, an AI gallery slideshow, and procedural Scope, Rain, Orbit, Pulse, and CRT animations
@@ -38,7 +38,7 @@ DaliCam currently provides:
 1. Launch DaliCam on the device.
 2. From a PC or phone on the same network, open a browser and go to:
    - `http://<device-ip>:8080`
-3. Set your Gemini, OpenAI, or Meta API key. You should also be able to set the key on the device if you feel so inclined, however, the OpenAI key field MAY NOT WORK on the device. You may have to set it via WebUI in your browser. 
+3. Set your Gemini, OpenAI, or Meta API key. You should also be able to set the key on the device if you feel so inclined, however, the OpenAI key field MAY NOT WORK on the device. You may have to set it via WebUI in your browser. For Chatbot text chat, choose a Chat provider (Gemini, OpenAI, Meta, or DeepSeek) and enter its key. **On-device voice mode requires a Gemini API key regardless of the text Chat provider.**
 4. Choose a model and personality preset.
 5. Capture, upload, or select an image.
 6. Add an optional prompt and generate.
@@ -159,13 +159,13 @@ The settings screen uses a compact scrollable row layout:
 - **DeepSeek key** — DeepSeek API key for chat only (chat-only provider; separate from image providers)
 - **Personality** — image generation preset
 - **Chat persona** — conversational personality used by the Chatbot
-- **Voice mode** — Off/On for on-device voice input and spoken replies
-- **Voice** — Auto (personality voice) or one of 30 Gemini voice names
+- **Voice mode** — Off/On for on-device voice input and spoken replies (**requires a Gemini API key**)
+- **Voice** — Auto (personality voice) or one of 30 Gemini voice names (Gemini key required)
 - **Screensaver** — Off, AI, Camera, Mixed, Scope, Rain, Orbit, Pulse, or CRT
 - **Timeout** — 30 seconds through 3 minutes in 30-second steps
 - **QR Codes** — opens a full-screen overlay with QR codes for the eBay store, YouTube channel, and GitHub repository
 
-Up/Down moves between rows, Left/Right changes values, typing edits the active API key, Enter saves, and Esc returns. Select **QR Codes** and press Enter/Right (or click it) to open the QR overlay; press Esc/Back or click the backdrop to close it. Use **Chat** on the main toolbar to toggle into the on-device Chatbot screen; the Chatbot screen has an **Image** button (or Esc) to return to the image workflow.
+Up/Down moves between rows, Left/Right changes values, typing edits the active API key, Enter saves, and Esc returns. Select **QR Codes** and press Enter/Right (or click it) to open the QR overlay; press Esc/Back or click the backdrop to close it. Use **Chat** on the main toolbar to toggle into the on-device Chatbot screen; the Chatbot screen has an **Image** button (or Esc) to return to the image workflow. On the Chatbot screen you can type and send text messages, or use **Talk/Stop** for voice input and **Mute/Unmute** for spoken replies when Voice mode is enabled and a Gemini API key is configured.
 
 ### Screensaver
 
@@ -189,7 +189,7 @@ The WebUI home page contains:
 - Remote capture button
 - upload area
 - latest image preview
-- **Chatbot** button for the text chatbot workspace
+- **Chatbot** button for the text chat workspace and device voice settings
 - **Online Listings** button for the separate listing workspace
 
 ### WebUI prompt box
@@ -282,9 +282,9 @@ Video jobs are asynchronous. DaliCam stores each job in `videos/jobs.ini`, polls
 
 Saved clips appear in the **Video Gallery** page linked from the DaliCam home page (`/video-gallery`) and inside the Video Editor page. Videos can be played directly in the browser, downloaded, or deleted.
 
-### Chatbot
+### Chatbot (text and voice)
 
-The **Chatbot** is a text-only chat workspace available from the single **Chatbot** button on the DaliCam Home page (`/chatbot`) and from the **Chat** button on the device main toolbar. It uses the **Provider**, API key, and chat model selected in DaliCam settings.
+The **Chatbot** is available from the **Chatbot** button on the DaliCam Home page (`/chatbot`) and from the **Chat** button on the device main toolbar. Text chat works on both the device and in the WebUI and uses the selected **Chat provider**, matching API key, and chat model. Device voice mode is optional and adds microphone transcription and spoken replies; it uses Gemini for both speech-to-text and text-to-speech, so **voice mode only works with a Gemini API key** (even if text chat uses OpenAI, Meta, or DeepSeek).
 
 Chat models:
 
@@ -299,7 +299,7 @@ DeepSeek thinking mode is **off by default** for fast casual chat and can be cha
 
 ### Device voice mode
 
-Voice mode is **device-only**; the WebUI can configure it but does not record or play audio. Voice mode is **Off by default** and persists in `settings.ini`.
+**Voice mode only works with a Gemini API key.** Gemini is used for both speech-to-text and text-to-speech regardless of the text Chat provider; without a Gemini key, use text chat instead. Voice input and playback run only on the device — the WebUI can configure voice settings but does not record or play browser audio. Voice mode is **Off by default** and persists in `settings.ini`.
 
 When enabled, the on-device Chatbot uses:
 
@@ -307,7 +307,7 @@ When enabled, the on-device Chatbot uses:
 2. The normal selected text Chat provider/model and Chatbot personality
 3. **Text to speech:** `gemini-3.8-flash-lite-tts` with the selected Gemini voice
 
-The transcript becomes the normal user message and the assistant reply stays in the same shared text chat history. Voice mode requires a Gemini API key even when the text chat provider is OpenAI, Meta, or DeepSeek.
+The transcript becomes the normal user message and the assistant reply stays in the same shared text chat history.
 
 The Chat screen adds **Talk/Stop** and **Mute/Unmute** controls. Talk records a short clip with the device microphone, stops, transcribes, sends the text message, and speaks the reply when Voice mode is on. Mute stops current speech and suppresses playback while keeping text and voice input working. Physical volume keys adjust the system output volume through `wpctl`; on the CardputerZero keyboard these are **Fn+S** (volume down) and **Fn+D** (volume up), and they also work while the screensaver is showing. The **Sym** key types symbols such as `?`, `!`, `@`, and brackets in the Chat input. Use Up/Down or PageUp/PageDown (Fn+F/Fn+X, Fn+L/Fn+M on the device keyboard) or Home/End to scroll the chat history; Tab moves focus to the top controls.
 
@@ -330,7 +330,12 @@ Custom personalities fall back to `Kore` in Auto mode. Selecting a specific voic
 
 Chatbot features:
 
-- text conversations with multi-turn history sent to the selected provider
+- text chat on the device and in the WebUI with Gemini, OpenAI, Meta, or DeepSeek chat providers
+- multi-turn conversation history sent to the selected provider
+- optional device-only voice conversations: Talk/Stop recording, Gemini transcription, a reply from the selected text Chat provider, and Gemini TTS playback
+- 30 Gemini TTS voices with personality-linked Auto defaults and WebUI/device voice selection
+- Mute/Unmute, physical volume-key control, and voice settings persisted in `settings.ini` (**Gemini API key required for voice**)
+- device Chat keyboard support for Sym symbols, history scrolling with Up/Down, PageUp/PageDown, Home/End, and Tab focus navigation
 - 10 curated personalities: Neutral, Friendly, Tutor, Detective, Philosopher, Zen, Mythic Oracle, Roast Bot, Word Game Bot, and Occam's Razor
 - create, edit, delete, and select personalities from the WebUI
 - select the active chat personality from the device Settings screen
@@ -390,6 +395,8 @@ OpenAI video generation is not available yet.
 - `deepseek-v4-pro` — DeepSeek V4 Pro (reasoning/research-style answers)
 
 ### Supported voice models
+
+Voice mode requires a Gemini API key; text chat can still use any supported Chat provider.
 
 - `gemini-transcribe-1` — Gemini Transcribe 1 (device speech-to-text)
 - `gemini-3.8-flash-lite-tts` — Gemini 3.8 Flash-Lite TTS (device spoken replies)
@@ -540,8 +547,8 @@ These are the next ideas being considered for later work:
 - The WebUI is meant for testing, administration, and image management while still keeping the device usable on its own.
 - Online Listings is browser-only; it uses the uploaded item image and the AI provider selected in DaliCam settings (Meta uses `muse-spark-1.3` for listing text).
 - Video generation is WebUI-only and uses the provider selected in DaliCam settings: Meta `muse-video-2.0` or Gemini `gemini-omni-1.2-flash`; it does not add controls to the device UI. OpenAI video generation is not available yet.
-- Chatbot is available on both the device and WebUI. It uses the selected chat provider (Gemini, OpenAI, Meta, or DeepSeek), matching API key, and chat model, shares bounded conversation history, and automatically prunes the oldest chat history after 10 saved sessions or 1 GB of stored chat data. DeepSeek is chat-only and does not appear in the image provider selector.
-- Device voice mode uses Gemini Transcribe 1 and Gemini 3.8 Flash-Lite TTS, persists Voice mode/voice selection in `settings.ini`, supports 30 Gemini voices with personality defaults and a global override, includes runtime Mute, and routes physical volume keys through `wpctl`.
+- Chatbot text chat is available on both the device and WebUI. It uses the selected Chat provider (Gemini, OpenAI, Meta, or DeepSeek), matching API key, and chat model, shares bounded conversation history, and automatically prunes the oldest chat history after 10 saved sessions or 1 GB of stored chat data. DeepSeek is chat-only and does not appear in the image provider selector.
+- Device voice mode adds Gemini Transcribe 1 and Gemini 3.8 Flash-Lite TTS to the Chatbot, persists Voice mode/voice selection in `settings.ini`, supports 30 Gemini voices with personality defaults and a global override, includes Talk/Stop and runtime Mute, and routes physical volume keys through `wpctl`. **Voice mode only works with a Gemini API key**, even when the text Chat provider is OpenAI, Meta, or DeepSeek.
 - Device builds enforce a single DaliCam instance with a per-user lock file so duplicate launches cannot process chat or voice requests twice.
 - The repository is MIT licensed.
 - "Good artists copy; great artists steal”
