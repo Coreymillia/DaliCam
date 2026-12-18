@@ -95,8 +95,20 @@ private:
     std::optional<std::filesystem::path> video_file_by_name(std::string_view filename) const;
     void refresh_video_jobs() const;
 
-    bool handle_client(int client_fd) const;
+    bool handle_client(int client_fd);
     void run();
+
+    static bool send_redirect(int client_fd,
+                              std::string_view location,
+                              std::string_view set_cookie = {});
+    std::string build_login_page(std::optional<std::string> message = std::nullopt) const;
+    std::string request_session_token(const HttpRequest& request) const;
+    bool is_authenticated(const HttpRequest& request);
+    std::string create_session();
+    static bool same_origin_request(const HttpRequest& request);
+    bool login_is_blocked(const std::string& address) const;
+    void record_login_failure(const std::string& address);
+    void clear_login_failures(const std::string& address);
 
     static bool read_request(int client_fd, HttpRequest& request, std::string& error);
     static std::string strip_query(std::string path);
@@ -158,6 +170,12 @@ private:
     std::atomic_bool running_{false};
     std::atomic_bool stop_requested_{false};
     std::thread worker_;
+    struct LoginThrottle {
+        int failures{0};
+        std::int64_t blocked_until{0};
+    };
+    std::unordered_map<std::string, std::int64_t> sessions_;
+    std::unordered_map<std::string, LoginThrottle> login_throttles_;
 };
 
 } // namespace platform::webui

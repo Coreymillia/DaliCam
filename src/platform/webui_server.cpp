@@ -20,6 +20,7 @@
 #include "chat_store.h"
 #include "listings_store.h"
 #include "video_store.h"
+#include "webui_auth.h"
 
 #include <algorithm>
 #include <array>
@@ -44,13 +45,20 @@
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/time.h>
 #include <unistd.h>
 
 namespace platform::webui {
 namespace {
 
 constexpr std::size_t kRequestLimit = 32 * 1024 * 1024;
+constexpr std::size_t kHeaderLimit = 64 * 1024;
 constexpr std::size_t kBufferSize = 8 * 1024;
+constexpr std::int64_t kSessionLifetimeSeconds = 12 * 60 * 60;
+constexpr int kMaxLoginFailures = 5;
+constexpr std::int64_t kLoginBlockSeconds = 30;
+constexpr std::size_t kMaxPasswordLength = 128;
 
 std::string lowercase(std::string value) {
     std::transform(value.begin(), value.end(), value.begin(), [](unsigned char ch) {
@@ -149,6 +157,138 @@ std::optional<std::string> header_value(const ImageViewerServer::HttpRequest& re
         }
     }
     return std::nullopt;
+}
+
+std::string cookie_value(const ImageViewerServer::HttpRequest& request, std::string_view name) {
+    const auto cookie_header = header_value(request, "Cookie");
+    if (!cookie_header) {
+        return {};
+    }
+    std::size_t start = 0;
+    while (start <= cookie_header->size()) {
+        const auto semicolon = cookie_header->find(';', start);
+        const auto part = cookie_header->substr(
+            start,
+            semicolon == std::string::npos ? std::string::npos : semicolon - start);
+        const auto equals = part.find('=');
+        if (equals != std::string::npos) {
+            const auto key = trim(part.substr(0, equals));
+            if (key == name) {
+                return trim(part.substr(equals + 1));
+            }
+        }
+        if (semicolon == std::string::npos) {
+            break;
+        }
+        start = semicolon + 1;
+    }
+    return {};
+}
+
+std::string client_address_for_fd(int fd) {
+    sockaddr_storage address{};
+    socklen_t length = sizeof(address);
+    if (::getpeername(fd, reinterpret_cast<sockaddr*>(&address), &length) != 0) {
+        return "unknown";
+    }
+    char text[INET6_ADDRSTRLEN]{};
+    if (address.ss_family == AF_INET) {
+        const auto* ipv4 = reinterpret_cast<const sockaddr_in*>(&address);
+        if (::inet_ntop(AF_INET, &ipv4->sin_addr, text, sizeof(text))) {
+            return text;
+        }
+    }
+    else if (address.ss_family == AF_INET6) {
+        const auto* ipv6 = reinterpret_cast<const sockaddr_in6*>(&address);
+        if (::inet_ntop(AF_INET6, &ipv6->sin6_addr, text, sizeof(text))) {
+            return text;
+        }
+    }
+    return "unknown";
+}
+
+std::string url_authority(std::string_view url) {
+    const auto scheme = url.find("://");
+    if (scheme == std::string_view::npos) {
+        return {};
+    }
+    const auto start = scheme + 3;
+    const auto end = url.find('/', start);
+    return lowercase(std::string(url.substr(start, end == std::string_view::npos ? url.size() - start : end - start)));
+}
+
+std::string form_field(const std::unordered_map<std::string, std::string>& fields,
+                       std::string_view key) {
+    const auto it = fields.find(std::string(key));
+    return it == fields.end() ? std::string() : it->second;
+}
+
+struct WebUICredentials {
+    std::string salt;
+    std::string hash;
+};
+
+std::filesystem::path webui_credentials_path(const std::filesystem::path& settings_path) {
+    return settings_path.parent_path() / "webui-auth.ini";
+}
+
+WebUICredentials load_webui_credentials(const std::filesystem::path& path) {
+    WebUICredentials credentials;
+    std::ifstream input(path);
+    if (!input) {
+        return credentials;
+    }
+    std::string line;
+    while (std::getline(input, line)) {
+        line = trim(line);
+        if (line.empty() || line.front() == '#' || line.front() == ';') {
+            continue;
+        }
+        const auto separator = line.find('=');
+        if (separator == std::string::npos) {
+            continue;
+        }
+        const auto key = lowercase(trim(line.substr(0, separator)));
+        const auto value = trim(line.substr(separator + 1));
+        if (key == "password_salt") {
+            credentials.salt = value;
+        }
+        else if (key == "password_hash") {
+            credentials.hash = value;
+        }
+    }
+    return credentials;
+}
+
+bool save_webui_credentials(const std::filesystem::path& path,
+                            std::string_view salt,
+                            std::string_view hash,
+                            std::string& error) {
+    error.clear();
+    const auto parent = path.parent_path();
+    if (!parent.empty()) {
+        std::error_code filesystem_error;
+        std::filesystem::create_directories(parent, filesystem_error);
+        if (filesystem_error) {
+            error = "could not create parent directory: " + filesystem_error.message();
+            return false;
+        }
+    }
+    std::ofstream output(path, std::ios::trunc);
+    if (!output) {
+        error = "could not open WebUI credentials file for writing";
+        return false;
+    }
+    output << "[webui]\n";
+    output << "password_salt=" << salt << '\n';
+    output << "password_hash=" << hash << '\n';
+    if (!output) {
+        error = "failed while writing WebUI credentials file";
+        return false;
+    }
+    output.close();
+    (void) ::chmod(path.c_str(), S_IRUSR | S_IWUSR);
+    return true;
 }
 
 bool is_jpeg_sof_marker(unsigned char marker) {
@@ -455,6 +595,9 @@ std::string make_http_response(int status_code,
     out << "Content-Length: " << body.size() << "\r\n";
     out << "Cache-Control: no-store, no-cache, must-revalidate, max-age=0\r\n";
     out << "Pragma: no-cache\r\n";
+    out << "X-Content-Type-Options: nosniff\r\n";
+    out << "X-Frame-Options: DENY\r\n";
+    out << "Referrer-Policy: same-origin\r\n";
     out << "Connection: close\r\n";
     if (!extra_headers.empty()) {
         out << extra_headers;
@@ -882,7 +1025,106 @@ void ImageViewerServer::refresh_video_jobs() const {
     }
 }
 
-bool ImageViewerServer::handle_client(int client_fd) const {
+bool ImageViewerServer::send_redirect(int client_fd,
+                                      std::string_view location,
+                                      std::string_view set_cookie) {
+    std::string headers;
+    headers.reserve(location.size() + set_cookie.size() + 48);
+    headers.append("Location: ");
+    headers.append(location);
+    headers.append("\r\n");
+    if (!set_cookie.empty()) {
+        headers.append("Set-Cookie: ");
+        headers.append(set_cookie);
+        headers.append("\r\n");
+    }
+    return send_all(client_fd, make_http_response(302, "text/html; charset=utf-8", "", headers));
+}
+
+std::string ImageViewerServer::request_session_token(const HttpRequest& request) const {
+    return cookie_value(request, "dalicam_session");
+}
+
+bool ImageViewerServer::is_authenticated(const HttpRequest& request) {
+    const auto token = request_session_token(request);
+    if (token.empty()) {
+        return false;
+    }
+    const auto iterator = sessions_.find(token);
+    if (iterator == sessions_.end()) {
+        return false;
+    }
+    const auto now = current_unix_seconds();
+    if (iterator->second <= now) {
+        sessions_.erase(iterator);
+        return false;
+    }
+    return true;
+}
+
+std::string ImageViewerServer::create_session() {
+    const auto now = current_unix_seconds();
+    for (int attempt = 0; attempt < 8; ++attempt) {
+        const auto token = auth::random_hex(32);
+        if (!token.empty() && !sessions_.count(token)) {
+            sessions_[token] = now + kSessionLifetimeSeconds;
+            return token;
+        }
+    }
+    return {};
+}
+
+bool ImageViewerServer::same_origin_request(const HttpRequest& request) {
+    const auto origin = header_value(request, "Origin");
+    const auto referer = header_value(request, "Referer");
+    if (!origin && !referer) {
+        return true;
+    }
+    const auto host = header_value(request, "Host");
+    if (!host) {
+        return false;
+    }
+    const auto expected_authority = lowercase(trim(*host));
+    if (origin) {
+        if (*origin == "null") {
+            return false;
+        }
+        return url_authority(*origin) == expected_authority;
+    }
+    return url_authority(*referer) == expected_authority;
+}
+
+bool ImageViewerServer::login_is_blocked(const std::string& address) const {
+    const auto iterator = login_throttles_.find(address);
+    if (iterator == login_throttles_.end()) {
+        return false;
+    }
+    const auto now = current_unix_seconds();
+    return iterator->second.blocked_until > now;
+}
+
+void ImageViewerServer::record_login_failure(const std::string& address) {
+    const auto now = current_unix_seconds();
+    auto& throttle = login_throttles_[address];
+    if (throttle.blocked_until != 0 && throttle.blocked_until <= now) {
+        throttle.failures = 0;
+        throttle.blocked_until = 0;
+    }
+    ++throttle.failures;
+    if (throttle.failures >= kMaxLoginFailures) {
+        throttle.blocked_until = now + kLoginBlockSeconds;
+    }
+}
+
+void ImageViewerServer::clear_login_failures(const std::string& address) {
+    login_throttles_.erase(address);
+}
+
+bool ImageViewerServer::handle_client(int client_fd) {
+    const timeval socket_timeout{10, 0};
+    (void) ::setsockopt(client_fd, SOL_SOCKET, SO_RCVTIMEO, &socket_timeout, sizeof(socket_timeout));
+    (void) ::setsockopt(client_fd, SOL_SOCKET, SO_SNDTIMEO, &socket_timeout, sizeof(socket_timeout));
+
     HttpRequest request;
     std::string error;
     if (!read_request(client_fd, request, error)) {
@@ -895,6 +1137,122 @@ bool ImageViewerServer::handle_client(int client_fd) const {
     const auto query_fields = query_pos == std::string::npos
                                   ? std::unordered_map<std::string, std::string>{}
                                   : parse_urlencoded_form(std::string_view(request.path).substr(query_pos + 1));
+
+    if (request.method == "POST" && !same_origin_request(request)) {
+        return send_text(client_fd, 403, "Forbidden", "application/json", json_error_body("Cross-origin request rejected."));
+    }
+
+    const auto client_address = client_address_for_fd(client_fd);
+    if (path == "/login") {
+        if (request.method == "GET") {
+            if (is_authenticated(request)) {
+                return send_redirect(client_fd, "/");
+            }
+            return send_text(client_fd, 200, "OK", "text/html; charset=utf-8", build_login_page());
+        }
+        if (request.method == "POST") {
+            if (login_is_blocked(client_address)) {
+                return send_text(client_fd, 429, "Too Many Requests", "text/html; charset=utf-8",
+                                 build_login_page("Too many failed attempts. Try again shortly."));
+            }
+            const auto fields = parse_urlencoded_form(request.body);
+            const auto password = form_field(fields, "password");
+            const auto credentials = load_webui_credentials(webui_credentials_path(settings_path_));
+            if (auth::verify_password(credentials.salt, credentials.hash, password)) {
+                clear_login_failures(client_address);
+                const auto token = create_session();
+                if (!token.empty()) {
+                    const auto cookie = "dalicam_session=" + token +
+                                        "; Path=/; HttpOnly; SameSite=Strict; Max-Age=" +
+                                        std::to_string(kSessionLifetimeSeconds);
+                    return send_redirect(client_fd, "/", cookie);
+                }
+                return send_text(client_fd, 500, "Internal Server Error", "text/html; charset=utf-8",
+                                 build_login_page("Could not create a login session."));
+            }
+            record_login_failure(client_address);
+            return send_text(client_fd, 401, "Unauthorized", "text/html; charset=utf-8",
+                             build_login_page("Incorrect password."));
+        }
+        return send_text(client_fd, 405, "Method Not Allowed", "text/html; charset=utf-8",
+                         build_login_page("Method not allowed."));
+    }
+
+    if (!is_authenticated(request)) {
+        if (request.method == "GET" &&
+            path.rfind("/api/", 0) != 0 &&
+            path.rfind("/video-gallery/", 0) != 0) {
+            return send_redirect(client_fd, "/login");
+        }
+        return send_text(client_fd, 401, "Unauthorized", "application/json",
+                         json_error_body("Authentication required."));
+    }
+
+    const auto session_token = request_session_token(request);
+    if (request.method == "POST" && path == "/logout") {
+        if (!session_token.empty()) {
+            sessions_.erase(session_token);
+        }
+        return send_redirect(client_fd, "/login",
+                             "dalicam_session=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0");
+    }
+
+    if (request.method == "POST" && path == "/password") {
+        const auto fields = parse_urlencoded_form(request.body);
+        const auto credentials = load_webui_credentials(webui_credentials_path(settings_path_));
+        const auto current_password = form_field(fields, "current_password");
+        const auto new_password = form_field(fields, "new_password");
+        const auto confirm_password = form_field(fields, "confirm_password");
+        std::string message;
+        bool success = false;
+        int status_code = 400;
+        if (!auth::verify_password(credentials.salt, credentials.hash, current_password)) {
+            message = "Current password is incorrect.";
+        }
+        else if (new_password.empty()) {
+            message = "New password cannot be empty.";
+        }
+        else if (new_password.size() > kMaxPasswordLength) {
+            message = "New password is too long (maximum 128 characters).";
+        }
+        else if (new_password != confirm_password) {
+            message = "New password and confirmation do not match.";
+        }
+        else {
+            const auto salt = auth::random_hex(16);
+            const auto hash = auth::password_hash(salt, new_password);
+            std::string save_error;
+            if (!save_webui_credentials(webui_credentials_path(settings_path_),
+                                        salt,
+                                        hash,
+                                        save_error)) {
+                message = "Could not save the new password: " + save_error;
+                status_code = 500;
+            }
+            else {
+                success = true;
+                status_code = 200;
+                message = "WebUI password updated.";
+                for (auto iterator = sessions_.begin(); iterator != sessions_.end();) {
+                    if (iterator->first == session_token) {
+                        ++iterator;
+                    }
+                    else {
+                        iterator = sessions_.erase(iterator);
+                    }
+                }
+            }
+        }
+        const auto body = build_settings_page(
+            load_settings_snapshot(),
+            current_image_from_state(),
+            message_box(success ? "Password updated" : "Password change failed", message, success));
+        return send_text(client_fd,
+                         status_code,
+                         status_code == 200 ? "OK" : (status_code == 500 ? "Internal Server Error" : "Bad Request"),
+                         "text/html; charset=utf-8",
+                         body);
+    }
 
     if (request.method == "GET" && (path == "/" || path == "/settings")) {
         const auto settings = load_settings_snapshot();
@@ -2270,7 +2628,7 @@ bool ImageViewerServer::read_request(int client_fd, ImageViewerServer::HttpReque
     std::size_t header_end = std::string::npos;
     std::size_t content_length = 0;
 
-    while (raw.size() < kRequestLimit) {
+    while (raw.size() < kHeaderLimit) {
         const ssize_t received = ::recv(client_fd, buffer.data(), buffer.size(), 0);
         if (received < 0) {
             if (errno == EINTR) {
@@ -2291,7 +2649,7 @@ bool ImageViewerServer::read_request(int client_fd, ImageViewerServer::HttpReque
     }
 
     if (header_end == std::string::npos) {
-        error = "request headers not complete";
+        error = raw.size() >= kHeaderLimit ? "request headers too large" : "request headers not complete";
         return false;
     }
 
@@ -2342,12 +2700,18 @@ bool ImageViewerServer::read_request(int client_fd, ImageViewerServer::HttpReque
         }
     }
 
-    const std::size_t body_offset = header_end + 4;
-    if (raw.size() > body_offset) {
-        request.body = raw.substr(body_offset);
+    if (content_length > kRequestLimit) {
+        error = "request body too large";
+        return false;
     }
 
-    while (request.body.size() < content_length && raw.size() < kRequestLimit) {
+    const std::size_t body_offset = header_end + 4;
+    if (raw.size() > body_offset) {
+        const auto initial_body = raw.substr(body_offset);
+        request.body = initial_body.substr(0, std::min(initial_body.size(), content_length));
+    }
+
+    while (request.body.size() < content_length) {
         const ssize_t received = ::recv(client_fd, buffer.data(), buffer.size(), 0);
         if (received < 0) {
             if (errno == EINTR) {
@@ -2359,7 +2723,9 @@ bool ImageViewerServer::read_request(int client_fd, ImageViewerServer::HttpReque
         if (received == 0) {
             break;
         }
-        request.body.append(buffer.data(), static_cast<std::size_t>(received));
+        const auto remaining = content_length - request.body.size();
+        const auto take = std::min(static_cast<std::size_t>(received), remaining);
+        request.body.append(buffer.data(), take);
     }
 
     if (request.body.size() < content_length) {
@@ -2441,6 +2807,9 @@ bool ImageViewerServer::send_text(int client_fd,
         << "Content-Length: " << body.size() << "\r\n"
         << "Cache-Control: no-store, no-cache, must-revalidate, max-age=0\r\n"
         << "Pragma: no-cache\r\n"
+        << "X-Content-Type-Options: nosniff\r\n"
+        << "X-Frame-Options: DENY\r\n"
+        << "Referrer-Policy: same-origin\r\n"
         << "Connection: close\r\n\r\n"
         << body;
     const auto response = out.str();
@@ -2467,6 +2836,9 @@ bool ImageViewerServer::send_file(int client_fd,
            << "Content-Length: " << size << "\r\n"
            << "Cache-Control: no-store, no-cache, must-revalidate, max-age=0\r\n"
            << "Pragma: no-cache\r\n"
+           << "X-Content-Type-Options: nosniff\r\n"
+           << "X-Frame-Options: DENY\r\n"
+           << "Referrer-Policy: same-origin\r\n"
            << "Connection: close\r\n";
     if (!extra_headers.empty()) {
         header << extra_headers;
@@ -3410,6 +3782,42 @@ std::string ImageViewerServer::build_listings_state_json() const {
     return out.str();
 }
 
+std::string ImageViewerServer::build_login_page(std::optional<std::string> message) const {
+    const auto credentials = load_webui_credentials(webui_credentials_path(settings_path_));
+    std::ostringstream html;
+    html << "<!doctype html><html><head><meta charset=\"utf-8\">"
+         << "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
+         << "<title>DaliCam Login</title>"
+         << "<style>"
+         << ":root{color-scheme:dark;}"
+         << "body{margin:0;min-height:100vh;display:grid;place-items:center;font-family:system-ui,-apple-system,BlinkMacSystemFont,Segoe UI,sans-serif;background:#101010;color:#eee;}"
+         << "main{width:min(92vw,420px);background:#151515;border:1px solid #2f2f2f;border-radius:12px;padding:22px;box-sizing:border-box;}"
+         << "h1{margin:0 0 6px;font-size:1.35rem;}"
+         << "label{display:block;font-weight:600;margin-bottom:6px;}"
+         << "input{width:100%;box-sizing:border-box;background:#0d0d0d;color:#eee;border:1px solid #444;border-radius:8px;padding:11px;font:inherit;}"
+         << "input[type=password]{letter-spacing:0.05em;}"
+         << "button{width:100%;margin-top:12px;border:none;border-radius:8px;padding:11px;font:inherit;background:#2d7dff;color:#fff;cursor:pointer;}"
+         << ".message{padding:10px 12px;border-radius:8px;border:1px solid #7a3333;background:#2a1414;margin-bottom:12px;}"
+         << ".small{color:#bbb;font-size:0.9rem;margin-top:10px;}"
+         << "code{background:#222;padding:2px 6px;border-radius:4px;}"
+         << "</style></head><body><main>"
+         << "<h1>DaliCam WebUI</h1>"
+         << "<div class=\"small\" style=\"margin:0 0 16px\">Enter the WebUI password to continue.</div>";
+    if (message && !message->empty()) {
+        html << "<div class=\"message\">" << escape_html(*message) << "</div>";
+    }
+    html << "<form method=\"post\" action=\"/login\">"
+         << "<label for=\"password\">Password</label>"
+         << "<input id=\"password\" name=\"password\" type=\"password\" autocomplete=\"current-password\" autofocus required>"
+         << "<button type=\"submit\">Log in</button>"
+         << "</form>";
+    if (credentials.hash.empty()) {
+        html << "<div class=\"small\">Default password: <code>dali</code>. Change it after logging in.</div>";
+    }
+    html << "</main></body></html>";
+    return html.str();
+}
+
 std::string ImageViewerServer::build_settings_page(const app::Settings& settings,
                                                    const std::optional<LatestImage>& latest,
                                                    std::optional<std::string> message) const {
@@ -3456,6 +3864,25 @@ std::string ImageViewerServer::build_settings_page(const app::Settings& settings
     if (message) {
         html << *message;
     }
+
+    html << "<div class=\"card\"><div class=\"section-title\"><strong>WebUI access</strong>"
+         << "<span class=\"small\">Password protects the browser UI</span></div>";
+    if (load_webui_credentials(webui_credentials_path(settings_path_)).hash.empty()) {
+        html << "<div class=\"message error\" style=\"margin-bottom:10px\">The WebUI is using the default password "
+             << "(<code>dali</code>). Change it below.</div>";
+    }
+    html << "<form method=\"post\" action=\"/password\">"
+         << "<div class=\"row\"><div><label for=\"current_password\">Current password</label>"
+         << "<input id=\"current_password\" name=\"current_password\" type=\"password\" autocomplete=\"current-password\" required></div>"
+         << "<div><label for=\"new_password\">New password</label>"
+         << "<input id=\"new_password\" name=\"new_password\" type=\"password\" autocomplete=\"new-password\" required></div></div>"
+         << "<div style=\"margin-top:10px\"><label for=\"confirm_password\">Confirm new password</label>"
+         << "<input id=\"confirm_password\" name=\"confirm_password\" type=\"password\" autocomplete=\"new-password\" required></div>"
+         << "<div class=\"actions\" style=\"margin-top:10px\"><button type=\"submit\">Change WebUI password</button></div>"
+         << "</form>"
+         << "<form method=\"post\" action=\"/logout\" style=\"margin-top:10px\">"
+         << "<button type=\"submit\" class=\"danger\">Log out</button></form>"
+         << "</div>";
 
     html << "<div class=\"grid\">";
     html << "<div class=\"card latest-view\">";

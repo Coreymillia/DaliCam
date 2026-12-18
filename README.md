@@ -178,6 +178,8 @@ Open the WebUI at:
 
 - `http://<device-ip>:8080`
 
+The WebUI requires a password. The default password is **`dali`**. After logging in for the first time, change it from the **WebUI access** card on the Home page. Passwords are stored as a salted hash in `webui-auth.ini`, and all WebUI pages, APIs, and media files are protected by the login session. Use the WebUI only on a trusted local network; the connection is plain HTTP.
+
 ### WebUI home page
 
 The WebUI home page contains:
@@ -470,6 +472,7 @@ Typical paths:
 
 - `~/Pictures/DCIM/Camera/` — camera captures and the stock Camera app save location
 - `~/.local/share/DaliCam/settings.ini` — saved settings
+- `~/.local/share/DaliCam/webui-auth.ini` — salted WebUI password hash (created after changing the default password)
 - `~/.local/share/DaliCam/input/uploads/` — browser-uploaded images
 - `~/.local/share/DaliCam/generated/` — Gemini/OpenAI/Meta output images
 - `~/.local/share/DaliCam/videos/` — downloaded video clips and `jobs.ini` job state
@@ -512,7 +515,7 @@ Adjust the target host and credentials for your device.
 
 DaliCam keeps user data outside the package itself, so normal package updates should preserve:
 
-- saved settings
+- saved settings and WebUI password
 - captured images
 - generated images
 - uploaded images
@@ -556,5 +559,6 @@ These are the next ideas being considered for later work:
 - Chatbot text chat is available on both the device and WebUI. It uses the selected Chat provider (Gemini, OpenAI, Meta, or DeepSeek), matching API key, and chat model, shares bounded conversation history, and automatically prunes the oldest chat history after 10 saved sessions or 1 GB of stored chat data. DeepSeek is chat-only and does not appear in the image provider selector.
 - Device voice mode adds Gemini Transcribe 1 and Gemini 3.8 Flash-Lite TTS to the Chatbot, persists Voice mode/voice selection in `settings.ini`, supports 30 Gemini voices with personality defaults and a global override, includes Talk/Stop and runtime Mute, and routes physical volume keys through `wpctl`. **Voice mode only works with a Gemini API key**, even when the text Chat provider is OpenAI, Meta, or DeepSeek.
 - Device builds enforce a single DaliCam instance with a per-user lock file so duplicate launches cannot process chat or voice requests twice.
+- The WebUI uses a simple password login (default `dali`, changeable from the WebUI access card) with hashed password storage, HttpOnly session cookies, login throttling, and same-origin checks for POST requests.
 - The repository is MIT licensed.
 - "Good artists copy; great artists steal”
