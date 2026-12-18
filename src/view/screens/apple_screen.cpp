@@ -528,6 +528,29 @@ bool AppleScreen::handle_key(uint32_t key, bool long_pressed) {
         return false;
     }
 
+    if (key == platform::kKeyCapture) {
+        if (mode_ == ScreenMode::Preview) {
+            if (live_preview_frame_.empty() || live_preview_width_ <= 0 || live_preview_height_ <= 0) {
+                action_status_ = "Warming up...";
+                refresh_status_display();
+            }
+            else if (save_preview_frame_to_gallery()) {
+                action_status_ = "Photo saved";
+                refresh_status_display();
+                (void) capture_live_preview_frame();
+            }
+            else {
+                action_status_ = "Save failed";
+                refresh_status_display();
+            }
+            return true;
+        }
+        if (mode_ == ScreenMode::Prompt) {
+            return capture_photo();
+        }
+        return true;
+    }
+
     if (key == platform::kKeyMic) {
         if (mode_ == ScreenMode::Prompt) {
             toggle_prompt_dictation();
@@ -598,7 +621,7 @@ bool AppleScreen::handle_key(uint32_t key, bool long_pressed) {
                 prompt_buffer_ = metadata.prompt;
                 refresh_prompt_display();
                 close_gallery_mode();
-                action_status_ = metadata.prompt.empty() ? "Remix loaded (preset only)" : "Remix prompt loaded";
+                action_status_ = metadata.prompt.empty() ? "Remix loaded (Image Style only)" : "Remix prompt loaded";
                 refresh_status_display();
                 return true;
             }
@@ -1123,7 +1146,7 @@ void AppleScreen::cycle_camera_filter(int direction) {
 }
 
 void AppleScreen::refresh_status_display() {
-    const std::string compact_meta = "M:" + compact_model_label() + " • P:" + compact_personality_label();
+    const std::string compact_meta = "M:" + compact_model_label() + " • S:" + compact_personality_label();
     if (action_status_.empty()) {
         view_model().set_header_status(compact_meta.c_str());
     }
@@ -1604,7 +1627,7 @@ bool AppleScreen::capture_photo() {
     }
 
     if (!capture_live_preview_frame()) {
-        action_status_ = "Camera warming up...";
+        action_status_ = "Warming up...";
         refresh_status_display();
         return true;
     }

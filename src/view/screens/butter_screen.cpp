@@ -354,14 +354,14 @@ void ButterScreen::build_content(lv_obj_t* content) {
     lv_textarea_set_placeholder_text(deepseek_key_textarea_, "Paste DeepSeek key (chat only)");
     lv_textarea_set_cursor_pos(deepseek_key_textarea_, LV_TEXTAREA_CURSOR_LAST);
 
-    personality_row_ = make_row("Personality");
+    personality_row_ = make_row("Image Style");
     personality_dropdown_ = lv_dropdown_create(personality_row_);
     style_control(personality_dropdown_);
     const auto personality_options = personality_dropdown_options();
     lv_dropdown_set_options(personality_dropdown_, personality_options.c_str());
     lv_obj_add_event_cb(personality_dropdown_, personality_dropdown_changed_cb, LV_EVENT_VALUE_CHANGED, this);
 
-    chat_personality_row_ = make_row("Chat persona");
+    chat_personality_row_ = make_row("Chat Persona");
     chat_personality_dropdown_ = lv_dropdown_create(chat_personality_row_);
     style_control(chat_personality_dropdown_);
     lv_obj_add_event_cb(chat_personality_dropdown_, chat_personality_dropdown_changed_cb, LV_EVENT_VALUE_CHANGED, this);

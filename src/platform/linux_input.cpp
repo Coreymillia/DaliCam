@@ -371,6 +371,8 @@ uint32_t map_evdev_key(uint16_t code, bool shift_active) {
             return kKeyMic;
         case KEY_PLAYPAUSE:
             return kKeyWebUiQr;
+        case KEY_F11:
+            return kKeyCapture;
         case KEY_VOLUMEDOWN:
             return kKeyVolumeDown;
         case KEY_VOLUMEUP:
@@ -630,6 +632,8 @@ const char* describe_key(uint32_t key) {
             return "Mic";
         case kKeyWebUiQr:
             return "WebUIQR";
+        case kKeyCapture:
+            return "Capture";
         case '\t':
             return "Tab";
         default:

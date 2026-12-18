@@ -8,6 +8,8 @@
 
 #include "asset_manager.h"
 #include "base_viewmodel.h"
+#include "camera_preview_session.h"
+#include "image_filters.h"
 #include "image_preview.h"
 #include "logger.h"
 #include "paths.h"
@@ -15,6 +17,8 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
+#include <cstring>
 #include <string>
 #include <system_error>
 #include <utility>
@@ -27,6 +31,8 @@ constexpr std::uint32_t kDefaultTimeoutSeconds = 60u;
 constexpr std::uint32_t kMinTimeoutSeconds = 30u;
 constexpr std::uint32_t kMaxTimeoutSeconds = 180u;
 constexpr std::uint32_t kSlideIntervalMs = 30000u;
+constexpr std::uint32_t kMixedPhaseMs = 15000u;
+constexpr std::uint32_t kCameraRefreshMs = 100u;
 constexpr int kSlideCanvasWidth = 320;
 constexpr int kSlideCanvasHeight = 170;
 constexpr std::size_t kSlideCanvasBufferSize =
@@ -69,12 +75,21 @@ Screensaver::Screensaver(viewmodel::BaseViewModel& view_model,
     if (animation_timer_) {
         lv_timer_pause(animation_timer_);
     }
+    camera_timer_ = lv_timer_create(camera_timer_cb, kCameraRefreshMs, this);
+    if (camera_timer_) {
+        lv_timer_pause(camera_timer_);
+    }
 }
 
 Screensaver::~Screensaver() {
+    stop_camera_session();
     if (timer_) {
         lv_timer_delete(timer_);
         timer_ = nullptr;
+    }
+    if (camera_timer_) {
+        lv_timer_delete(camera_timer_);
+        camera_timer_ = nullptr;
     }
     if (animation_timer_) {
         lv_timer_delete(animation_timer_);
@@ -100,8 +115,15 @@ void Screensaver::wake() {
         return;
     }
     active_ = false;
+    active_mode_.clear();
+    mixed_showing_camera_ = false;
+    mixed_has_shown_slide_ = false;
+    stop_camera_session();
     if (animation_timer_) {
         lv_timer_pause(animation_timer_);
+    }
+    if (camera_timer_) {
+        lv_timer_pause(camera_timer_);
     }
     animation_ = ScreensaverAnimation::None;
     if (overlay_ && lv_obj_is_valid(overlay_)) {
@@ -279,6 +301,98 @@ bool Screensaver::show_slide_at(std::size_t start_index) {
     return false;
 }
 
+bool Screensaver::start_camera_session() {
+    if (!camera_session_) {
+        camera_session_ = std::make_unique<platform::camera::PreviewSession>();
+    }
+    std::string error;
+    if (!camera_session_->running() && !camera_session_->start(error)) {
+        LOG_WARN("screensaver camera start failed: {}", error);
+        return false;
+    }
+    return true;
+}
+
+void Screensaver::stop_camera_session() {
+    if (camera_session_) {
+        camera_session_->stop();
+    }
+    if (camera_timer_) {
+        lv_timer_pause(camera_timer_);
+    }
+}
+
+void Screensaver::show_camera_canvas() {
+    if (!animation_canvas_) {
+        return;
+    }
+    if (image_canvas_) {
+        lv_obj_add_flag(image_canvas_, LV_OBJ_FLAG_HIDDEN);
+    }
+    if (title_label_) {
+        lv_obj_add_flag(title_label_, LV_OBJ_FLAG_HIDDEN);
+    }
+    if (hint_label_) {
+        lv_obj_add_flag(hint_label_, LV_OBJ_FLAG_HIDDEN);
+    }
+    lv_obj_remove_flag(animation_canvas_, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_move_foreground(animation_canvas_);
+}
+
+bool Screensaver::render_camera_frame() {
+    if (!camera_session_ || !camera_session_->running() || !animation_canvas_) {
+        return false;
+    }
+    camera_frame_buffer_.clear();
+    int width = 0;
+    int height = 0;
+    if (!camera_session_->copy_frame_rgb565(camera_frame_buffer_, width, height) ||
+        width <= 0 || height <= 0 ||
+        camera_frame_buffer_.size() < static_cast<std::size_t>(width) * static_cast<std::size_t>(height)) {
+        return false;
+    }
+    const auto filter = image_filter_from_id(settings_.camera_filter);
+    if (filter != ImageFilter::Original) {
+        apply_image_filter_rgb565(camera_frame_buffer_, width, height, filter, ++camera_filter_seed_);
+    }
+    constexpr std::size_t kCanvasPixels =
+        static_cast<std::size_t>(kScreensaverAnimationWidth) * static_cast<std::size_t>(kScreensaverAnimationHeight);
+    if (animation_buffer_.size() != kCanvasPixels) {
+        animation_buffer_.assign(kCanvasPixels, 0);
+        lv_canvas_set_buffer(animation_canvas_,
+                             animation_buffer_.data(),
+                             kScreensaverAnimationWidth,
+                             kScreensaverAnimationHeight,
+                             LV_COLOR_FORMAT_RGB565);
+    }
+    if (width == kScreensaverAnimationWidth && height == kScreensaverAnimationHeight) {
+        std::copy(camera_frame_buffer_.begin(),
+                  camera_frame_buffer_.begin() + static_cast<std::ptrdiff_t>(kCanvasPixels),
+                  animation_buffer_.begin());
+    }
+    else {
+        std::fill(animation_buffer_.begin(), animation_buffer_.end(), 0);
+        const double scale = std::min(static_cast<double>(kScreensaverAnimationWidth) / width,
+                                     static_cast<double>(kScreensaverAnimationHeight) / height);
+        const int dst_width = std::max(1, static_cast<int>(std::lround(static_cast<double>(width) * scale)));
+        const int dst_height = std::max(1, static_cast<int>(std::lround(static_cast<double>(height) * scale)));
+        const int dst_x = (kScreensaverAnimationWidth - dst_width) / 2;
+        const int dst_y = (kScreensaverAnimationHeight - dst_height) / 2;
+        for (int y = 0; y < dst_height; ++y) {
+            const int source_y = std::min(height - 1, (y * height) / dst_height);
+            for (int x = 0; x < dst_width; ++x) {
+                const int source_x = std::min(width - 1, (x * width) / dst_width);
+                animation_buffer_[static_cast<std::size_t>(dst_y + y) * kScreensaverAnimationWidth +
+                                  static_cast<std::size_t>(dst_x + x)] =
+                    camera_frame_buffer_[static_cast<std::size_t>(source_y) * static_cast<std::size_t>(width) +
+                                         static_cast<std::size_t>(source_x)];
+            }
+        }
+    }
+    lv_obj_invalidate(animation_canvas_);
+    return true;
+}
+
 void Screensaver::show_placeholder(const std::string& mode, bool no_images) {
     if (image_canvas_) {
         lv_obj_add_flag(image_canvas_, LV_OBJ_FLAG_HIDDEN);
@@ -370,6 +484,47 @@ void Screensaver::activate() {
             show_placeholder(mode, true);
         }
     }
+    else if (mode == "camera") {
+        active_mode_ = "camera";
+        mixed_showing_camera_ = false;
+        if (start_camera_session()) {
+            show_camera_canvas();
+            (void) render_camera_frame();
+            if (camera_timer_) {
+                lv_timer_resume(camera_timer_);
+            }
+        }
+        else {
+            show_placeholder("camera", false);
+            if (title_label_) {
+                lv_label_set_text(title_label_, "Camera unavailable");
+            }
+        }
+    }
+    else if (mode == "mixed") {
+        active_mode_ = "mixed";
+        collect_slides();
+        slide_index_ = 0;
+        mixed_has_shown_slide_ = false;
+        if (start_camera_session()) {
+            mixed_showing_camera_ = true;
+            mixed_phase_ms_ = lv_tick_get();
+            show_camera_canvas();
+            (void) render_camera_frame();
+            if (camera_timer_) {
+                lv_timer_resume(camera_timer_);
+            }
+        }
+        else {
+            active_mode_ = "ai";
+            if (!slide_paths_.empty() && show_slide_at(0)) {
+                // AI slides are now the fallback.
+            }
+            else {
+                show_placeholder("mixed", false);
+            }
+        }
+    }
     else {
         show_placeholder(mode, false);
     }
@@ -400,6 +555,38 @@ void Screensaver::timer_cb(lv_timer_t* timer) {
     }
 
     if (screensaver->active_) {
+        if (screensaver->active_mode_ == "mixed") {
+            if (lv_tick_elaps(screensaver->mixed_phase_ms_) >= kMixedPhaseMs) {
+                screensaver->mixed_phase_ms_ = lv_tick_get();
+                if (screensaver->mixed_showing_camera_) {
+                    if (!screensaver->slide_paths_.empty()) {
+                        const std::size_t next_index =
+                            screensaver->mixed_has_shown_slide_
+                                ? (screensaver->slide_index_ + 1) % screensaver->slide_paths_.size()
+                                : 0;
+                        if (screensaver->show_slide_at(next_index)) {
+                            screensaver->mixed_showing_camera_ = false;
+                            screensaver->mixed_has_shown_slide_ = true;
+                        }
+                    }
+                }
+                else if (screensaver->camera_session_ && screensaver->camera_session_->running()) {
+                    screensaver->mixed_showing_camera_ = true;
+                    screensaver->show_camera_canvas();
+                    (void) screensaver->render_camera_frame();
+                    if (screensaver->camera_timer_) {
+                        lv_timer_resume(screensaver->camera_timer_);
+                    }
+                }
+                else if (!screensaver->slide_paths_.empty()) {
+                    screensaver->advance_slide();
+                }
+            }
+            return;
+        }
+        if (screensaver->active_mode_ == "camera") {
+            return;
+        }
         if (!screensaver->slide_paths_.empty() &&
             lv_tick_elaps(screensaver->next_slide_ms_) >= kSlideIntervalMs) {
             screensaver->advance_slide();
@@ -434,6 +621,22 @@ void Screensaver::animation_timer_cb(lv_timer_t* timer) {
     if (screensaver->animation_canvas_) {
         lv_obj_invalidate(screensaver->animation_canvas_);
     }
+}
+
+void Screensaver::camera_timer_cb(lv_timer_t* timer) {
+    auto* screensaver = static_cast<Screensaver*>(lv_timer_get_user_data(timer));
+    if (!screensaver) {
+        return;
+    }
+    if (!screensaver->active_ ||
+        (screensaver->active_mode_ != "camera" &&
+         !(screensaver->active_mode_ == "mixed" && screensaver->mixed_showing_camera_))) {
+        if (timer) {
+            lv_timer_pause(timer);
+        }
+        return;
+    }
+    (void) screensaver->render_camera_frame();
 }
 
 void Screensaver::overlay_clicked_cb(lv_event_t* event) {

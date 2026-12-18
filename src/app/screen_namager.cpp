@@ -9,6 +9,7 @@
 #include "apple_screen.h"
 #include "butter_screen.h"
 #include "chat_screen.h"
+#include "linux_input.h"
 
 namespace app {
 namespace {
@@ -85,23 +86,44 @@ void ScreenManager::request_page(model::AppPage page) {
     page_switch_scheduled_ = lv_async_call(flush_requested_page_async, this) == LV_RESULT_OK;
 }
 
+void ScreenManager::request_capture() {
+    pending_capture_ = true;
+    if (has_loaded_page_ && loaded_page_ == model::AppPage::Apple && current_screen_) {
+        pending_capture_ = false;
+        current_screen_->handle_key(platform::kKeyCapture, false);
+        return;
+    }
+    view_model_.show_apple_page();
+    request_page(model::AppPage::Apple);
+}
+
 void ScreenManager::flush_requested_page() {
     page_switch_scheduled_ = false;
 
     if (has_loaded_page_ && requested_page_ == loaded_page_) {
+        if (pending_capture_ && loaded_page_ == model::AppPage::Apple && current_screen_) {
+            pending_capture_ = false;
+            current_screen_->handle_key(platform::kKeyCapture, false);
+        }
         return;
     }
 
     if (requested_page_ == model::AppPage::Butter) {
         show_butter_screen();
+        pending_capture_ = false;
         return;
     }
     if (requested_page_ == model::AppPage::Chat) {
         show_chat_screen();
+        pending_capture_ = false;
         return;
     }
 
     show_apple_screen();
+    if (pending_capture_ && current_screen_) {
+        pending_capture_ = false;
+        current_screen_->handle_key(platform::kKeyCapture, false);
+    }
 }
 
 bool ScreenManager::handle_key(uint32_t key, bool long_pressed) {

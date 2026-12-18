@@ -219,6 +219,20 @@ private:
             return true;
         }
 
+        if (key == platform::kKeyCapture) {
+            if (!long_pressed) {
+                toast_->hide();
+                if (help_popup_->visible()) {
+                    help_popup_->hide();
+                }
+                if (webui_qr_popup_->visible()) {
+                    webui_qr_popup_->hide();
+                }
+                screen_manager_.request_capture();
+            }
+            return true;
+        }
+
         if (key == platform::kKeyHelp) {
             if (!long_pressed) {
                 toast_->hide();

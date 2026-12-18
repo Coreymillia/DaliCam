@@ -35,6 +35,7 @@ public:
     void show_butter_screen();
     void show_chat_screen();
     void request_page(model::AppPage page);
+    void request_capture();
     void flush_requested_page();
     bool handle_key(uint32_t key, bool long_pressed);
     lv_obj_t* current_screen() const;
@@ -52,6 +53,7 @@ private:
     model::AppPage loaded_page_ = model::AppPage::Apple;
     bool has_loaded_page_ = false;
     bool page_switch_scheduled_ = false;
+    bool pending_capture_ = false;
 };
 
 } // namespace app

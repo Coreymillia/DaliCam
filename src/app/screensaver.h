@@ -11,11 +11,16 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <memory>
 #include <string>
 #include <vector>
 
 namespace viewmodel {
 class BaseViewModel;
+}
+
+namespace platform::camera {
+class PreviewSession;
 }
 
 namespace app {
@@ -46,8 +51,13 @@ private:
     bool show_slide_at(std::size_t start_index);
     void show_placeholder(const std::string& mode, bool no_images);
     void advance_slide();
+    bool start_camera_session();
+    void stop_camera_session();
+    void show_camera_canvas();
+    bool render_camera_frame();
     static void timer_cb(lv_timer_t* timer);
     static void animation_timer_cb(lv_timer_t* timer);
+    static void camera_timer_cb(lv_timer_t* timer);
     static void overlay_clicked_cb(lv_event_t* event);
     static std::string lowercase(std::string value);
 
@@ -65,12 +75,20 @@ private:
     std::vector<std::filesystem::path> slide_paths_;
     std::size_t slide_index_{0};
     std::uint32_t next_slide_ms_{0};
+    std::unique_ptr<platform::camera::PreviewSession> camera_session_;
+    std::vector<std::uint16_t> camera_frame_buffer_;
     lv_timer_t* timer_{nullptr};
     lv_timer_t* animation_timer_{nullptr};
+    lv_timer_t* camera_timer_{nullptr};
+    std::string active_mode_;
     std::uint32_t animation_start_ms_{0};
+    std::uint32_t mixed_phase_ms_{0};
+    std::uint32_t camera_filter_seed_{0};
     ScreensaverAnimation animation_{ScreensaverAnimation::None};
     std::uint32_t last_activity_ms_{0};
     bool active_{false};
+    bool mixed_showing_camera_{false};
+    bool mixed_has_shown_slide_{false};
 };
 
 } // namespace app

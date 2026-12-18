@@ -11,7 +11,7 @@ DaliCam currently provides:
 - camera capture on the device, saved to the stock Camera gallery path
 - on-device image preview using a canvas/raw-buffer render path
 - prompt-driven image generation and editing
-- personality preset selection, including a custom preset workflow
+- **Image Style** preset selection (artist, cultural-style, and Reality Lab looks), including a custom style workflow
 - model selection for Gemini, OpenAI, and Meta image models
 - galleries for camera photos, generated images, and uploads
 - a WebUI for settings and image management
@@ -22,11 +22,11 @@ DaliCam currently provides:
 - compact camera-first device layout with a letterboxed preview and clean preview cancellation
 - auto-hiding gallery overlays that stay out of the way while browsing
 - compact scrollable settings with provider-aware API key and model controls
-- **Chatbot** for text chat on the device and in the WebUI with separate chat-provider selection (Gemini, OpenAI, Meta, or DeepSeek), curated personalities, custom personality editing, saved conversations, and DeepSeek thinking-mode control
-- optional on-device **voice chatbot** using Gemini transcription and Gemini TTS with 30 voices, personality-linked voice defaults, Talk/Stop, Mute/Unmute, and physical volume-key support — **voice mode requires a Gemini API key**
+- **Chatbot** for text chat on the device and in the WebUI with separate chat-provider selection (Gemini, OpenAI, Meta, or DeepSeek), curated **Chat Personas**, custom persona editing, saved conversations, and DeepSeek thinking-mode control
+- optional on-device **voice chatbot** using Gemini transcription and Gemini TTS with 30 voices, chat-persona-linked voice defaults, Talk/Stop, Mute/Unmute, and physical volume-key support — **voice mode requires a Gemini API key**
 - 5-button device toolbar that toggles between Image Bot and Chat Bot
 - QR code overlay in device settings for the eBay store, YouTube channel, and GitHub repository
-- idle screensaver with selectable timeout, an AI gallery slideshow, and procedural Scope, Rain, Orbit, Pulse, and CRT animations
+- idle screensaver with selectable timeout, AI Gallery slideshow, live Camera preview, Mixed (Camera + AI) mode, and procedural Scope, Rain, Orbit, Pulse, and CRT animations
 - local camera FX filters (Solarize, Neon Edge, Thermal, Comic, Game Boy, VHS, Glitch, Noir, Bloom) that work offline and can feed filtered captures into AI generation
 - in-process JPEG/PNG preview rendering with thumbnail caching for faster gallery, preview, and screensaver updates
 - browser-based Online Listings mode for writing store listings from item photos
@@ -39,13 +39,13 @@ DaliCam currently provides:
 2. From a PC or phone on the same network, open a browser and go to:
    - `http://<device-ip>:8080`
 3. Set your Gemini, OpenAI, or Meta API key. You should also be able to set the key on the device if you feel so inclined, however, the OpenAI key field MAY NOT WORK on the device. You may have to set it via WebUI in your browser. For Chatbot text chat, choose a Chat provider (Gemini, OpenAI, Meta, or DeepSeek) and enter its key. **On-device voice mode requires a Gemini API key regardless of the text Chat provider.**
-4. Choose a model and personality preset.
+4. Choose a model and **Image Style** preset.
 5. Capture, upload, or select an image.
 6. Add an optional prompt and generate.
 
-If you leave the prompt empty, DaliCam uses the selected preset by itself.
+If you leave the prompt empty, DaliCam uses the selected Image Style by itself.
 
-Custom preset text can be saved, reused, or deleted from the settings screen and WebUI.
+Custom image style prompt text can be saved, reused, or deleted from the settings screen and WebUI.
 
 ## Media
 
@@ -74,7 +74,7 @@ It includes:
 - a compact top toolbar over the preview with **AI**, **Photos**, **Settings**, **Capture**, and **Chat** buttons
 - an aspect-preserving, letterboxed preview that fills the main content area
 - a slim prompt strip along the bottom for optional generation instructions
-- a compact header showing the app name, current model, preset, and status
+- a compact header showing the app name, current model, Image Style, and status
 
 Use Left/Right to move across the top toolbar, Down or Esc to return to the prompt strip, and Up from the prompt strip to return to the toolbar.
 
@@ -83,7 +83,7 @@ Use Left/Right to move across the top toolbar, Down or Esc to return to the prom
 The prompt box is for **optional extra instructions**.
 
 - If you type text, DaliCam uses it as extra guidance for image generation.
-- If you leave it blank, DaliCam uses the selected preset only.
+- If you leave it blank, DaliCam uses the selected Image Style only.
 - It is not a chat box and does not require a command word.
 - Press **Enter** to submit the current prompt.
 - Press **Fn+P** to start or stop voice dictation into the prompt box when Voice mode is on and a Gemini API key is configured. The transcript is appended to the prompt text; press **Enter** afterward to generate.
@@ -105,7 +105,7 @@ DaliCam includes a small local filter set that runs directly on the live camera 
 
 Open **Capture** for the live preview, then use **Left/Right** to cycle filters. The active filter is shown in the chip at the top of the preview and is saved in `settings.ini`. You can also pick the default filter from **Settings → FX Filter**.
 
-The filters work without an API key. When you capture, **N** saves the filtered frame directly to the Photo Gallery. **Y** sends the same filtered frame to the selected AI provider/model, so local effects can be used before AI editing. Use **ESC** to leave preview without saving.
+The filters work without an API key. When you capture, **N** saves the filtered frame directly to the Photo Gallery. **Y** sends the same filtered frame to the selected AI provider/model, so local effects can be used before AI editing. Use **ESC** to leave preview without saving. Press **Fn+O** from any screen to capture quickly: from the prompt view it enters the camera preview, and from live preview it saves the current filtered frame to the Photo Gallery.
 
 ### Image workflow on the device
 
@@ -160,10 +160,10 @@ The settings screen uses a compact scrollable row layout with collapsible sectio
 - **Chat provider** — Gemini, OpenAI, Meta, or DeepSeek (chat-only; DeepSeek is not an image provider)
 - **Chat model** — text model used by the Chatbot for the selected chat provider
 - **DeepSeek key** — DeepSeek API key for chat only (chat-only provider; separate from image providers)
-- **Personality** — image generation preset
-- **Chat persona** — conversational personality used by the Chatbot
+- **Image Style** — image generation style preset (what the image should look like)
+- **Chat Persona** — conversational persona used by the Chatbot (how it should talk)
 - **Voice mode** — Off/On for on-device voice input and spoken replies (**requires a Gemini API key**)
-- **Voice** — Auto (personality voice) or one of 30 Gemini voice names (Gemini key required)
+- **Voice** — Auto (chat persona voice) or one of 30 Gemini voice names (Gemini key required)
 - **Screensaver** — Off, AI, Camera, Mixed, Scope, Rain, Orbit, Pulse, or CRT
 - **Timeout** — 30 seconds through 3 minutes in 30-second steps
 - **WebUI QR** — shows the WebUI URL and password status; opens the QR overlay with the WebUI QR code
@@ -173,7 +173,7 @@ Up/Down moves between rows (skipping collapsed sections), Enter/Right opens a se
 
 ### Screensaver
 
-When DaliCam is idle for the configured timeout, the screensaver activates and consumes the next key press or click to wake. Screensaver activation is paused during live camera preview/capture, and the idle timer starts fresh after leaving the camera. In **AI** mode, DaliCam displays images from the AI Gallery full-screen with aspect ratio preserved and advances every 30 seconds. If there are no AI images yet, it shows a clean fallback message. **Scope**, **Rain**, **Orbit**, **Pulse**, and **CRT** are animated procedural screensavers rendered at 320×170. Camera and Mixed modes are available in settings but currently show placeholder screens until that rendering path is implemented. Select **Off** to disable the screensaver.
+When DaliCam is idle for the configured timeout, the screensaver activates and consumes the next key press or click to wake. Screensaver activation is paused during live camera preview/capture, and the idle timer starts fresh after leaving the camera. In **AI** mode, DaliCam displays images from the AI Gallery full-screen with aspect ratio preserved and advances every 30 seconds. If there are no AI images yet, it shows a clean fallback message. **Camera** shows the live camera preview (using the selected FX Filter) scaled to 320×170 and reports if the camera is unavailable. **Mixed** alternates 15 seconds of live Camera with 15 seconds of AI Gallery slides; if the camera cannot start, it falls back to the AI slideshow. **Scope**, **Rain**, **Orbit**, **Pulse**, and **CRT** are animated procedural screensavers rendered at 320×170. Select **Off** to disable the screensaver.
 
 ## WebUI user guide
 
@@ -189,14 +189,14 @@ The WebUI home page contains:
 
 - Gemini/OpenAI/Meta API key and selected-provider controls
 - model selector
-- personality preset selector
+- **Image Style** selector
 - prompt box
 - Generate button
 - Remote capture button
 - upload area
 - latest image preview
 - **Chatbot** button for the text chat workspace and device voice settings
-- collapsible **API keys & models**, **Custom preset prompt**, and **WebUI access** sections
+- collapsible **API keys & models**, **Custom image style**, and **WebUI access** sections
 - **Online Listings** button for the separate listing workspace
 
 ### WebUI prompt box
@@ -204,7 +204,7 @@ The WebUI home page contains:
 The WebUI prompt box behaves the same way as the device prompt box:
 
 - enter extra instructions if you want them
-- leave it blank to use the preset only
+- leave it blank to use the selected Image Style only
 - press Generate to continue
 - you will be asked to confirm before generation starts
 
@@ -230,9 +230,9 @@ Each gallery shows the latest/selected image with its date at the top, then a co
 - **multi-select bulk actions** in day view: select all/clear, download selected images individually, or bulk delete selected images
 - open months, scroll position, and selected files are preserved across auto-refresh/navigation
 - the device gallery footer shows date/time and position (for example `AI • Dec 17 15:00 • 12/47`) and `Z/C` jumps between days
-- generated images save lightweight metadata (raw prompt, provider, model, preset, source image, timestamp) in `.meta/`
+- generated images save lightweight metadata (raw prompt, provider, model, Image Style, source image, timestamp) in `.meta/`
 - the preview card, thumbnail cards, and lightbox show generation metadata when available
-- **Remix**: opens the prompt/source in the WebUI with the original prompt loaded; adjust prompt/preset/model and Generate. On the device gallery, press `R` to load the image’s prompt and use the image as the next source.
+- **Remix**: opens the prompt/source in the WebUI with the original prompt loaded; adjust prompt/Image Style/model and Generate. On the device gallery, press `R` to load the image’s prompt and use the image as the next source.
 
 Each image card includes:
 
@@ -255,12 +255,12 @@ Open it from the **Online Listings** button on the DaliCam home page, or go dire
 #### Online Listings workflow
 
 1. **Upload an item image** — choose a PNG or JPEG photo of the item. You can preview it and clear it before generating.
-2. **Choose a listing style** — use a saved personality, or create, edit, and delete your own personalities. Built-in personalities include **eBay Listing - Standard** and **Hand Engraved Coins - Storyteller**.
+2. **Choose a listing style** — use a saved listing style, or create, edit, and delete your own listing styles. Built-in styles include **eBay Listing - Standard** and **Hand Engraved Coins - Storyteller**.
 3. **Optional: edit custom listing instructions** — reusable extra rules that are appended to every listing request.
 4. **Tell me what you want** — add any seller notes or specific guidance, such as the item details, condition, or tone you want.
 5. **Click Run Request** — DaliCam sends the uploaded item image to the AI provider and model currently selected in DaliCam settings, along with the assembled prompt.
 
-**The AI views the uploaded image automatically.** The image is sent directly to the same provider selected in DaliCam settings (Meta listings automatically use `muse-spark-1.3` for vision/listing text); there is no separate listing model selector and no handoff to an image-description step. The **Tell me what you want** field is optional supporting context, not a description the AI requires. If you leave it blank, the AI still analyzes the image and uses the selected personality and custom instructions.
+**The AI views the uploaded image automatically.** The image is sent directly to the same provider selected in DaliCam settings (Meta listings automatically use `muse-spark-1.3` for vision/listing text); there is no separate listing model selector and no handoff to an image-description step. The **Tell me what you want** field is optional supporting context, not a description the AI requires. If you leave it blank, the AI still analyzes the image and uses the selected listing style and custom instructions.
 
 Run Request **always generates a listing**, never an image. It removes the old intent-routing confusion where listing prompts could accidentally trigger image generation. The result is a copy-ready draft with sections for:
 
@@ -326,7 +326,7 @@ DeepSeek thinking mode is **off by default** for fast casual chat and can be cha
 When enabled, the on-device Chatbot uses:
 
 1. **Speech to text:** `gemini-transcribe-1`
-2. The normal selected text Chat provider/model and Chatbot personality
+2. The normal selected text Chat provider/model and Chat Persona
 3. **Text to speech:** `gemini-3.8-flash-lite-tts` with the selected Gemini voice
 
 The transcript becomes the normal user message and the assistant reply stays in the same shared text chat history.
@@ -337,9 +337,9 @@ The Chat screen adds **Talk/Stop** and **Mute/Unmute** controls. Talk records a 
 
 Physical volume keys adjust the system output volume through `wpctl`; on the CardputerZero keyboard these are **Fn+S** (volume down) and **Fn+D** (volume up), and they also work while the screensaver is showing. The **Sym** key types symbols such as `?`, `!`, `@`, and brackets in the Chat input. Use Up/Down or PageUp/PageDown (Fn+F/Fn+X, Fn+L/Fn+M on the device keyboard) or Home/End to scroll the chat history; Tab moves focus to the top controls.
 
-Voice selection supports all 30 Gemini TTS voices. The WebUI shows each voice with its tone descriptor (for example `Kore — Firm`); the device lists the voice names only. **Auto** uses the selected personality's default voice:
+Voice selection supports all 30 Gemini TTS voices. The WebUI shows each voice with its tone descriptor (for example `Kore — Firm`); the device lists the voice names only. **Auto** uses the selected chat persona's default voice:
 
-| Personality | Default voice | Tone |
+| Chat Persona | Default voice | Tone |
 | --- | --- | --- |
 | Neutral | Schedar | Even |
 | Friendly | Achird | Friendly |
@@ -352,20 +352,20 @@ Voice selection supports all 30 Gemini TTS voices. The WebUI shows each voice wi
 | Word Game Bot | Sadachbia | Lively |
 | Occam's Razor | Iapetus | Clear |
 
-Custom personalities fall back to `Kore` in Auto mode. Selecting a specific voice overrides the personality default until set back to Auto.
+Custom chat personas fall back to `Kore` in Auto mode. Selecting a specific voice overrides the persona default until set back to Auto.
 
 Chatbot features:
 
 - text chat on the device and in the WebUI with Gemini, OpenAI, Meta, or DeepSeek chat providers
 - multi-turn conversation history sent to the selected provider
 - optional device-only voice conversations: Talk/Stop recording, Gemini transcription, a reply from the selected text Chat provider, and Gemini TTS playback
-- 30 Gemini TTS voices with personality-linked Auto defaults and WebUI/device voice selection
+- 30 Gemini TTS voices with chat-persona-linked Auto defaults and WebUI/device voice selection
 - Mute/Unmute, physical volume-key control, and voice settings persisted in `settings.ini` (**Gemini API key required for voice**)
 - **Fn+P** microphone shortcut from the image prompt or Chat text input (start/stop recording; requires Voice mode and a Gemini API key)
 - device Chat keyboard support for Sym symbols, history scrolling with Up/Down, PageUp/PageDown, Home/End, and Tab focus navigation
-- 10 curated personalities: Neutral, Friendly, Tutor, Detective, Philosopher, Zen, Mythic Oracle, Roast Bot, Word Game Bot, and Occam's Razor
-- create, edit, delete, and select personalities from the WebUI
-- select the active chat personality from the device Settings screen
+- 10 curated chat personas: Neutral, Friendly, Tutor, Detective, Philosopher, Zen, Mythic Oracle, Roast Bot, Word Game Bot, and Occam's Razor
+- create, edit, delete, and select chat personas from the WebUI
+- select the active Chat Persona from the device Settings screen
 - start a new conversation, restore a previous conversation, continue a saved conversation, or delete a saved conversation
 - one shared conversation history between the device and WebUI
 
@@ -428,7 +428,7 @@ Voice mode requires a Gemini API key; text chat can still use any supported Chat
 - `gemini-transcribe-1` — Gemini Transcribe 1 (device speech-to-text)
 - `gemini-3.8-flash-lite-tts` — Gemini 3.8 Flash-Lite TTS (device spoken replies)
 
-### Included chatbot personalities
+### Included chat personas
 
 - Neutral
 - Friendly
@@ -441,9 +441,11 @@ Voice mode requires a Gemini API key; text chat can still use any supported Chat
 - Word Game Bot
 - Occam's Razor
 
-### Included personality presets
+### Included image styles
 
-Current presets include:
+The **Image Style** selector chooses the look or visual treatment for generated images. It is separate from the **Chat Persona**, which controls conversation style in the Chatbot.
+
+Current image styles include:
 
 - Salvador Dali
 - Van Gogh
@@ -481,7 +483,7 @@ Reality Lab presets:
 - Alien Horizon
 - Frozen Moment
 
-The preset selector is available on both the device and the WebUI.
+The Image Style selector is available on both the device and the WebUI. The Chat Persona selector is in the device **Chat & Voice** settings group and in the WebUI Chatbot page.
 
 ## Storage layout
 
@@ -499,10 +501,10 @@ Typical paths:
 - `~/.local/share/DaliCam/temp/` — temporary render files
 - `~/.local/share/DaliCam/logs/` — runtime logs
 - `~/.local/share/DaliCam/listings/uploads/` — Online Listings item images
-- `~/.local/share/DaliCam/listings/personalities.ini` — saved listing personalities
+- `~/.local/share/DaliCam/listings/personalities.ini` — saved listing styles (file name kept for compatibility)
 - `~/.local/share/DaliCam/listings/state.ini` — active listing image, custom instructions, and last draft
-- `~/.local/share/DaliCam/chat/personalities.ini` — saved Chatbot personalities
-- `~/.local/share/DaliCam/chat/state.ini` — selected Chatbot personality and active conversation
+- `~/.local/share/DaliCam/chat/personalities.ini` — saved Chat Personas (file name kept for compatibility)
+- `~/.local/share/DaliCam/chat/state.ini` — selected Chat Persona and active conversation
 - `~/.local/share/DaliCam/chat/sessions/` — saved Chatbot conversations (10 sessions / 1 GB cap; oldest history auto-pruned)
 
 ## Installation
@@ -557,14 +559,13 @@ These are the next ideas being considered for later work:
 
 - custom preset text box in the WebUI DONE
 - save a custom preset into the dropdown list
-- more personality presets
+- more Image Style presets
 - on-device gallery polish
 - bulk select in the WebUI
 - better photo management tools
 - preview refresh interval control DONE. Does not work. PREVIEW needs work.
 - Streaming Chatbot replies and additional chat providers
-- more listing personality templates for different store styles
-- camera and mixed screensaver rendering
+- more listing style templates for different store styles
 - Probably other things, maybe nothing. IF you see this then thanks. 
 - 
 
@@ -577,7 +578,7 @@ These are the next ideas being considered for later work:
 - Online Listings is browser-only; it uses the uploaded item image and the AI provider selected in DaliCam settings (Meta uses `muse-spark-1.3` for listing text).
 - Video generation is WebUI-only and uses the provider selected in DaliCam settings: Meta `muse-video-2.0` or Gemini `gemini-omni-1.2-flash`; it does not add controls to the device UI. OpenAI video generation is not available yet.
 - Chatbot text chat is available on both the device and WebUI. It uses the selected Chat provider (Gemini, OpenAI, Meta, or DeepSeek), matching API key, and chat model, shares bounded conversation history, and automatically prunes the oldest chat history after 10 saved sessions or 1 GB of stored chat data. DeepSeek is chat-only and does not appear in the image provider selector.
-- Device voice mode adds Gemini Transcribe 1 and Gemini 3.8 Flash-Lite TTS to the Chatbot, persists Voice mode/voice selection in `settings.ini`, supports 30 Gemini voices with personality defaults and a global override, includes Talk/Stop and runtime Mute, and routes physical volume keys through `wpctl`. **Voice mode only works with a Gemini API key**, even when the text Chat provider is OpenAI, Meta, or DeepSeek.
+- Device voice mode adds Gemini Transcribe 1 and Gemini 3.8 Flash-Lite TTS to the Chatbot, persists Voice mode/voice selection in `settings.ini`, supports 30 Gemini voices with chat-persona defaults and a global override, includes Talk/Stop and runtime Mute, and routes physical volume keys through `wpctl`. **Voice mode only works with a Gemini API key**, even when the text Chat provider is OpenAI, Meta, or DeepSeek.
 - Device builds enforce a single DaliCam instance with a per-user lock file so duplicate launches cannot process chat or voice requests twice.
 - The device UI shows a progress overlay while generating images, and the WebUI keeps a clear generation status message with a disabled button until the request finishes.
 - The WebUI uses a simple password login (default `dali`, changeable from the WebUI access card) with hashed password storage, HttpOnly session cookies, login throttling, and same-origin checks for POST requests.

@@ -180,7 +180,7 @@ uint32_t fn_key_for(char key) {
         case 'i':
             return SDLK_BRIGHTNESSUP;
         case 'o':
-            return SDLK_F11;
+            return platform::kKeyCapture;
         case 'p':
             return platform::kKeyMic;
         case 'a':
@@ -272,6 +272,8 @@ std::string output_key_name(uint32_t key) {
             return "mic";
         case platform::kKeyWebUiQr:
             return "webui-qr";
+        case platform::kKeyCapture:
+            return "capture";
         case SDLK_AUDIOPLAY:
             return "media-play-pause";
         case SDLK_AUDIOPREV:

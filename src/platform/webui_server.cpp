@@ -739,7 +739,7 @@ std::string build_online_listing_prompt(std::string_view seller_notes,
         sections.push_back(custom_instructions_clean);
     }
     if (!personality_prompt_clean.empty()) {
-        sections.push_back("Personality prompt:");
+        sections.push_back("Listing style prompt:");
         sections.push_back(personality_prompt_clean);
     }
     sections.push_back("Seller notes:");
@@ -1797,7 +1797,7 @@ bool ImageViewerServer::handle_client(int client_fd) {
             });
             if (!found) {
                 return send_text(client_fd, 400, "Bad Request", "application/json",
-                                 json_error_body("Listing personality not found."));
+                                 json_error_body("Listing style not found."));
             }
             state.selected_personality_id = id;
         }
@@ -1806,11 +1806,11 @@ bool ImageViewerServer::handle_client(int client_fd) {
             const auto prompt = trim(field("prompt"));
             if (name.empty()) {
                 return send_text(client_fd, 400, "Bad Request", "application/json",
-                                 json_error_body("Personality name is required."));
+                                 json_error_body("Listing style name is required."));
             }
             if (prompt.empty()) {
                 return send_text(client_fd, 400, "Bad Request", "application/json",
-                                 json_error_body("Personality prompt is required."));
+                                 json_error_body("Listing style prompt is required."));
             }
             if (action == "create") {
                 platform::listings::Personality personality;
@@ -1827,7 +1827,7 @@ bool ImageViewerServer::handle_client(int client_fd) {
                 });
                 if (it == personalities.end()) {
                     return send_text(client_fd, 404, "Not Found", "application/json",
-                                     json_error_body("Listing personality not found."));
+                                     json_error_body("Listing style not found."));
                 }
                 it->name = name;
                 it->prompt = prompt;
@@ -1838,7 +1838,7 @@ bool ImageViewerServer::handle_client(int client_fd) {
             const auto id = trim(field("id"));
             if (personalities.size() <= 1) {
                 return send_text(client_fd, 400, "Bad Request", "application/json",
-                                 json_error_body("Keep at least one listing personality."));
+                                 json_error_body("Keep at least one listing style."));
             }
             const auto before = personalities.size();
             personalities.erase(
@@ -1848,7 +1848,7 @@ bool ImageViewerServer::handle_client(int client_fd) {
                 personalities.end());
             if (personalities.size() == before) {
                 return send_text(client_fd, 404, "Not Found", "application/json",
-                                 json_error_body("Listing personality not found."));
+                                 json_error_body("Listing style not found."));
             }
             if (state.selected_personality_id == id) {
                 state.selected_personality_id = personalities.empty() ? std::string() : personalities.front().id;
@@ -1856,7 +1856,7 @@ bool ImageViewerServer::handle_client(int client_fd) {
         }
         else {
             return send_text(client_fd, 400, "Bad Request", "application/json",
-                             json_error_body("Unsupported listing personality action."));
+                             json_error_body("Unsupported listing style action."));
         }
 
         if (!platform::listings::save_personalities(listings_dir_, personalities, store_error)) {
@@ -1902,7 +1902,7 @@ bool ImageViewerServer::handle_client(int client_fd) {
         auto personalities = platform::listings::load_personalities(listings_dir_, store_error);
         if (personalities.empty()) {
             return send_text(client_fd, 400, "Bad Request", "application/json",
-                             json_error_body("Create a listing personality first."));
+                             json_error_body("Create a listing style first."));
         }
         auto requested_id = trim(field("personality_id"));
         if (requested_id.empty()) {
@@ -2127,7 +2127,7 @@ bool ImageViewerServer::handle_client(int client_fd) {
             });
             if (!found) {
                 return send_text(client_fd, 400, "Bad Request", "application/json",
-                                 json_error_body("Chat personality not found."));
+                                 json_error_body("Chat persona not found."));
             }
             state.selected_personality_id = id;
         }
@@ -2136,11 +2136,11 @@ bool ImageViewerServer::handle_client(int client_fd) {
             const auto prompt = trim(field("prompt"));
             if (name.empty()) {
                 return send_text(client_fd, 400, "Bad Request", "application/json",
-                                 json_error_body("Chat personality name is required."));
+                                 json_error_body("Chat persona name is required."));
             }
             if (prompt.empty()) {
                 return send_text(client_fd, 400, "Bad Request", "application/json",
-                                 json_error_body("Chat personality prompt is required."));
+                                 json_error_body("Chat persona prompt is required."));
             }
             if (action == "create") {
                 platform::chat::Personality personality;
@@ -2157,7 +2157,7 @@ bool ImageViewerServer::handle_client(int client_fd) {
                 });
                 if (it == personalities.end()) {
                     return send_text(client_fd, 404, "Not Found", "application/json",
-                                     json_error_body("Chat personality not found."));
+                                     json_error_body("Chat persona not found."));
                 }
                 it->name = name;
                 it->prompt = prompt;
@@ -2168,7 +2168,7 @@ bool ImageViewerServer::handle_client(int client_fd) {
             const auto id = trim(field("id"));
             if (personalities.size() <= 1) {
                 return send_text(client_fd, 400, "Bad Request", "application/json",
-                                 json_error_body("Keep at least one chat personality."));
+                                 json_error_body("Keep at least one chat persona."));
             }
             const auto before = personalities.size();
             personalities.erase(
@@ -2178,7 +2178,7 @@ bool ImageViewerServer::handle_client(int client_fd) {
                 personalities.end());
             if (personalities.size() == before) {
                 return send_text(client_fd, 404, "Not Found", "application/json",
-                                 json_error_body("Chat personality not found."));
+                                 json_error_body("Chat persona not found."));
             }
             if (state.selected_personality_id == id) {
                 state.selected_personality_id = personalities.empty() ? std::string() : personalities.front().id;
@@ -2186,7 +2186,7 @@ bool ImageViewerServer::handle_client(int client_fd) {
         }
         else {
             return send_text(client_fd, 400, "Bad Request", "application/json",
-                             json_error_body("Unsupported chat personality action."));
+                             json_error_body("Unsupported chat persona action."));
         }
 
         if (!platform::chat::save_personalities(chat_dir_, personalities, store_error)) {
@@ -2907,7 +2907,7 @@ bool ImageViewerServer::handle_client(int client_fd) {
 
             const auto body = build_settings_page(settings,
                                                   latest_image_any(),
-                                                  message_box("Custom preset deleted", "The custom prompt was cleared.", true));
+                                                  message_box("Custom style deleted", "The custom image style prompt was cleared.", true));
             return send_text(client_fd, 200, "OK", "text/html; charset=utf-8", body);
         }
 
@@ -2915,7 +2915,7 @@ bool ImageViewerServer::handle_client(int client_fd) {
             const auto preview_prompt = app::build_prompt_for_settings(settings, std::string_view{});
             const auto body = build_settings_page(settings,
                                                   latest_image_any(),
-                                                  message_box("Custom preset test",
+                                                  message_box("Custom style test",
                                                               "Prompt preview:\n\n" + preview_prompt,
                                                               true));
             return send_text(client_fd, 200, "OK", "text/html; charset=utf-8", body);
@@ -3708,7 +3708,7 @@ std::string ImageViewerServer::build_chat_state_json() const {
         << ",\"personalityVoice\":\""
         << json_escape(std::string(app::default_voice_for_personality(selected_personality_id))) << "\""
         << ",\"voiceOptions\":[";
-    out << "{\"id\":\"auto\",\"tone\":\"Personality default\"}";
+    out << "{\"id\":\"auto\",\"tone\":\"Persona default\"}";
     for (std::size_t index = 0; index < app::kVoiceOptions.size(); ++index) {
         out << ",{\"id\":\"" << json_escape(app::kVoiceOptions[index].id) << "\""
             << ",\"tone\":\"" << json_escape(app::kVoiceOptions[index].tone) << "\"}";
@@ -3793,7 +3793,7 @@ summary .small{font-weight:400;}
 .msg .bubble{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.45;}
 .empty{color:#999;text-align:center;padding:24px 8px;}
 </style></head><body>
-<header><div><h1>Chatbot</h1><div class="sub">Text-only chat with your selected provider, model, and personality.</div></div>
+<header><div><h1>Chatbot</h1><div class="sub">Text chat with your selected provider, model, and chat persona.</div></div>
 <div class="actions" style="margin-top:0"><a class="button" href="/">Back to DaliCam Home</a></div></header>
 <main>
 <div class="layout">
@@ -3801,17 +3801,17 @@ summary .small{font-weight:400;}
   <div class="section-title"><strong>Chat settings</strong><span id="providerNote" class="small"></span></div>
   <div class="field"><label for="chatProviderSelect">Chat provider</label><select id="chatProviderSelect"></select></div>
   <div class="field"><label for="chatModelSelect">Chat model</label><select id="chatModelSelect"></select></div>
-  <div class="field"><label for="personalitySelect">Personality</label><select id="personalitySelect"></select></div>
+  <div class="field"><label for="personalitySelect">Chat Persona</label><select id="personalitySelect"></select></div>
   <div class="actions">
-    <button id="newPersonalityBtn" class="secondary" type="button">New</button>
-    <button id="editPersonalityBtn" class="secondary" type="button">Edit</button>
-    <button id="deletePersonalityBtn" class="danger" type="button">Delete</button>
+    <button id="newPersonalityBtn" class="secondary" type="button">New Persona</button>
+    <button id="editPersonalityBtn" class="secondary" type="button">Edit Persona</button>
+    <button id="deletePersonalityBtn" class="danger" type="button">Delete Persona</button>
   </div>
   <div id="personalityEditor" class="editor" hidden>
-    <div class="field"><label for="personalityName">Name</label><input id="personalityName" type="text" placeholder="e.g. Curious Guide" autocomplete="off"></div>
-    <div class="field"><label for="personalityPrompt">System prompt</label><textarea id="personalityPrompt" rows="7" placeholder="Describe how this chatbot should behave."></textarea></div>
+    <div class="field"><label for="personalityName">Persona name</label><input id="personalityName" type="text" placeholder="e.g. Curious Guide" autocomplete="off"></div>
+    <div class="field"><label for="personalityPrompt">Persona prompt</label><textarea id="personalityPrompt" rows="7" placeholder="Describe how this chat persona should behave."></textarea></div>
     <div class="actions">
-      <button id="savePersonalityBtn" type="button">Save Personality</button>
+      <button id="savePersonalityBtn" type="button">Save Persona</button>
       <button id="cancelPersonalityBtn" class="secondary" type="button">Cancel</button>
     </div>
   </div>
@@ -3846,7 +3846,7 @@ summary .small{font-weight:400;}
     </select></div>
     <div class="field"><label for="voiceSelect">Gemini voice</label><select id="voiceSelect"></select></div>
     <div class="actions"><button id="saveVoiceBtn" type="button">Save Voice Settings</button></div>
-    <div class="small">Voice input and spoken replies run on the device only. Auto uses each personality's assigned voice; custom personalities fall back to Kore. WebUI does not record or play audio.</div>
+    <div class="small">Voice input and spoken replies run on the device only. Auto uses each chat persona's assigned voice; custom chat personas fall back to Kore. WebUI does not record or play audio.</div>
     <div id="voiceStatus" class="status"></div>
   </details>
 </section>
@@ -3967,13 +3967,13 @@ function renderMessages() {
 }
 function renderVoiceOptions() {
   const select = $('voiceSelect');
-  const options = Array.isArray(state.voiceOptions) ? state.voiceOptions : [{ id: 'auto', tone: 'Personality default' }];
+  const options = Array.isArray(state.voiceOptions) ? state.voiceOptions : [{ id: 'auto', tone: 'Persona default' }];
   select.innerHTML = '';
   for (const item of options) {
     const opt = document.createElement('option');
     opt.value = item.id;
     if (item.id === 'auto') {
-      opt.textContent = 'Auto (personality default: ' + (state.personalityVoice || 'Kore') + ')';
+      opt.textContent = 'Auto (persona default: ' + (state.personalityVoice || 'Kore') + ')';
     } else {
       opt.textContent = item.id + ' — ' + item.tone;
     }
@@ -4089,8 +4089,8 @@ $('personalitySelect')?.addEventListener('change', async () => {
   try {
     const payload = await postForm('/api/chat/personalities', { action: 'select', id: $('personalitySelect').value });
     applyState(payload);
-    setStatus('personalityStatus', 'Personality selected.');
-  } catch (error) { setStatus('personalityStatus', error instanceof Error ? error.message : 'Failed to select personality.', true); }
+    setStatus('personalityStatus', 'Chat persona selected.');
+  } catch (error) { setStatus('personalityStatus', error instanceof Error ? error.message : 'Failed to select chat persona.', true); }
 });
 $('newPersonalityBtn')?.addEventListener('click', () => renderPersonalityEditor({ name: '', prompt: '' }, true));
 $('editPersonalityBtn')?.addEventListener('click', () => { const p = selectedPersonality(); if (p) renderPersonalityEditor(p, false); });
@@ -4098,26 +4098,26 @@ $('cancelPersonalityBtn')?.addEventListener('click', () => { $('personalityEdito
 $('savePersonalityBtn')?.addEventListener('click', async () => {
   const name = $('personalityName').value.trim();
   const prompt = $('personalityPrompt').value.trim();
-  if (!name || !prompt) { setStatus('personalityStatus', 'Name and prompt are required.', true); return; }
-  setStatus('personalityStatus', 'Saving personality…');
+  if (!name || !prompt) { setStatus('personalityStatus', 'Persona name and prompt are required.', true); return; }
+  setStatus('personalityStatus', 'Saving chat persona…');
   try {
     const payload = await postForm('/api/chat/personalities', editingExisting ? { action: 'update', id: editingId, name, prompt } : { action: 'create', name, prompt });
     applyState(payload);
     $('personalityEditor').hidden = true;
     setStatus('personalityStatus', 'Saved "' + name + '".');
-  } catch (error) { setStatus('personalityStatus', error instanceof Error ? error.message : 'Failed to save personality.', true); }
+  } catch (error) { setStatus('personalityStatus', error instanceof Error ? error.message : 'Failed to save chat persona.', true); }
 });
 $('deletePersonalityBtn')?.addEventListener('click', async () => {
   const personality = selectedPersonality();
   if (!personality) return;
-  if (state.personalities.length <= 1) { setStatus('personalityStatus', 'Keep at least one chat personality.', true); return; }
-  if (!confirm('Delete personality "' + personality.name + '"?')) return;
+  if (state.personalities.length <= 1) { setStatus('personalityStatus', 'Keep at least one chat persona.', true); return; }
+  if (!confirm('Delete chat persona "' + personality.name + '"?')) return;
   try {
     const payload = await postForm('/api/chat/personalities', { action: 'delete', id: personality.id });
     applyState(payload);
     $('personalityEditor').hidden = true;
     setStatus('personalityStatus', 'Deleted "' + personality.name + '".');
-  } catch (error) { setStatus('personalityStatus', error instanceof Error ? error.message : 'Failed to delete personality.', true); }
+  } catch (error) { setStatus('personalityStatus', error instanceof Error ? error.message : 'Failed to delete chat persona.', true); }
 });
 $('sessionSelect')?.addEventListener('change', async () => {
   const id = $('sessionSelect').value;
@@ -4325,12 +4325,12 @@ std::string ImageViewerServer::build_settings_page(
     if (remix && remix->present) {
         html << "<div class=\"message ok\"><strong>Remixing " << escape_html(remix_filename) << "</strong>"
              << "<div>Prompt and source image loaded from generation metadata. "
-             << "Adjust the prompt or change provider/model/preset below (save settings if you change them), then Generate.</div>";
+             << "Adjust the prompt or change provider/model/Image Style below (save settings if you change them), then Generate.</div>";
         if (!remix->provider.empty() || !remix->model.empty() || !remix->preset_label.empty()) {
             html << "<div class=\"small\" style=\"margin-top:6px\">Original: "
                  << escape_html(remix->provider.empty() ? "AI" : remix->provider)
                  << (remix->model.empty() ? "" : " / " + escape_html(remix->model))
-                 << (remix->preset_label.empty() ? "" : " • " + escape_html(remix->preset_label)) << "</div>";
+                 << (remix->preset_label.empty() ? "" : " • style: " + escape_html(remix->preset_label)) << "</div>";
         }
         html << "</div>";
     }
@@ -4424,13 +4424,13 @@ std::string ImageViewerServer::build_settings_page(
          << "<input id=\"generate-source-filename\" type=\"hidden\" name=\"source_filename\" value=\"" << (latest ? escape_html(latest->image.filename) : std::string()) << "\">"
          << "<input id=\"generate-prompt\" name=\"prompt\" type=\"text\" value=\""
          << escape_html(remix && remix->present ? remix->prompt : std::string())
-         << "\" placeholder=\"Optional prompt — blank uses preset only\" autocomplete=\"off\" spellcheck=\"true\">";
+         << "\" placeholder=\"Optional prompt — blank uses Image Style only\" autocomplete=\"off\" spellcheck=\"true\">";
 
     html << "<div class=\"actions\" style=\"margin-top:10px\">"
          << "<button id=\"generate-button\" type=\"submit\">Generate image</button>"
          << "<span id=\"generate-status\" class=\"generate-status\"></span>"
          << "</div></form>"
-         << "<div class=\"small\" style=\"margin-top:10px\">The latest image above will be used as the source when available. Leave the prompt empty to use the preset only.</div>"
+         << "<div class=\"small\" style=\"margin-top:10px\">The latest image above will be used as the source when available. Leave the prompt empty to use the selected Image Style only.</div>"
          << "<div style=\"margin-top:12px\">"
          << "<form id=\"capture-form\" method=\"post\" action=\"/capture\">"
          << "<button id=\"capture-button\" type=\"submit\" class=\"danger\">Remote capture</button>"
@@ -4442,7 +4442,7 @@ std::string ImageViewerServer::build_settings_page(
          << "(function(){const form=document.getElementById('generate-form');const prompt=document.getElementById('generate-prompt');const source=document.getElementById('generate-source');const filename=document.getElementById('generate-source-filename');if(!form||!prompt){return;}const key='dalicam-remix-draft';try{if(form.dataset.remix==='yes'){sessionStorage.setItem(key,JSON.stringify({prompt:prompt.value||'',source:source?source.value:'',file:filename?filename.value:''}));}else{const raw=sessionStorage.getItem(key);if(raw){const draft=JSON.parse(raw);if(draft&&typeof draft.prompt==='string'){prompt.value=draft.prompt;if(source&&draft.source){source.value=draft.source;}if(filename&&draft.file){filename.value=draft.file;}form.dataset.remix='yes';}}}}catch(_){}prompt.addEventListener('input',function(){if(form.dataset.remix!=='yes'){return;}try{sessionStorage.setItem(key,JSON.stringify({prompt:prompt.value||'',source:source?source.value:'',file:filename?filename.value:''}));}catch(_){}});})();"
          << "</script>"
          << "<script>"
-         << "(function(){const form=document.getElementById('generate-form');const prompt=document.getElementById('generate-prompt');const button=document.getElementById('generate-button');const status=document.getElementById('generate-status');if(!form||!prompt||!button||!status){return;}form.addEventListener('submit',async function(event){event.preventDefault();const hasImage=form.dataset.hasImage==='yes';const text=(prompt.value||'').trim();const confirmText=hasImage?(text?'Generate from the latest image with this prompt?':'Generate from the latest image using the preset only?'):(text?'Generate a new image with this prompt?':'Generate a new image using the preset only?');if(!window.confirm(confirmText)){return;}button.disabled=true;button.textContent='Generating…';status.textContent='Generating image… this can take a moment. Please keep this page open.';prompt.disabled=true;try{const body=new URLSearchParams(new FormData(form));const response=await fetch(form.action,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body});const html=await response.text();try{sessionStorage.removeItem('dalicam-remix-draft');}catch(_){}document.open();document.write(html);document.close();}catch(error){button.disabled=false;button.textContent='Generate image';prompt.disabled=false;status.textContent='Generation failed.';}});})();"
+         << "(function(){const form=document.getElementById('generate-form');const prompt=document.getElementById('generate-prompt');const button=document.getElementById('generate-button');const status=document.getElementById('generate-status');if(!form||!prompt||!button||!status){return;}form.addEventListener('submit',async function(event){event.preventDefault();const hasImage=form.dataset.hasImage==='yes';const text=(prompt.value||'').trim();const confirmText=hasImage?(text?'Generate from the latest image with this prompt?':'Generate from the latest image using the Image Style only?'):(text?'Generate a new image with this prompt?':'Generate a new image using the Image Style only?');if(!window.confirm(confirmText)){return;}button.disabled=true;button.textContent='Generating…';status.textContent='Generating image… this can take a moment. Please keep this page open.';prompt.disabled=true;try{const body=new URLSearchParams(new FormData(form));const response=await fetch(form.action,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body});const html=await response.text();try{sessionStorage.removeItem('dalicam-remix-draft');}catch(_){}document.open();document.write(html);document.close();}catch(error){button.disabled=false;button.textContent='Generate image';prompt.disabled=false;status.textContent='Generation failed.';}});})();"
          << "</script>"
          << "<script>"
          << "(function(){const form=document.getElementById('capture-form');const button=document.getElementById('capture-button');const status=document.getElementById('capture-status');if(!form||!button||!status){return;}form.addEventListener('submit',async function(event){event.preventDefault();if(!window.confirm('Capture a new photo now?')){return;}button.disabled=true;status.textContent='Capturing…';try{const response=await fetch(form.action,{method:'POST'});const html=await response.text();document.open();document.write(html);document.close();}catch(error){button.disabled=false;status.textContent='Capture failed.';}});})();"
@@ -4499,7 +4499,7 @@ std::string ImageViewerServer::build_settings_page(
     append_model_options(app::kMetaModelOptions, settings.meta_model);
 
     html << "</select></div></div></details>"
-         << "<div class=\"row\"><div><label for=\"default_personality\">Personality</label><select id=\"default_personality\" name=\"default_personality\">";
+         << "<div class=\"row\"><div><label for=\"default_personality\">Image Style</label><select id=\"default_personality\" name=\"default_personality\">";
     for (const auto& preset : app::prompt_presets()) {
         html << "<option value=\"" << escape_html(preset.id) << "\"" << select_option(preset.id, settings.default_personality) << ">"
              << escape_html(preset.label) << "</option>";
@@ -4508,14 +4508,14 @@ std::string ImageViewerServer::build_settings_page(
 
     html << "</select></div></div>"
          << "<details class=\"settings-group\" id=\"custom-preset\"" << (settings.custom_personality_prompt.empty() ? "" : " open") << ">"
-         << "<summary>Custom preset prompt</summary>"
-         << "<label for=\"custom_personality_prompt\">Custom preset prompt</label>"
+         << "<summary>Custom image style</summary>"
+         << "<label for=\"custom_personality_prompt\">Custom image style prompt</label>"
          << "<textarea id=\"custom_personality_prompt\" name=\"custom_personality_prompt\" placeholder=\"Write a custom style prompt here.\">"
          << escape_html(settings.custom_personality_prompt) << "</textarea>"
-         << "<div class=\"small\" style=\"margin-top:8px\">Leave it blank to disable the custom preset. Use Test to preview the composed prompt, Save to keep it, or Delete to clear it.</div>"
+         << "<div class=\"small\" style=\"margin-top:8px\">Leave it blank to disable the custom image style. Use Test to preview the composed prompt, Save to keep it, or Delete to clear it.</div>"
          << "<div class=\"actions\" style=\"margin-top:10px\">"
          << "<button type=\"submit\" name=\"settings_action\" value=\"test\">Test</button>"
-         << "<button type=\"submit\" name=\"settings_action\" value=\"save\">Save custom preset</button>"
+         << "<button type=\"submit\" name=\"settings_action\" value=\"save\">Save custom style</button>"
          << "<button type=\"submit\" name=\"settings_action\" value=\"delete\" class=\"danger\">Delete</button>"
          << "</div></details>"
          << "<div class=\"row\"><div><label for=\"allow_text_only_generation\">Allow text-only generation</label><select id=\"allow_text_only_generation\" name=\"allow_text_only_generation\">"
@@ -4607,21 +4607,21 @@ details summary{cursor:pointer;font-weight:600;color:#ddd;}
 
     <section class="card">
       <div class="section-title"><strong>2. Listing style</strong><span class="small">Reusable personalities</span></div>
-      <label for="personalitySelect">Saved listing personalities</label>
+      <label for="personalitySelect">Saved listing styles</label>
       <select id="personalitySelect"></select>
       <div class="actions">
         <button id="editPersonalityBtn" class="secondary" type="button">Edit Selected</button>
-        <button id="newPersonalityBtn" class="secondary" type="button">New Personality</button>
-        <button id="savePersonalityBtn" type="button">Save Personality</button>
+        <button id="newPersonalityBtn" class="secondary" type="button">New Style</button>
+        <button id="savePersonalityBtn" type="button">Save Style</button>
         <button id="deletePersonalityBtn" class="danger" type="button">Delete</button>
       </div>
       <div id="personalityStatus" class="status"></div>
       <div id="personalityEditor" class="prompt-editor" hidden>
-        <label for="personalityName">Personality name</label>
+        <label for="personalityName">Style name</label>
         <input id="personalityName" type="text" placeholder="e.g. Online Listing - Standard" autocomplete="off">
         <div class="field">
           <label for="personalityPrompt">Prompt text</label>
-          <textarea id="personalityPrompt" rows="9" placeholder="Write the listing personality prompt here."></textarea>
+          <textarea id="personalityPrompt" rows="9" placeholder="Write the listing style prompt here."></textarea>
         </div>
         <div class="actions">
           <button id="closePersonalityEditorBtn" class="secondary" type="button">Done</button>
@@ -4840,7 +4840,7 @@ async function runRequest() {
   if (busy) return;
   if (!state || !state.activeImage) { setStatus('requestStatus', 'Upload an item image first.', true); return; }
   const personality = getSelectedPersonality();
-  if (!personality) { setStatus('requestStatus', 'Select or create a listing personality first.', true); return; }
+  if (!personality) { setStatus('requestStatus', 'Select or create a listing style first.', true); return; }
   const requestText = $('requestBox').value.trim();
   localStorage.setItem(REQUEST_STORAGE_KEY, requestText);
   busy = true;
@@ -4907,8 +4907,8 @@ $('clearImageBtn')?.addEventListener('click', async () => {
 $('personalitySelect')?.addEventListener('change', async () => {
   const id = $('personalitySelect').value;
   if (!id) return;
-  try { applyState(await postForm('/api/listings/personalities', { action: 'select', id })); setStatus('personalityStatus', 'Personality selected.'); }
-  catch (error) { setStatus('personalityStatus', error instanceof Error ? error.message : 'Failed to select personality.', true); }
+  try { applyState(await postForm('/api/listings/personalities', { action: 'select', id })); setStatus('personalityStatus', 'Listing style selected.'); }
+  catch (error) { setStatus('personalityStatus', error instanceof Error ? error.message : 'Failed to select listing style.', true); }
 });
 $('editPersonalityBtn')?.addEventListener('click', () => {
   const p = getSelectedPersonality();
@@ -4922,26 +4922,26 @@ $('closePersonalityEditorBtn')?.addEventListener('click', () => { $('personality
 $('savePersonalityBtn')?.addEventListener('click', async () => {
   const name = $('personalityName').value.trim();
   const prompt = $('personalityPrompt').value.trim();
-  if (!name || !prompt) { setStatus('personalityStatus', 'Name and prompt are required.', true); return; }
-  setStatus('personalityStatus', 'Saving personality…');
+  if (!name || !prompt) { setStatus('personalityStatus', 'Persona name and prompt are required.', true); return; }
+  setStatus('personalityStatus', 'Saving listing style…');
   try {
     const payload = await postForm('/api/listings/personalities', editingExisting ? { action: 'update', id: editingId, name, prompt } : { action: 'create', name, prompt });
     applyState(payload);
     $('personalityEditor').hidden = true;
     setStatus('personalityStatus', 'Saved “' + name + '”.');
-  } catch (error) { setStatus('personalityStatus', error instanceof Error ? error.message : 'Failed to save personality.', true); }
+  } catch (error) { setStatus('personalityStatus', error instanceof Error ? error.message : 'Failed to save listing style.', true); }
 });
 $('deletePersonalityBtn')?.addEventListener('click', async () => {
   const p = getSelectedPersonality();
   if (!p) return;
-  if (state.personalities.length <= 1) { setStatus('personalityStatus', 'Keep at least one listing personality.', true); return; }
-  if (!confirm('Delete personality “' + p.name + '”?')) return;
+  if (state.personalities.length <= 1) { setStatus('personalityStatus', 'Keep at least one listing style.', true); return; }
+  if (!confirm('Delete listing style “' + p.name + '”?')) return;
   try {
     const payload = await postForm('/api/listings/personalities', { action: 'delete', id: p.id });
     applyState(payload);
     $('personalityEditor').hidden = true;
     setStatus('personalityStatus', 'Deleted “' + p.name + '”.');
-  } catch (error) { setStatus('personalityStatus', error instanceof Error ? error.message : 'Failed to delete personality.', true); }
+  } catch (error) { setStatus('personalityStatus', error instanceof Error ? error.message : 'Failed to delete listing style.', true); }
 });
 $('saveInstructionsBtn')?.addEventListener('click', async () => {
   try { applyState(await postForm('/api/listings/custom-instructions', { instructions: $('customInstructions').value || '' })); setStatus('instructionsStatus', 'Custom instructions saved.'); }
@@ -5682,7 +5682,7 @@ std::string ImageViewerServer::build_page(Source source,
                 html << "<span>Model: " << escape_html(selected_metadata.model) << "</span>";
             }
             if (!selected_metadata.preset_label.empty()) {
-                html << "<span>Preset: " << escape_html(selected_metadata.preset_label) << "</span>";
+                html << "<span>Style: " << escape_html(selected_metadata.preset_label) << "</span>";
             }
             if (!selected_metadata.source_filename.empty()) {
                 html << "<span>Source: " << escape_html(selected_metadata.source)
@@ -6014,7 +6014,7 @@ std::string ImageViewerServer::build_page(Source source,
     const metaParts = [card.dataset.date, card.dataset.size, card.dataset.dimensions ? 'Dimensions: ' + card.dataset.dimensions : ''];
     if (card.dataset.metaPresent === '1') {
       if (card.dataset.provider) metaParts.push(card.dataset.provider + (card.dataset.model ? ' / ' + card.dataset.model : ''));
-      if (card.dataset.preset) metaParts.push('Preset: ' + card.dataset.preset);
+      if (card.dataset.preset) metaParts.push('Style: ' + card.dataset.preset);
       if (card.dataset.source) metaParts.push('Source: ' + card.dataset.source);
     }
     if (meta) meta.textContent = metaParts.filter(Boolean).join(' • ');
@@ -6022,7 +6022,7 @@ std::string ImageViewerServer::build_page(Source source,
     if (promptEl) {
       if (card.dataset.metaPresent === '1') {
         promptEl.style.display = '';
-        promptEl.textContent = 'Prompt: ' + (card.dataset.prompt || '(preset only)');
+        promptEl.textContent = 'Prompt: ' + (card.dataset.prompt || '(Image Style only)');
       } else {
         promptEl.style.display = 'none';
         promptEl.textContent = '';

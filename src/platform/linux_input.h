@@ -17,6 +17,7 @@ constexpr uint32_t kKeyPageUp = kSpecialKeyBase | 22U;
 constexpr uint32_t kKeyPageDown = kSpecialKeyBase | 23U;
 constexpr uint32_t kKeyMic = kSpecialKeyBase | 24U;
 constexpr uint32_t kKeyWebUiQr = kSpecialKeyBase | 25U;
+constexpr uint32_t kKeyCapture = kSpecialKeyBase | 26U;
 
 using KeyReleaseListener = void (*)(uint32_t key, const char* key_name, void* user_data);
 using GlobalKeyListener = bool (*)(uint32_t key,

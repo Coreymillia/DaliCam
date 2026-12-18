@@ -23,7 +23,7 @@ struct HelpRow {
 
 constexpr std::array<HelpRow, 7> kAppleRows = {{
     {"Fn+H", "Toggle help"},
-    {"Fn+Q", "WebUI QR code"},
+    {"Fn+Q / Fn+O", "WebUI QR / Capture"},
     {"Fn+P", "Voice mic"},
     {"Fn+S / Fn+D", "Volume down / up"},
     {"Fn+J", "Screenshot"},
@@ -33,7 +33,7 @@ constexpr std::array<HelpRow, 7> kAppleRows = {{
 
 constexpr std::array<HelpRow, 7> kButterRows = {{
     {"Fn+H", "Toggle help"},
-    {"Fn+Q", "WebUI QR code"},
+    {"Fn+Q / Fn+O", "QR / Capture"},
     {"Up / Down", "Move selection"},
     {"Left / Right", "Change value"},
     {"Enter", "Save / open"},
@@ -43,7 +43,7 @@ constexpr std::array<HelpRow, 7> kButterRows = {{
 
 constexpr std::array<HelpRow, 7> kChatRows = {{
     {"Fn+H", "Toggle help"},
-    {"Fn+Q", "WebUI QR code"},
+    {"Fn+Q / Fn+O", "QR / Capture"},
     {"Fn+P", "Talk / stop mic"},
     {"Enter", "Send / stop"},
     {"Tab", "Buttons / input"},
@@ -131,7 +131,7 @@ void HelpPopup::build() {
     }
 
     footer_ = lv_label_create(panel_);
-    lv_label_set_text(footer_, "Fn+H / ESC close  •  Fn+S/D volume  •  Fn+J screenshot");
+    lv_label_set_text(footer_, "Fn+O capture  •  Fn+S/D volume  •  Fn+J screenshot");
     lv_label_set_long_mode(footer_, LV_LABEL_LONG_CLIP);
     auto* footer_font = assets_.load_standard_font(10);
     lv_obj_set_style_text_font(footer_, footer_font ? footer_font : &lv_font_montserrat_10, 0);
