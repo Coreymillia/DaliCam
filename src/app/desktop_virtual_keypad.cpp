@@ -182,7 +182,7 @@ uint32_t fn_key_for(char key) {
         case 'o':
             return SDLK_F11;
         case 'p':
-            return SDLK_F12;
+            return platform::kKeyMic;
         case 'a':
             return SDLK_MUTE;
         case 's':
@@ -268,6 +268,8 @@ std::string output_key_name(uint32_t key) {
             return "f11";
         case SDLK_F12:
             return "f12";
+        case platform::kKeyMic:
+            return "mic";
         case SDLK_AUDIOPLAY:
             return "media-play-pause";
         case SDLK_AUDIOPREV:

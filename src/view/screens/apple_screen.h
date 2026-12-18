@@ -37,6 +37,8 @@ public:
     bool handle_key(uint32_t key, bool long_pressed) override;
 
 private:
+    struct TranscribeState;
+
     enum class FocusTarget {
         Prompt,
         AiGallery,
@@ -79,6 +81,10 @@ private:
     void refresh_focus_display();
     void show_prompt_mode();
     void clear_prompt();
+    void toggle_prompt_dictation();
+    void begin_prompt_dictation();
+    void stop_prompt_dictation_and_transcribe();
+    bool voice_ready() const;
     void show_preview_mode();
     void show_capture_confirm_mode();
     void show_gallery_mode(GalleryKind kind);
@@ -117,6 +123,7 @@ private:
     static void gallery_overlay_activity_cb(lv_event_t* event);
     static void gallery_overlay_timer_cb(lv_timer_t* timer);
     static void preview_refresh_timer_cb(lv_timer_t* timer);
+    static void voice_timer_cb(lv_timer_t* timer);
     static std::string to_lvgl_path(const std::filesystem::path& path);
     static bool is_printable_key(uint32_t key);
 
@@ -169,8 +176,13 @@ private:
     std::size_t gallery_selected_index_{0};
     bool live_preview_active_{false};
     bool busy_{false};
+    bool voice_recording_{false};
+    bool voice_transcribing_{false};
+    std::string pending_voice_audio_path_;
+    std::shared_ptr<TranscribeState> transcribe_state_;
     lv_timer_t* preview_refresh_timer_{nullptr};
     lv_timer_t* gallery_overlay_timer_{nullptr};
+    lv_timer_t* voice_timer_{nullptr};
 };
 
 } // namespace screen

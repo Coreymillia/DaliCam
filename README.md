@@ -86,6 +86,7 @@ The prompt box is for **optional extra instructions**.
 - If you leave it blank, DaliCam uses the selected preset only.
 - It is not a chat box and does not require a command word.
 - Press **Enter** to submit the current prompt.
+- Press **Fn+P** to start or stop voice dictation into the prompt box when Voice mode is on and a Gemini API key is configured. The transcript is appended to the prompt text; press **Enter** afterward to generate.
 
 ### Camera FX filters
 
@@ -165,7 +166,7 @@ The settings screen uses a compact scrollable row layout:
 - **Timeout** — 30 seconds through 3 minutes in 30-second steps
 - **QR Codes** — opens a full-screen overlay with QR codes for the eBay store, YouTube channel, and GitHub repository
 
-Up/Down moves between rows, Left/Right changes values, typing edits the active API key, Enter saves, and Esc returns. Select **QR Codes** and press Enter/Right (or click it) to open the QR overlay; press Esc/Back or click the backdrop to close it. Use **Chat** on the main toolbar to toggle into the on-device Chatbot screen; the Chatbot screen has an **Image** button (or Esc) to return to the image workflow. On the Chatbot screen you can type and send text messages, or use **Talk/Stop** for voice input and **Mute/Unmute** for spoken replies when Voice mode is enabled and a Gemini API key is configured.
+Up/Down moves between rows, Left/Right changes values, typing edits the active API key, Enter saves, and Esc returns. Select **QR Codes** and press Enter/Right (or click it) to open the QR overlay; press Esc/Back or click the backdrop to close it. Use **Chat** on the main toolbar to toggle into the on-device Chatbot screen; the Chatbot screen has an **Image** button (or Esc) to return to the image workflow. On the Chatbot screen you can type and send text messages, or use **Talk/Stop** for voice input and **Mute/Unmute** for spoken replies when Voice mode is enabled and a Gemini API key is configured. **Fn+P** starts and stops microphone recording directly from any natural-language text window (the image prompt box or Chat text input); when recording in Chat, stopping automatically transcribes, sends the message, and speaks the reply.
 
 ### Screensaver
 
@@ -284,7 +285,7 @@ Saved clips appear in the **Video Gallery** page linked from the DaliCam home pa
 
 ### Chatbot (text and voice)
 
-The **Chatbot** is available from the **Chatbot** button on the DaliCam Home page (`/chatbot`) and from the **Chat** button on the device main toolbar. Text chat works on both the device and in the WebUI and uses the selected **Chat provider**, matching API key, and chat model. Device voice mode is optional and adds microphone transcription and spoken replies; it uses Gemini for both speech-to-text and text-to-speech, so **voice mode only works with a Gemini API key** (even if text chat uses OpenAI, Meta, or DeepSeek).
+The **Chatbot** is available from the **Chatbot** button on the DaliCam Home page (`/chatbot`) and from the **Chat** button on the device main toolbar. Text chat works on both the device and in the WebUI and uses the selected **Chat provider**, matching API key, and chat model. Device voice mode is optional and adds microphone transcription and spoken replies; it uses Gemini for both speech-to-text and text-to-speech, so **voice mode only works with a Gemini API key** (even if text chat uses OpenAI, Meta, or DeepSeek). On the device, press **Fn+P** in the Chat text input or image prompt box to start/stop microphone recording.
 
 Chat models:
 
@@ -309,7 +310,11 @@ When enabled, the on-device Chatbot uses:
 
 The transcript becomes the normal user message and the assistant reply stays in the same shared text chat history.
 
-The Chat screen adds **Talk/Stop** and **Mute/Unmute** controls. Talk records a short clip with the device microphone, stops, transcribes, sends the text message, and speaks the reply when Voice mode is on. Mute stops current speech and suppresses playback while keeping text and voice input working. Physical volume keys adjust the system output volume through `wpctl`; on the CardputerZero keyboard these are **Fn+S** (volume down) and **Fn+D** (volume up), and they also work while the screensaver is showing. The **Sym** key types symbols such as `?`, `!`, `@`, and brackets in the Chat input. Use Up/Down or PageUp/PageDown (Fn+F/Fn+X, Fn+L/Fn+M on the device keyboard) or Home/End to scroll the chat history; Tab moves focus to the top controls.
+The Chat screen adds **Talk/Stop** and **Mute/Unmute** controls. Talk records a short clip with the device microphone, stops, transcribes, sends the text message, and speaks the reply when Voice mode is on. Mute stops current speech and suppresses playback while keeping text and voice input working.
+
+**Microphone shortcut:** press **Fn+P** to start recording and **Fn+P** again to stop. This works from the image prompt box or the Chat text input, without tabbing to the Talk button. In Chat, stopping transcribes the clip, sends it as the next message, and speaks the reply when voice mode is enabled; in the image prompt box, the transcript is appended to the prompt. On the Chat screen you can also press **Tab** to move focus to **Talk**, then **Enter** or **Space** to start/stop recording.
+
+Physical volume keys adjust the system output volume through `wpctl`; on the CardputerZero keyboard these are **Fn+S** (volume down) and **Fn+D** (volume up), and they also work while the screensaver is showing. The **Sym** key types symbols such as `?`, `!`, `@`, and brackets in the Chat input. Use Up/Down or PageUp/PageDown (Fn+F/Fn+X, Fn+L/Fn+M on the device keyboard) or Home/End to scroll the chat history; Tab moves focus to the top controls.
 
 Voice selection supports all 30 Gemini TTS voices. The WebUI shows each voice with its tone descriptor (for example `Kore — Firm`); the device lists the voice names only. **Auto** uses the selected personality's default voice:
 
@@ -335,6 +340,7 @@ Chatbot features:
 - optional device-only voice conversations: Talk/Stop recording, Gemini transcription, a reply from the selected text Chat provider, and Gemini TTS playback
 - 30 Gemini TTS voices with personality-linked Auto defaults and WebUI/device voice selection
 - Mute/Unmute, physical volume-key control, and voice settings persisted in `settings.ini` (**Gemini API key required for voice**)
+- **Fn+P** microphone shortcut from the image prompt or Chat text input (start/stop recording; requires Voice mode and a Gemini API key)
 - device Chat keyboard support for Sym symbols, history scrolling with Up/Down, PageUp/PageDown, Home/End, and Tab focus navigation
 - 10 curated personalities: Neutral, Friendly, Tutor, Detective, Philosopher, Zen, Mythic Oracle, Roast Bot, Word Game Bot, and Occam's Razor
 - create, edit, delete, and select personalities from the WebUI

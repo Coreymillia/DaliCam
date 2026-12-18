@@ -22,6 +22,7 @@
 #include "prompt_presets.h"
 #include "settings.h"
 #include "theme.h"
+#include "voice_client.h"
 
 #include <algorithm>
 #include <cctype>
@@ -29,9 +30,11 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <mutex>
 #include <string_view>
 #include <system_error>
 #include <sys/wait.h>
+#include <thread>
 #include <vector>
 
 namespace screen {
@@ -58,6 +61,15 @@ constexpr std::size_t kGalleryCanvasBufferSize = static_cast<std::size_t>(kGalle
 
 bool is_printable_key(uint32_t key) {
     return key >= 32 && key <= 126;
+}
+
+std::string trim_copy(std::string value) {
+    const auto not_space = [](unsigned char ch) {
+        return !std::isspace(ch);
+    };
+    value.erase(value.begin(), std::find_if(value.begin(), value.end(), not_space));
+    value.erase(std::find_if(value.rbegin(), value.rend(), not_space).base(), value.end());
+    return value;
 }
 
 bool is_yes_key(uint32_t key) {
@@ -126,6 +138,12 @@ bool load_canvas_preview(const std::filesystem::path& image_path,
 
 } // namespace
 
+struct AppleScreen::TranscribeState {
+    std::mutex mutex;
+    bool done{false};
+    app::VoiceTranscriptionResult result;
+};
+
 AppleScreen::AppleScreen(viewmodel::BaseViewModel& view_model,
                          app::AssetManager& assets,
                          app::Settings& settings,
@@ -143,9 +161,15 @@ AppleScreen::AppleScreen(viewmodel::BaseViewModel& view_model,
     if (gallery_overlay_timer_) {
         lv_timer_pause(gallery_overlay_timer_);
     }
+    voice_timer_ = lv_timer_create(voice_timer_cb, 120, this);
 }
 
 AppleScreen::~AppleScreen() {
+    if (voice_recording_) {
+        std::string stop_error;
+        app::stop_voice_recording(stop_error);
+        voice_recording_ = false;
+    }
     if (preview_session_) {
         preview_session_->stop();
     }
@@ -156,6 +180,10 @@ AppleScreen::~AppleScreen() {
     if (gallery_overlay_timer_) {
         lv_timer_delete(gallery_overlay_timer_);
         gallery_overlay_timer_ = nullptr;
+    }
+    if (voice_timer_) {
+        lv_timer_delete(voice_timer_);
+        voice_timer_ = nullptr;
     }
 }
 
@@ -429,6 +457,32 @@ void AppleScreen::build_content(lv_obj_t* content) {
 bool AppleScreen::handle_key(uint32_t key, bool long_pressed) {
     if (long_pressed) {
         return false;
+    }
+
+    if (key == platform::kKeyMic) {
+        if (mode_ == ScreenMode::Prompt) {
+            toggle_prompt_dictation();
+            return true;
+        }
+        return false;
+    }
+
+    if (voice_recording_ || voice_transcribing_) {
+        if (key == LV_KEY_ESC) {
+            if (voice_recording_) {
+                std::string stop_error;
+                app::stop_voice_recording(stop_error);
+                voice_recording_ = false;
+            }
+            if (transcribe_state_) {
+                transcribe_state_.reset();
+                voice_transcribing_ = false;
+            }
+            action_status_.clear();
+            refresh_status_display();
+            return true;
+        }
+        return true;
     }
 
     if (mode_ == ScreenMode::Gallery) {
@@ -794,6 +848,144 @@ bool AppleScreen::handle_key(uint32_t key, bool long_pressed) {
         refresh_status_display();
     }
     return true;
+}
+
+bool AppleScreen::voice_ready() const {
+    return settings_.voice_mode_enabled && !settings_.gemini_api_key.empty();
+}
+
+void AppleScreen::toggle_prompt_dictation() {
+    if (voice_recording_) {
+        stop_prompt_dictation_and_transcribe();
+    }
+    else {
+        begin_prompt_dictation();
+    }
+}
+
+void AppleScreen::begin_prompt_dictation() {
+    if (voice_recording_ || voice_transcribing_ || busy_) {
+        return;
+    }
+    if (mode_ != ScreenMode::Prompt) {
+        return;
+    }
+    if (!settings_.voice_mode_enabled) {
+        action_status_ = "Enable Voice mode in Settings";
+        refresh_status_display();
+        return;
+    }
+    if (settings_.gemini_api_key.empty()) {
+        action_status_ = "Set Gemini API key in Settings";
+        refresh_status_display();
+        return;
+    }
+
+    app::stop_voice_playback();
+    pending_voice_audio_path_ = (paths_.temp_dir() / "prompt-voice-input.wav").string();
+    std::string error;
+    if (!app::start_voice_recording(pending_voice_audio_path_, error)) {
+        action_status_ = error.empty() ? "Recorder failed to start" : error;
+        refresh_status_display();
+        return;
+    }
+    voice_recording_ = true;
+    action_status_ = "Recording... Fn+P to stop";
+    refresh_status_display();
+}
+
+void AppleScreen::stop_prompt_dictation_and_transcribe() {
+    if (!voice_recording_) {
+        return;
+    }
+    std::string stop_error;
+    app::stop_voice_recording(stop_error);
+    voice_recording_ = false;
+    if (!stop_error.empty()) {
+        action_status_ = stop_error;
+        refresh_status_display();
+        return;
+    }
+    std::error_code filesystem_error;
+    const auto size = std::filesystem::file_size(pending_voice_audio_path_, filesystem_error);
+    if (filesystem_error || size < 44) {
+        action_status_ = "No speech recorded";
+        refresh_status_display();
+        return;
+    }
+    if (!voice_ready()) {
+        action_status_ = "Set Gemini API key in Settings";
+        refresh_status_display();
+        return;
+    }
+
+    voice_transcribing_ = true;
+    action_status_ = "Transcribing...";
+    refresh_status_display();
+
+    auto state = std::make_shared<TranscribeState>();
+    transcribe_state_ = state;
+    const auto api_key = settings_.gemini_api_key;
+    const auto path = pending_voice_audio_path_;
+    const auto temp_dir = paths_.temp_dir();
+    std::thread([state, api_key, path, temp_dir]() {
+        auto result = app::transcribe_voice_audio(api_key, path, temp_dir);
+        std::lock_guard<std::mutex> lock(state->mutex);
+        state->result = std::move(result);
+        state->done = true;
+    }).detach();
+}
+
+void AppleScreen::voice_timer_cb(lv_timer_t* timer) {
+    auto* screen = static_cast<AppleScreen*>(lv_timer_get_user_data(timer));
+    if (!screen || !screen->transcribe_state_) {
+        return;
+    }
+
+    app::VoiceTranscriptionResult transcription;
+    bool done = false;
+    {
+        std::lock_guard<std::mutex> lock(screen->transcribe_state_->mutex);
+        done = screen->transcribe_state_->done;
+        if (done) {
+            transcription = screen->transcribe_state_->result;
+        }
+    }
+    if (!done) {
+        return;
+    }
+
+    screen->transcribe_state_.reset();
+    screen->voice_transcribing_ = false;
+    if (!transcription.ok) {
+        screen->action_status_ = transcription.message.empty()
+                                     ? std::string("Transcription failed.")
+                                     : transcription.message;
+        screen->refresh_status_display();
+        return;
+    }
+
+    const auto text = trim_copy(transcription.text);
+    if (text.empty()) {
+        screen->action_status_ = "No speech recognized";
+        screen->refresh_status_display();
+        return;
+    }
+    if (screen->mode_ != ScreenMode::Prompt) {
+        return;
+    }
+    if (!screen->prompt_buffer_.empty()) {
+        screen->prompt_buffer_.push_back(' ');
+    }
+    if (screen->prompt_buffer_.size() < kMaxPromptLength) {
+        const auto remaining = kMaxPromptLength - screen->prompt_buffer_.size();
+        screen->prompt_buffer_.append(text, 0, std::min(remaining, text.size()));
+    }
+    screen->focus_ = FocusTarget::Prompt;
+    screen->action_status_ = "Voice input added";
+    screen->refresh_prompt_display();
+    screen->refresh_focus_display();
+    screen->refresh_status_display();
 }
 
 void AppleScreen::refresh_prompt_display() {

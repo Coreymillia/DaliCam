@@ -626,8 +626,8 @@ bool start_voice_recording(const std::filesystem::path& output_path, std::string
     }
     if (pid == 0) {
         const std::string path = output_path.string();
-        execlp("arecord", "arecord", "-q", "-f", "S16_LE", "-r", "16000", "-c", "1", "-t", "60",
-               path.c_str(), static_cast<char*>(nullptr));
+        execlp("arecord", "arecord", "-q", "-f", "S16_LE", "-r", "16000", "-c", "1",
+               "-t", "wav", "-d", "60", path.c_str(), static_cast<char*>(nullptr));
         _exit(127);
     }
     recording_pid.store(pid);

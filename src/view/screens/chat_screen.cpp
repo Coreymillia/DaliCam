@@ -74,6 +74,11 @@ ChatScreen::ChatScreen(viewmodel::BaseViewModel& view_model,
 }
 
 ChatScreen::~ChatScreen() {
+    if (recording_) {
+        std::string stop_error;
+        app::stop_voice_recording(stop_error);
+        recording_ = false;
+    }
     if (worker_timer_) {
         lv_timer_delete(worker_timer_);
         worker_timer_ = nullptr;
@@ -260,7 +265,7 @@ void ChatScreen::refresh_header() {
     }
     std::string text;
     if (recording_) {
-        text = "Recording... tap Stop";
+        text = "Recording... Fn+P to stop";
     }
     else if (transcribing_) {
         text = "Transcribing...";
@@ -413,6 +418,16 @@ bool ChatScreen::handle_key(uint32_t key, bool long_pressed) {
         }
         app::stop_voice_playback();
         view_model().show_apple_page();
+        return true;
+    }
+
+    if (key == platform::kKeyMic) {
+        if (recording_) {
+            stop_recording_and_transcribe();
+        }
+        else {
+            begin_recording();
+        }
         return true;
     }
 
