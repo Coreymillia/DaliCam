@@ -357,6 +357,14 @@ uint32_t map_evdev_key(uint16_t code, bool shift_active) {
             return kKeyPrintScreen;
         case KEY_HELP:
             return kKeyHelp;
+        case KEY_HOME:
+            return LV_KEY_HOME;
+        case KEY_END:
+            return LV_KEY_END;
+        case KEY_PAGEUP:
+            return kKeyPageUp;
+        case KEY_PAGEDOWN:
+            return kKeyPageDown;
         case KEY_VOLUMEDOWN:
             return kKeyVolumeDown;
         case KEY_VOLUMEUP:
@@ -608,6 +616,10 @@ const char* describe_key(uint32_t key) {
             return "VolumeDown";
         case kKeyVolumeUp:
             return "VolumeUp";
+        case kKeyPageUp:
+            return "PageUp";
+        case kKeyPageDown:
+            return "PageDown";
         default:
             break;
     }

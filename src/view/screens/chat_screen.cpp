@@ -416,6 +416,23 @@ bool ChatScreen::handle_key(uint32_t key, bool long_pressed) {
         return true;
     }
 
+    if (messages_panel_) {
+        if (key == platform::kKeyPageUp || key == platform::kKeyPageDown) {
+            const int32_t step = 64;
+            lv_obj_scroll_by_bounded(messages_panel_,
+                                     0,
+                                     key == platform::kKeyPageUp ? step : -step,
+                                     LV_ANIM_OFF);
+            return true;
+        }
+        if (key == LV_KEY_HOME || key == LV_KEY_END) {
+            lv_obj_scroll_to_y(messages_panel_,
+                               key == LV_KEY_HOME ? 0 : LV_COORD_MAX,
+                               LV_ANIM_OFF);
+            return true;
+        }
+    }
+
     if (focus_control_ != FocusControl::Input) {
         if (key == LV_KEY_ENTER || key == '\r' || key == '\n' || key == ' ') {
             activate_focused_control();
@@ -445,15 +462,12 @@ bool ChatScreen::handle_key(uint32_t key, bool long_pressed) {
         return true;
     }
 
-    if (key == LV_KEY_UP && input_buffer_.empty()) {
-        focus_control_ = FocusControl::Image;
-        refresh_focus();
-        return true;
-    }
-
     if (key == LV_KEY_UP || key == LV_KEY_DOWN) {
         if (messages_panel_) {
-            lv_obj_scroll_by(messages_panel_, 0, key == LV_KEY_UP ? 28 : -28, LV_ANIM_OFF);
+            lv_obj_scroll_by_bounded(messages_panel_,
+                                     0,
+                                     key == LV_KEY_UP ? 28 : -28,
+                                     LV_ANIM_OFF);
         }
         return true;
     }

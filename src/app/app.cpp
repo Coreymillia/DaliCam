@@ -29,6 +29,14 @@
 #include <memory>
 #include <string>
 
+#if !USE_DESKTOP
+#include <cerrno>
+#include <cstring>
+#include <fcntl.h>
+#include <sys/file.h>
+#include <unistd.h>
+#endif
+
 #if USE_DESKTOP
 #include "desktop_simulator_frame.h"
 #endif
@@ -59,6 +67,36 @@
 
 namespace app {
 namespace {
+
+#if !USE_DESKTOP
+class SingleInstanceLock {
+public:
+    ~SingleInstanceLock() {
+        if (fd_ >= 0) {
+            close(fd_);
+        }
+    }
+
+    bool acquire(const std::string& path, std::string& error) {
+        error.clear();
+        fd_ = open(path.c_str(), O_CREAT | O_RDWR | O_CLOEXEC, 0666);
+        if (fd_ < 0) {
+            error = std::strerror(errno);
+            return false;
+        }
+        if (flock(fd_, LOCK_EX | LOCK_NB) != 0) {
+            error = errno == EWOULDBLOCK ? "already running" : std::strerror(errno);
+            close(fd_);
+            fd_ = -1;
+            return false;
+        }
+        return true;
+    }
+
+private:
+    int fd_{-1};
+};
+#endif
 
 void quit_requested_observer(lv_observer_t* observer, lv_subject_t* subject) {
     auto* running = static_cast<bool*>(lv_observer_get_user_data(observer));
@@ -303,6 +341,17 @@ lv_display_t* init_device_display() {
 int Application::run() {
     logger::Logger::init();
     logger::Logger::set_tag("dalicam");
+
+#if !USE_DESKTOP
+    SingleInstanceLock instance_lock;
+    std::string instance_lock_error;
+    const std::string instance_lock_path =
+        "/tmp/dalicam-" + std::to_string(static_cast<long long>(getuid())) + ".lock";
+    if (!instance_lock.acquire(instance_lock_path, instance_lock_error)) {
+        LOG_WARN("DaliCam is already running; exiting ({})", instance_lock_error);
+        return 0;
+    }
+#endif
 
     lv_init();
 
