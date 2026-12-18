@@ -776,7 +776,11 @@ void ChatScreen::finish_send(const app::ChatCompletionResult& result) {
         session->created_at = now;
     }
     session->updated_at = now;
-    const bool saved = platform::chat::save_session(chat_root, *session, store_error);
+    const bool saved = platform::chat::save_session(
+        chat_root,
+        *session,
+        store_error,
+        platform::chat::history_limit_bytes(settings_.chat_history_limit_mb));
     auto state = platform::chat::load_state(chat_root, store_error);
     state.selected_session_id = session->id;
     (void) platform::chat::save_state(chat_root, state, store_error);

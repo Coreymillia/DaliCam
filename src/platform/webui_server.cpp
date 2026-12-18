@@ -92,7 +92,7 @@ bool parse_uint32(const std::string& text, std::uint32_t& value) {
     try {
         std::size_t consumed = 0;
         const auto parsed = std::stoul(normalized, &consumed, 10);
-        if (consumed != normalized.size() || parsed == 0) {
+        if (consumed != normalized.size()) {
             return false;
         }
         if (parsed > std::numeric_limits<std::uint32_t>::max()) {
@@ -105,6 +105,155 @@ bool parse_uint32(const std::string& text, std::uint32_t& value) {
         return false;
     }
 }
+
+struct StorageCleanupResult {
+    std::size_t files{0};
+    std::uintmax_t bytes{0};
+};
+
+std::uintmax_t directory_storage_bytes(const std::filesystem::path& directory,
+                                       bool recursive) {
+    if (directory.empty()) {
+        return 0;
+    }
+    std::error_code error;
+    if (!std::filesystem::exists(directory, error) || error) {
+        return 0;
+    }
+
+    std::uintmax_t total = 0;
+    const auto add_file = [&](const std::filesystem::directory_entry& entry) {
+        std::error_code entry_error;
+        if (!entry.is_regular_file(entry_error) || entry_error) {
+            return;
+        }
+        const auto size = std::filesystem::file_size(entry.path(), entry_error);
+        if (!entry_error) {
+            total += size;
+        }
+    };
+
+    if (recursive) {
+        for (std::filesystem::recursive_directory_iterator it(
+                 directory, std::filesystem::directory_options::skip_permission_denied, error),
+             end;
+             !error && it != end;
+             it.increment(error)) {
+            add_file(*it);
+        }
+    }
+    else {
+        for (std::filesystem::directory_iterator it(
+                 directory, std::filesystem::directory_options::skip_permission_denied, error),
+             end;
+             !error && it != end;
+             it.increment(error)) {
+            add_file(*it);
+        }
+    }
+    return total;
+}
+
+std::uintmax_t image_storage_bytes(const std::filesystem::path& directory) {
+    if (directory.empty()) {
+        return 0;
+    }
+    std::error_code error;
+    if (!std::filesystem::exists(directory, error) || error) {
+        return 0;
+    }
+
+    std::uintmax_t total = 0;
+    for (std::filesystem::directory_iterator it(
+             directory, std::filesystem::directory_options::skip_permission_denied, error),
+         end;
+         !error && it != end;
+         it.increment(error)) {
+        std::error_code entry_error;
+        if (!it->is_regular_file(entry_error) || entry_error) {
+            continue;
+        }
+        const auto extension = lowercase(it->path().extension().string());
+        if (extension != ".jpg" && extension != ".jpeg" && extension != ".png") {
+            continue;
+        }
+        const auto size = std::filesystem::file_size(it->path(), entry_error);
+        if (!entry_error) {
+            total += size;
+        }
+    }
+    return total;
+}
+
+StorageCleanupResult clear_storage_files(const std::filesystem::path& directory,
+                                         bool recursive,
+                                         std::chrono::seconds minimum_age) {
+    StorageCleanupResult result;
+    if (directory.empty()) {
+        return result;
+    }
+    std::error_code error;
+    if (!std::filesystem::exists(directory, error) || error) {
+        return result;
+    }
+
+    const auto now = std::filesystem::file_time_type::clock::now();
+    const auto remove_entry = [&](const std::filesystem::directory_entry& entry) {
+        std::error_code entry_error;
+        if (!entry.is_regular_file(entry_error) || entry_error) {
+            return;
+        }
+        if (minimum_age.count() > 0) {
+            const auto modified = entry.last_write_time(entry_error);
+            if (entry_error || now - modified < minimum_age) {
+                return;
+            }
+        }
+        const auto size = std::filesystem::file_size(entry.path(), entry_error);
+        if (entry_error) {
+            return;
+        }
+        std::error_code remove_error;
+        if (std::filesystem::remove(entry.path(), remove_error) && !remove_error) {
+            result.files += 1;
+            result.bytes += size;
+        }
+    };
+
+    if (recursive) {
+        for (std::filesystem::recursive_directory_iterator it(
+                 directory, std::filesystem::directory_options::skip_permission_denied, error),
+             end;
+             !error && it != end;
+             it.increment(error)) {
+            remove_entry(*it);
+        }
+    }
+    else {
+        for (std::filesystem::directory_iterator it(
+                 directory, std::filesystem::directory_options::skip_permission_denied, error),
+             end;
+             !error && it != end;
+             it.increment(error)) {
+            remove_entry(*it);
+        }
+    }
+    return result;
+}
+
+void remove_cached_thumbnail(const std::filesystem::path& cache_dir,
+                             std::string_view source,
+                             std::string_view filename) {
+    if (cache_dir.empty() || source.empty() || filename.empty()) {
+        return;
+    }
+    const auto thumbnail = cache_dir /
+        (std::string(source) + "-" + std::string(filename) + ".thumb.png");
+    std::error_code error;
+    std::filesystem::remove(thumbnail, error);
+}
+
+constexpr std::chrono::minutes kTemporaryFileMinimumAge{10};
 
 std::string url_decode(std::string_view text) {
     std::string output;
@@ -1585,6 +1734,38 @@ bool ImageViewerServer::handle_client(int client_fd) {
                          body);
     }
 
+    if (request.method == "POST" && path == "/settings/clear-thumbnails") {
+        const auto temp_root = settings_path_.parent_path() / "temp";
+        const auto cleared = clear_storage_files(temp_root / "thumbnails",
+                                                 true,
+                                                 std::chrono::seconds(0));
+        std::ostringstream detail;
+        detail << "Removed " << cleared.files << " cached thumbnail"
+               << (cleared.files == 1 ? "" : "s") << " (" << format_bytes(cleared.bytes)
+               << " freed). Captured, uploaded, and generated images were not touched.";
+        const auto body = build_settings_page(load_settings_snapshot(),
+                                              current_image_from_state(),
+                                              message_box("Thumbnail cache cleared", detail.str(), true));
+        return send_text(client_fd, 200, "OK", "text/html; charset=utf-8", body);
+    }
+
+    if (request.method == "POST" && path == "/settings/clear-temp") {
+        const auto temp_root = settings_path_.parent_path() / "temp";
+        const auto cleared = clear_storage_files(temp_root,
+                                                 false,
+                                                 std::chrono::duration_cast<std::chrono::seconds>(
+                                                     kTemporaryFileMinimumAge));
+        std::ostringstream detail;
+        detail << "Removed " << cleared.files << " temporary file"
+               << (cleared.files == 1 ? "" : "s") << " older than 10 minutes ("
+               << format_bytes(cleared.bytes)
+               << " freed). Captured, uploaded, and generated images were not touched.";
+        const auto body = build_settings_page(load_settings_snapshot(),
+                                              current_image_from_state(),
+                                              message_box("Temporary files cleared", detail.str(), true));
+        return send_text(client_fd, 200, "OK", "text/html; charset=utf-8", body);
+    }
+
     std::optional<Source> bulk_delete_source;
     if (path == "/camera/bulk-delete") {
         bulk_delete_source = Source::Camera;
@@ -1616,6 +1797,9 @@ bool ImageViewerServer::handle_client(int client_fd) {
                     std::error_code remove_error;
                     if (std::filesystem::remove(image->path, remove_error) && !remove_error) {
                         platform::image_metadata::remove(image->path);
+                        remove_cached_thumbnail(settings_path_.parent_path() / "temp" / "thumbnails",
+                                                source_key(*bulk_delete_source),
+                                                image->filename);
                         ++deleted;
                         removed_any = true;
                     }
@@ -2216,7 +2400,11 @@ bool ImageViewerServer::handle_client(int client_fd) {
             session.title = "New Chat";
             session.created_at = platform::chat::make_message_timestamp();
             session.updated_at = session.created_at;
-            if (!platform::chat::save_session(chat_dir_, session, store_error)) {
+            if (!platform::chat::save_session(chat_dir_,
+                                              session,
+                                              store_error,
+                                              platform::chat::history_limit_bytes(
+                                                  load_settings_snapshot().chat_history_limit_mb))) {
                 return send_text(client_fd, 500, "Internal Server Error", "application/json",
                                  json_error_body(store_error));
             }
@@ -2361,7 +2549,11 @@ bool ImageViewerServer::handle_client(int client_fd) {
             session->created_at = now;
         }
         session->updated_at = now;
-        if (!platform::chat::save_session(chat_dir_, *session, store_error)) {
+        if (!platform::chat::save_session(chat_dir_,
+                                          *session,
+                                          store_error,
+                                          platform::chat::history_limit_bytes(
+                                              settings.chat_history_limit_mb))) {
             return send_text(client_fd, 500, "Internal Server Error", "application/json",
                              json_error_body(store_error));
         }
@@ -2893,6 +3085,44 @@ bool ImageViewerServer::handle_client(int client_fd) {
         if (const auto it = fields.find("save_generated_images"); it != fields.end()) {
             settings.save_generated_images = it->second == "yes";
         }
+        if (const auto it = fields.find("chat_history_limit_mb"); it != fields.end()) {
+            std::uint32_t parsed = 0;
+            const bool valid_number = parse_uint32(it->second, parsed);
+            const bool valid_range = valid_number &&
+                (parsed == 0 ||
+                 (parsed >= app::Settings::kMinChatHistoryLimitMb &&
+                  parsed <= app::Settings::kMaxChatHistoryLimitMb));
+            if (!valid_range) {
+                const auto body = build_settings_page(
+                    settings,
+                    latest_image_any(),
+                    message_box("Save failed",
+                                "Chat history limit must be 0 (no size limit) or between " +
+                                    std::to_string(app::Settings::kMinChatHistoryLimitMb) +
+                                    " and " +
+                                    std::to_string(app::Settings::kMaxChatHistoryLimitMb) +
+                                    " MB.",
+                                false));
+                return send_text(client_fd, 400, "Bad Request", "text/html; charset=utf-8", body);
+            }
+            settings.chat_history_limit_mb = parsed;
+        }
+        if (const auto it = fields.find("generated_storage_warning_mb"); it != fields.end()) {
+            std::uint32_t parsed = 0;
+            if (!parse_uint32(it->second, parsed) ||
+                parsed > app::Settings::kMaxGeneratedStorageWarningMb) {
+                const auto body = build_settings_page(
+                    settings,
+                    latest_image_any(),
+                    message_box("Save failed",
+                                "Generated image warning must be between 0 and " +
+                                    std::to_string(app::Settings::kMaxGeneratedStorageWarningMb) +
+                                    " MB (0 disables warnings).",
+                                false));
+                return send_text(client_fd, 400, "Bad Request", "text/html; charset=utf-8", body);
+            }
+            settings.generated_storage_warning_mb = parsed;
+        }
 
         if (action == "delete") {
             settings.custom_personality_prompt.clear();
@@ -2927,9 +3157,26 @@ bool ImageViewerServer::handle_client(int client_fd) {
             return send_text(client_fd, 500, "Internal Server Error", "text/html; charset=utf-8", body);
         }
 
-        const auto body = build_settings_page(settings,
-                                              latest_image_any(),
-                                              message_box("Settings saved", "Your settings were written to disk.", true));
+        std::string cleanup_warning;
+        std::error_code chat_dir_error;
+        if (std::filesystem::exists(platform::chat::sessions_dir(chat_dir_), chat_dir_error) &&
+            !chat_dir_error) {
+            std::string prune_error;
+            const auto chat_state = platform::chat::load_state(chat_dir_, prune_error);
+            if (!platform::chat::prune_sessions(
+                    chat_dir_,
+                    chat_state.selected_session_id,
+                    platform::chat::history_limit_bytes(settings.chat_history_limit_mb),
+                    prune_error)) {
+                cleanup_warning = " Chat cleanup warning: " + prune_error;
+            }
+        }
+        const auto body = build_settings_page(
+            settings,
+            latest_image_any(),
+            message_box("Settings saved",
+                        "Your settings were written to disk." + cleanup_warning,
+                        true));
         return send_text(client_fd, 200, "OK", "text/html; charset=utf-8", body);
     }
 
@@ -2991,6 +3238,9 @@ bool ImageViewerServer::handle_client(int client_fd) {
         const auto removed = std::filesystem::remove(image->path, remove_error);
         if (removed && !remove_error) {
             platform::image_metadata::remove(image->path);
+            remove_cached_thumbnail(settings_path_.parent_path() / "temp" / "thumbnails",
+                                    source_key(route->source),
+                                    image->filename);
         }
         if (!removed || remove_error) {
             const auto body = build_page(route->source,
@@ -4300,10 +4550,12 @@ std::string ImageViewerServer::build_settings_page(
          << "button,a.button{border:none;border-radius:8px;padding:10px 14px;font:inherit;text-decoration:none;display:inline-block;}"
          << "button{background:#2d7dff;color:#fff;cursor:pointer;}"
          << "button.danger{background:#cc4b4b;}"
+         << "button.secondary{background:#2a2a2a;color:#eee;}"
          << "a.button{background:#2a2a2a;color:#fff;}"
          << ".message{padding:12px 14px;border-radius:10px;border:1px solid transparent;}"
          << ".message.ok{background:#112414;border-color:#2f6d3a;}"
          << ".message.error{background:#2a1414;border-color:#7a3333;}"
+         << ".message.warn{background:#2a2412;border-color:#7a5f2f;color:#f2d48a;}"
          << ".small{color:#bbb;font-size:0.92rem;}"
          << "code{background:#222;padding:2px 6px;border-radius:4px;}"
          << ".upload-status{min-height:1.2em;color:#9fd3ff;}"
@@ -4333,6 +4585,37 @@ std::string ImageViewerServer::build_settings_page(
                  << (remix->preset_label.empty() ? "" : " • style: " + escape_html(remix->preset_label)) << "</div>";
         }
         html << "</div>";
+    }
+
+    const auto temp_root = settings_path_.parent_path() / "temp";
+    const auto thumbnails_dir = temp_root / "thumbnails";
+    const auto chat_bytes = directory_storage_bytes(platform::chat::sessions_dir(chat_dir_), false);
+    const auto generated_bytes = image_storage_bytes(generated_dir_);
+    const auto camera_bytes = image_storage_bytes(camera_dir_);
+    const auto uploads_bytes = image_storage_bytes(uploads_dir_);
+    const auto thumbnails_bytes = directory_storage_bytes(thumbnails_dir, true);
+    const auto temporary_bytes = directory_storage_bytes(temp_root, false);
+    const auto chat_limit_bytes =
+        platform::chat::history_limit_bytes(settings.chat_history_limit_mb);
+    const bool chat_limit_enabled = chat_limit_bytes > 0;
+    const auto warning_bytes =
+        static_cast<std::uintmax_t>(settings.generated_storage_warning_mb) * 1024ull * 1024ull;
+    const bool generated_warning =
+        settings.generated_storage_warning_mb > 0 && generated_bytes >= warning_bytes;
+    const bool chat_warning = chat_limit_enabled && chat_bytes >= chat_limit_bytes;
+
+    if (generated_warning) {
+        html << "<div class=\"message warn\"><strong>Generated image storage warning</strong>"
+             << "<div>Generated images are using " << format_bytes(generated_bytes)
+             << ", which has reached your " << settings.generated_storage_warning_mb
+             << " MB warning limit. Images are never deleted automatically. Review or remove images manually in the "
+             << "<a href=\"/generated\">Generated gallery</a>, or change this warning in Storage &amp; limits below.</div></div>";
+    }
+    if (chat_warning) {
+        html << "<div class=\"message warn\"><strong>Chat history storage warning</strong>"
+             << "<div>Chat history is using " << format_bytes(chat_bytes)
+             << ", at or above your " << settings.chat_history_limit_mb
+             << " MB limit. The oldest chats or messages are pruned automatically when a chat is saved; set the limit to 0 for no size cap.</div></div>";
     }
 
     const bool webui_default_password =
@@ -4518,6 +4801,40 @@ std::string ImageViewerServer::build_settings_page(
          << "<button type=\"submit\" name=\"settings_action\" value=\"save\">Save custom style</button>"
          << "<button type=\"submit\" name=\"settings_action\" value=\"delete\" class=\"danger\">Delete</button>"
          << "</div></details>"
+         << "<details class=\"settings-group\" id=\"storage-settings\""
+         << ((generated_warning || chat_warning ||
+              settings.chat_history_limit_mb != app::Settings::kDefaultChatHistoryLimitMb ||
+              settings.generated_storage_warning_mb != app::Settings::kDefaultGeneratedStorageWarningMb)
+                 ? " open"
+                 : "")
+         << ">"
+         << "<summary>Storage &amp; limits</summary>"
+         << "<div class=\"row\"><div><label for=\"chat_history_limit_mb\">Chat history limit (MB)</label>"
+         << "<input id=\"chat_history_limit_mb\" name=\"chat_history_limit_mb\" type=\"number\" min=\"0\" max=\""
+         << app::Settings::kMaxChatHistoryLimitMb << "\" step=\"1\" value=\""
+         << settings.chat_history_limit_mb << "\"></div>"
+         << "<div><label for=\"generated_storage_warning_mb\">Generated image warning (MB)</label>"
+         << "<input id=\"generated_storage_warning_mb\" name=\"generated_storage_warning_mb\" type=\"number\" min=\"0\" max=\""
+         << app::Settings::kMaxGeneratedStorageWarningMb << "\" step=\"1\" value=\""
+         << settings.generated_storage_warning_mb << "\"></div></div>"
+         << "<div class=\"small\">Chat history used: <strong>" << format_bytes(chat_bytes) << "</strong>"
+         << (chat_limit_enabled
+                 ? " of " + std::to_string(settings.chat_history_limit_mb) + " MB"
+                 : std::string(" (no size limit)"))
+         << ". Oldest chats or messages are auto-pruned at the limit; set 0 to disable the size limit (still up to "
+         << platform::chat::kMaxSessions << " saved chats).</div>"
+         << "<div class=\"small\" style=\"margin-top:6px\">Generated images used: <strong>"
+         << format_bytes(generated_bytes) << "</strong>"
+         << (settings.generated_storage_warning_mb > 0
+                 ? " (warning at " + std::to_string(settings.generated_storage_warning_mb) + " MB)"
+                 : std::string(" (warnings off)"))
+         << ". Warning only — captured and generated images are never deleted automatically. Set 0 to disable the warning.</div>"
+         << "<div class=\"meta\" style=\"margin-top:8px\">"
+         << "<span>Captured: " << format_bytes(camera_bytes) << "</span>"
+         << "<span>Uploads: " << format_bytes(uploads_bytes) << "</span>"
+         << "<span>Thumbnails: " << format_bytes(thumbnails_bytes) << "</span>"
+         << "<span>Temp files: " << format_bytes(temporary_bytes) << "</span>"
+         << "</div></details>"
          << "<div class=\"row\"><div><label for=\"allow_text_only_generation\">Allow text-only generation</label><select id=\"allow_text_only_generation\" name=\"allow_text_only_generation\">"
          << "<option value=\"yes\"" << select_option("yes", bool_option(settings.allow_text_only_generation)) << ">Yes</option>"
          << "<option value=\"no\"" << select_option("no", bool_option(settings.allow_text_only_generation)) << ">No</option>"
@@ -4535,8 +4852,17 @@ std::string ImageViewerServer::build_settings_page(
          << "<a class=\"button\" href=\"/uploads\">Open uploads gallery</a>"
          << "<a class=\"button\" href=\"/video-gallery\">Open video gallery</a>"
          << "<a class=\"button\" href=\"/listings\">Open Online Listings</a>"
-         << "</div></form></div>"
-         << "</main></body></html>";
+         << "</div></form>"
+         << "<div style=\"margin-top:14px;border-top:1px solid #2a2a2a;padding-top:12px\">"
+         << "<div class=\"section-title\"><strong>Storage cleanup</strong><span class=\"small\">Caches only</span></div>"
+         << "<div class=\"small\">Thumbnail cache: " << format_bytes(thumbnails_bytes)
+         << " • Temporary files: " << format_bytes(temporary_bytes)
+         << ". Cleanup never removes captured, uploaded, or generated images.</div>"
+         << "<div class=\"actions\" style=\"margin-top:10px\">"
+         << "<form method=\"post\" action=\"/settings/clear-thumbnails\" style=\"margin:0\" onsubmit=\"return confirm('Clear cached thumbnails? Gallery images are not deleted.');\"><button type=\"submit\" class=\"secondary\">Clear thumbnail cache</button></form>"
+         << "<form method=\"post\" action=\"/settings/clear-temp\" style=\"margin:0\" onsubmit=\"return confirm('Delete temporary files older than 10 minutes? Gallery images are not deleted.');\"><button type=\"submit\" class=\"secondary\">Clear temp files</button></form>"
+         << "</div></div>"
+         << "</div></main></body></html>";
 
     return html.str();
 }

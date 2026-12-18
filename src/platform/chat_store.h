@@ -52,6 +52,10 @@ struct State {
 inline constexpr std::size_t kMaxSessions = 10;
 inline constexpr std::uintmax_t kMaxHistoryBytes = 1024ull * 1024ull * 1024ull;
 
+inline std::uintmax_t history_limit_bytes(std::uint32_t limit_mb) {
+    return limit_mb == 0 ? 0ull : static_cast<std::uintmax_t>(limit_mb) * 1024ull * 1024ull;
+}
+
 std::filesystem::path root_from_settings_path(const std::filesystem::path& settings_path);
 std::filesystem::path sessions_dir(const std::filesystem::path& root);
 bool ensure_directories(const std::filesystem::path& root, std::string& error);
@@ -72,7 +76,14 @@ std::vector<SessionSummary> list_sessions(const std::filesystem::path& root, std
 std::optional<Session> load_session(const std::filesystem::path& root,
                                     std::string_view id,
                                     std::string& error);
-bool save_session(const std::filesystem::path& root, const Session& session, std::string& error);
+bool save_session(const std::filesystem::path& root,
+                  const Session& session,
+                  std::string& error,
+                  std::uintmax_t max_history_bytes = kMaxHistoryBytes);
+bool prune_sessions(const std::filesystem::path& root,
+                    std::string_view keep_id,
+                    std::uintmax_t max_history_bytes,
+                    std::string& error);
 bool delete_session(const std::filesystem::path& root, std::string_view id, std::string& error);
 
 } // namespace platform::chat

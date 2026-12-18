@@ -274,9 +274,10 @@ bool load_file_summary(const std::filesystem::path& path,
     return !summary.id.empty();
 }
 
-bool prune_sessions(const std::filesystem::path& root,
-                    std::string_view keep_id,
-                    std::string& error) {
+bool prune_sessions_impl(const std::filesystem::path& root,
+                         std::string_view keep_id,
+                         std::uintmax_t max_history_bytes,
+                         std::string& error) {
     error.clear();
     const auto dir = sessions_dir(root);
     std::error_code filesystem_error;
@@ -339,23 +340,27 @@ bool prune_sessions(const std::filesystem::path& root,
         return total;
     };
 
-    while (files.size() > 1 && total_size() > kMaxHistoryBytes) {
-        if (!remove_oldest()) {
-            break;
-        }
-    }
-
-    if (files.size() == 1 && files.front().stem().string() == keep_id &&
-        total_size() > kMaxHistoryBytes) {
-        std::string load_error;
-        auto session = load_session(root, keep_id, load_error);
-        if (session) {
-            while (session->messages.size() > 1 &&
-                   serialize_session(*session).size() > kMaxHistoryBytes) {
-                session->messages.erase(session->messages.begin());
+    if (max_history_bytes > 0) {
+        while (files.size() > 1 && total_size() > max_history_bytes) {
+            if (!remove_oldest()) {
+                break;
             }
-            if (!write_session_file(session_path(root, keep_id), *session, error)) {
-                return false;
+        }
+
+        if (!files.empty() &&
+            (keep_id.empty() || files.front().stem().string() == keep_id) &&
+            total_size() > max_history_bytes) {
+            const auto session_id = files.front().stem().string();
+            std::string load_error;
+            auto session = load_session(root, session_id, load_error);
+            if (session) {
+                while (session->messages.size() > 1 &&
+                       serialize_session(*session).size() > max_history_bytes) {
+                    session->messages.erase(session->messages.begin());
+                }
+                if (!write_session_file(session_path(root, session_id), *session, error)) {
+                    return false;
+                }
             }
         }
     }
@@ -363,6 +368,13 @@ bool prune_sessions(const std::filesystem::path& root,
 }
 
 } // namespace
+
+bool prune_sessions(const std::filesystem::path& root,
+                    std::string_view keep_id,
+                    std::uintmax_t max_history_bytes,
+                    std::string& error) {
+    return prune_sessions_impl(root, keep_id, max_history_bytes, error);
+}
 
 std::filesystem::path root_from_settings_path(const std::filesystem::path& settings_path) {
     return settings_path.parent_path() / "chat";
@@ -675,7 +687,10 @@ std::optional<Session> load_session(const std::filesystem::path& root,
     return session;
 }
 
-bool save_session(const std::filesystem::path& root, const Session& session, std::string& error) {
+bool save_session(const std::filesystem::path& root,
+                  const Session& session,
+                  std::string& error,
+                  std::uintmax_t max_history_bytes) {
     error.clear();
     if (!is_safe_id(session.id)) {
         error = "invalid chat session id";
@@ -687,7 +702,7 @@ bool save_session(const std::filesystem::path& root, const Session& session, std
     if (!write_session_file(session_path(root, session.id), session, error)) {
         return false;
     }
-    return prune_sessions(root, session.id, error);
+    return prune_sessions(root, session.id, max_history_bytes, error);
 }
 
 bool delete_session(const std::filesystem::path& root, std::string_view id, std::string& error) {

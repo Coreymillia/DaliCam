@@ -196,7 +196,8 @@ The WebUI home page contains:
 - upload area
 - latest image preview
 - **Chatbot** button for the text chat workspace and device voice settings
-- collapsible **API keys & models**, **Custom image style**, and **WebUI access** sections
+- collapsible **API keys & models**, **Custom image style**, **Storage & limits**, and **WebUI access** sections
+- **Storage cleanup** controls for thumbnail cache and temporary files
 - **Online Listings** button for the separate listing workspace
 
 ### WebUI prompt box
@@ -207,6 +208,16 @@ The WebUI prompt box behaves the same way as the device prompt box:
 - leave it blank to use the selected Image Style only
 - press Generate to continue
 - you will be asked to confirm before generation starts
+
+### Storage limits and cleanup
+
+The WebUI Home/Settings page includes a **Storage & limits** section:
+
+- **Chat history limit (MB)** — defaults to **1024 MB (1 GB)**. The oldest chat sessions/messages are pruned automatically when the limit is reached (up to 10 saved chats are kept). Set to **0** to disable the size cap while keeping the 10-chat limit.
+- **Generated image warning (MB)** — defaults to **1024 MB**. When generated images reach this size, the WebUI shows a warning banner with the current usage. This is **warning only**; captured and generated images are **never deleted automatically**. Set to **0** to disable the warning.
+- The section also shows current disk usage for chat history, generated images, captured photos, uploads, thumbnails, and temporary files.
+- **Storage cleanup** (separate buttons below the settings form) can clear the thumbnail cache and delete temporary files older than 10 minutes. Cleanup only touches derived caches and temp files; it never removes captured, uploaded, or generated images.
+- Deleting an image manually from a gallery also removes its cached thumbnail.
 
 ### WebUI galleries
 
@@ -369,7 +380,7 @@ Chatbot features:
 - start a new conversation, restore a previous conversation, continue a saved conversation, or delete a saved conversation
 - one shared conversation history between the device and WebUI
 
-**Chat history limits:** DaliCam keeps up to **10 saved chat sessions** and a maximum of **1 GB** of chat history on the device. When either limit is exceeded, the oldest chat history/session is automatically removed so storage stays bounded. This behavior is intentional and documented here rather than shown as an in-app warning.
+**Chat history limits:** DaliCam keeps up to **10 saved chat sessions** and a configurable chat-history size limit (default **1 GB / 1024 MB**, set in WebUI **Settings → Storage & limits**; set 0 for no size cap). When either limit is exceeded, the oldest chat history/session is automatically removed so chat storage stays bounded. **Generated and captured images are never auto-deleted**; generated images have a configurable warning threshold instead (default 1024 MB).
 
 ### Remote capture
 
@@ -495,17 +506,17 @@ Typical paths:
 - `~/.local/share/DaliCam/settings.ini` — saved settings
 - `~/.local/share/DaliCam/webui-auth.ini` — salted WebUI password hash (created after changing the default password)
 - `~/.local/share/DaliCam/input/uploads/` — browser-uploaded images
-- `~/.local/share/DaliCam/generated/` — Gemini/OpenAI/Meta output images
+- `~/.local/share/DaliCam/generated/` — Gemini/OpenAI/Meta output images (never auto-deleted)
 - `~/.local/share/DaliCam/generated/.meta/` — lightweight generation metadata sidecars for new images
 - `~/.local/share/DaliCam/videos/` — downloaded video clips and `jobs.ini` job state
-- `~/.local/share/DaliCam/temp/` — temporary render files
+- `~/.local/share/DaliCam/temp/` — temporary render/voice/API files and derived thumbnail cache (`temp/thumbnails/`); cleanable from WebUI Storage settings
 - `~/.local/share/DaliCam/logs/` — runtime logs
 - `~/.local/share/DaliCam/listings/uploads/` — Online Listings item images
 - `~/.local/share/DaliCam/listings/personalities.ini` — saved listing styles (file name kept for compatibility)
 - `~/.local/share/DaliCam/listings/state.ini` — active listing image, custom instructions, and last draft
 - `~/.local/share/DaliCam/chat/personalities.ini` — saved Chat Personas (file name kept for compatibility)
 - `~/.local/share/DaliCam/chat/state.ini` — selected Chat Persona and active conversation
-- `~/.local/share/DaliCam/chat/sessions/` — saved Chatbot conversations (10 sessions / 1 GB cap; oldest history auto-pruned)
+- `~/.local/share/DaliCam/chat/sessions/` — saved Chatbot conversations (10 sessions; configurable size cap, default 1 GB; oldest history auto-pruned)
 
 ## Installation
 
@@ -577,7 +588,7 @@ These are the next ideas being considered for later work:
 - The WebUI is meant for testing, administration, and image management while still keeping the device usable on its own.
 - Online Listings is browser-only; it uses the uploaded item image and the AI provider selected in DaliCam settings (Meta uses `muse-spark-1.3` for listing text).
 - Video generation is WebUI-only and uses the provider selected in DaliCam settings: Meta `muse-video-2.0` or Gemini `gemini-omni-1.2-flash`; it does not add controls to the device UI. OpenAI video generation is not available yet.
-- Chatbot text chat is available on both the device and WebUI. It uses the selected Chat provider (Gemini, OpenAI, Meta, or DeepSeek), matching API key, and chat model, shares bounded conversation history, and automatically prunes the oldest chat history after 10 saved sessions or 1 GB of stored chat data. DeepSeek is chat-only and does not appear in the image provider selector.
+- Chatbot text chat is available on both the device and WebUI. It uses the selected Chat provider (Gemini, OpenAI, Meta, or DeepSeek), matching API key, and chat model, shares bounded conversation history, and automatically prunes the oldest chat history after 10 saved sessions or the configurable chat-history size limit (default 1 GB). DeepSeek is chat-only and does not appear in the image provider selector.
 - Device voice mode adds Gemini Transcribe 1 and Gemini 3.8 Flash-Lite TTS to the Chatbot, persists Voice mode/voice selection in `settings.ini`, supports 30 Gemini voices with chat-persona defaults and a global override, includes Talk/Stop and runtime Mute, and routes physical volume keys through `wpctl`. **Voice mode only works with a Gemini API key**, even when the text Chat provider is OpenAI, Meta, or DeepSeek.
 - Device builds enforce a single DaliCam instance with a per-user lock file so duplicate launches cannot process chat or voice requests twice.
 - The device UI shows a progress overlay while generating images, and the WebUI keeps a clear generation status message with a disabled button until the request finishes.

@@ -40,8 +40,16 @@ public:
     bool allow_text_only_generation = true;
     bool save_source_images = true;
     bool save_generated_images = true;
+    std::uint32_t chat_history_limit_mb = 1024;
+    std::uint32_t generated_storage_warning_mb = 1024;
     bool voice_mode_enabled = false;
     std::string voice_name = "auto";
+
+    static constexpr std::uint32_t kDefaultChatHistoryLimitMb = 1024;
+    static constexpr std::uint32_t kMinChatHistoryLimitMb = 1;
+    static constexpr std::uint32_t kMaxChatHistoryLimitMb = 16384;
+    static constexpr std::uint32_t kDefaultGeneratedStorageWarningMb = 1024;
+    static constexpr std::uint32_t kMaxGeneratedStorageWarningMb = 102400;
 
     static bool is_supported_gemini_model(std::string_view model);
     static bool is_supported_openai_model(std::string_view model);

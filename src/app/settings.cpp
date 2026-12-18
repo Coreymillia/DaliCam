@@ -422,6 +422,20 @@ bool Settings::load(const std::filesystem::path& path, std::string& error) {
                     return false;
                 }
             }
+            else if (key == "chat_history_limit_mb") {
+                if (!parse_uint32_raw(value, chat_history_limit_mb)) {
+                    error = "invalid chat_history_limit_mb value at line " +
+                            std::to_string(line_number);
+                    return false;
+                }
+            }
+            else if (key == "generated_storage_warning_mb") {
+                if (!parse_uint32_raw(value, generated_storage_warning_mb)) {
+                    error = "invalid generated_storage_warning_mb value at line " +
+                            std::to_string(line_number);
+                    return false;
+                }
+            }
         }
     }
 
@@ -469,6 +483,13 @@ bool Settings::load(const std::filesystem::path& path, std::string& error) {
     camera_filter = std::string(image_filter_id(image_filter_from_id(lowercase(trim(camera_filter)))));
     screensaver_mode = normalize_screensaver_mode(screensaver_mode);
     screensaver_idle_seconds = normalize_screensaver_idle_seconds(screensaver_idle_seconds);
+    if (chat_history_limit_mb != 0 &&
+        (chat_history_limit_mb < kMinChatHistoryLimitMb || chat_history_limit_mb > kMaxChatHistoryLimitMb)) {
+        chat_history_limit_mb = kDefaultChatHistoryLimitMb;
+    }
+    if (generated_storage_warning_mb > kMaxGeneratedStorageWarningMb) {
+        generated_storage_warning_mb = kDefaultGeneratedStorageWarningMb;
+    }
 
     return true;
 }
@@ -563,6 +584,8 @@ bool Settings::save(const std::filesystem::path& path, std::string& error) const
     output << "[storage]\n";
     output << "save_source_images=" << (save_source_images ? "yes" : "no") << '\n';
     output << "save_generated_images=" << (save_generated_images ? "yes" : "no") << '\n';
+    output << "chat_history_limit_mb=" << chat_history_limit_mb << '\n';
+    output << "generated_storage_warning_mb=" << generated_storage_warning_mb << '\n';
 
     if (!output) {
         error = "failed while writing settings file";
