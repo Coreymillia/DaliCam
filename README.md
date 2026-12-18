@@ -309,7 +309,7 @@ When enabled, the on-device Chatbot uses:
 
 The transcript becomes the normal user message and the assistant reply stays in the same shared text chat history. Voice mode requires a Gemini API key even when the text chat provider is OpenAI, Meta, or DeepSeek.
 
-The Chat screen adds **Talk/Stop** and **Mute/Unmute** controls. Talk records a short clip with the device microphone, stops, transcribes, sends the text message, and speaks the reply when Voice mode is on. Mute stops current speech and suppresses playback while keeping text and voice input working. Physical volume keys adjust the system output volume through `wpctl`.
+The Chat screen adds **Talk/Stop** and **Mute/Unmute** controls. Talk records a short clip with the device microphone, stops, transcribes, sends the text message, and speaks the reply when Voice mode is on. Mute stops current speech and suppresses playback while keeping text and voice input working. Physical volume keys adjust the system output volume through `wpctl`; on the CardputerZero keyboard these are **Fn+S** (volume down) and **Fn+D** (volume up), and they also work while the screensaver is showing. The **Sym** key types symbols such as `?`, `!`, `@`, and brackets in the Chat input.
 
 Voice selection supports all 30 Gemini TTS voices. The WebUI shows each voice with its tone descriptor (for example `Kore — Firm`); the device lists the voice names only. **Auto** uses the selected personality's default voice:
 

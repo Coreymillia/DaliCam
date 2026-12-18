@@ -288,6 +288,71 @@ uint32_t map_evdev_key(uint16_t code, bool shift_active) {
             return shift_active ? 'N' : 'n';
         case KEY_M:
             return shift_active ? 'M' : 'm';
+        // Sym layer keycodes from the CardputerZero tca8418 keymap.
+        case KEY_LEFTBRACE:
+            return '!';
+        case KEY_RIGHTBRACE:
+            return '@';
+        case KEY_SEMICOLON:
+            return '#';
+        case KEY_APOSTROPHE:
+            return '$';
+        case KEY_GRAVE:
+            return '%';
+        case KEY_BACKSLASH:
+            return '^';
+        case KEY_COMMA:
+            return '&';
+        case KEY_DOT:
+            return '*';
+        case KEY_SLASH:
+            return '(';
+        case KEY_KPASTERISK:
+            return '~';
+        case KEY_NUMLOCK:
+            return '`';
+        case KEY_SCROLLLOCK:
+            return '_';
+        case KEY_KP7:
+            return '-';
+        case KEY_KP8:
+            return '+';
+        case KEY_KP9:
+            return '=';
+        case KEY_KPMINUS:
+            return '[';
+        case KEY_KP4:
+            return ']';
+        case KEY_KP5:
+            return '{';
+        case KEY_KP6:
+            return '}';
+        case KEY_KP1:
+            return ';';
+        case KEY_KP2:
+            return ':';
+        case KEY_KP3:
+            return '\'';
+        case KEY_KP0:
+            return '"';
+        case KEY_KPDOT:
+            return '<';
+        case KEY_ZENKAKUHANKAKU:
+            return '>';
+        case KEY_102ND:
+            return '\\';
+        case KEY_RO:
+            return '|';
+        case KEY_KATAKANA:
+            return ',';
+        case KEY_HIRAGANA:
+            return '.';
+        case KEY_HENKAN:
+            return '/';
+        case KEY_KATAKANAHIRAGANA:
+            return '?';
+        case KEY_MUHENKAN:
+            return ')';
         case KEY_SYSRQ:
             return kKeyPrintScreen;
         case KEY_HELP:

@@ -139,18 +139,19 @@ public:
 
 private:
     bool handle_key(uint32_t key, bool long_pressed) {
-        if (screensaver_.active()) {
-            screensaver_.wake();
-            return true;
-        }
-        screensaver_.notify_activity();
-
         if (key == platform::kKeyVolumeUp || key == platform::kKeyVolumeDown) {
+            screensaver_.wake();
             if (!long_pressed) {
                 (void) adjust_system_volume(key == platform::kKeyVolumeUp ? 1 : -1);
             }
             return true;
         }
+
+        if (screensaver_.active()) {
+            screensaver_.wake();
+            return true;
+        }
+        screensaver_.notify_activity();
 
         if (key == platform::kKeyHelp) {
             if (!long_pressed) {

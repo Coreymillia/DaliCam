@@ -10,8 +10,10 @@
 #include <array>
 #include <atomic>
 #include <cctype>
+#include <cstddef>
 #include <cstdint>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -36,6 +38,7 @@ constexpr std::string_view kInteractionsEndpoint =
     "https://generativelanguage.googleapis.com/v1beta/interactions?key=";
 constexpr std::string_view kTranscribeModel = "gemini-transcribe-1";
 constexpr std::string_view kTtsModel = "gemini-3.8-flash-lite-tts";
+constexpr int kTtsLeadingSilenceMs = 350;
 
 std::atomic<pid_t> recording_pid{-1};
 std::atomic<pid_t> playback_pid{-1};
@@ -149,6 +152,95 @@ bool write_binary_file(const std::filesystem::path& path,
         error = "failed while writing audio file";
         return false;
     }
+    return true;
+}
+
+std::uint16_t read_le16(const std::vector<std::uint8_t>& data, std::size_t offset) {
+    return static_cast<std::uint16_t>(data[offset]) |
+           static_cast<std::uint16_t>(static_cast<std::uint16_t>(data[offset + 1]) << 8);
+}
+
+std::uint32_t read_le32(const std::vector<std::uint8_t>& data, std::size_t offset) {
+    return static_cast<std::uint32_t>(data[offset]) |
+           (static_cast<std::uint32_t>(data[offset + 1]) << 8) |
+           (static_cast<std::uint32_t>(data[offset + 2]) << 16) |
+           (static_cast<std::uint32_t>(data[offset + 3]) << 24);
+}
+
+void write_le32(std::vector<std::uint8_t>& data, std::size_t offset, std::uint32_t value) {
+    data[offset] = static_cast<std::uint8_t>(value & 0xFF);
+    data[offset + 1] = static_cast<std::uint8_t>((value >> 8) & 0xFF);
+    data[offset + 2] = static_cast<std::uint8_t>((value >> 16) & 0xFF);
+    data[offset + 3] = static_cast<std::uint8_t>((value >> 24) & 0xFF);
+}
+
+bool prepend_wav_silence(std::vector<std::uint8_t>& wav, int silence_ms) {
+    if (silence_ms <= 0 || wav.size() < 12) {
+        return false;
+    }
+    if (std::memcmp(wav.data(), "RIFF", 4) != 0 ||
+        std::memcmp(wav.data() + 8, "WAVE", 4) != 0) {
+        return false;
+    }
+
+    std::size_t offset = 12;
+    std::uint32_t sample_rate = 0;
+    std::uint16_t block_align = 0;
+    std::size_t data_offset = 0;
+    std::size_t data_size = 0;
+    std::size_t data_size_offset = 0;
+    while (offset + 8 <= wav.size()) {
+        const auto chunk_size = read_le32(wav, offset + 4);
+        const auto payload = offset + 8;
+        if (std::memcmp(wav.data() + offset, "fmt ", 4) == 0) {
+            if (chunk_size < 16 || payload + 16 > wav.size()) {
+                return false;
+            }
+            const auto format = read_le16(wav, payload);
+            const auto channels = read_le16(wav, payload + 2);
+            sample_rate = read_le32(wav, payload + 4);
+            block_align = read_le16(wav, payload + 12);
+            if (block_align == 0 && channels > 0) {
+                const auto bits_per_sample = read_le16(wav, payload + 14);
+                block_align = static_cast<std::uint16_t>(channels * (bits_per_sample / 8));
+            }
+            if ((format != 1 && format != 0xFFFE) || sample_rate == 0 || block_align == 0) {
+                return false;
+            }
+        }
+        else if (std::memcmp(wav.data() + offset, "data", 4) == 0) {
+            data_offset = payload;
+            data_size_offset = offset + 4;
+            const auto remaining = wav.size() - payload;
+            data_size = chunk_size == 0 || chunk_size > remaining
+                            ? remaining
+                            : static_cast<std::size_t>(chunk_size);
+            break;
+        }
+
+        const auto next_offset =
+            payload + static_cast<std::size_t>(chunk_size) + (chunk_size & 1u);
+        if (next_offset <= offset || next_offset > wav.size()) {
+            return false;
+        }
+        offset = next_offset;
+    }
+
+    if (data_offset == 0 || sample_rate == 0 || block_align == 0) {
+        return false;
+    }
+    const auto silence_frames =
+        (static_cast<std::size_t>(sample_rate) * static_cast<std::size_t>(silence_ms) + 999u) /
+        1000u;
+    const auto silence_bytes = silence_frames * block_align;
+    if (silence_bytes == 0) {
+        return false;
+    }
+
+    wav.insert(wav.begin() + static_cast<std::ptrdiff_t>(data_offset), silence_bytes, 0);
+    write_le32(wav, data_size_offset,
+               static_cast<std::uint32_t>(data_size + silence_bytes));
+    write_le32(wav, 4, static_cast<std::uint32_t>(wav.size() - 8));
     return true;
 }
 
@@ -794,6 +886,10 @@ VoiceSynthesisResult synthesize_voice_speech(std::string_view api_key,
         result.message = decode_error.empty() ? "failed to decode Gemini TTS audio" : decode_error;
         return result;
     }
+    // The ES8389/PipeWire playback path takes a moment to wake up. Gemini TTS
+    // starts speaking within a few milliseconds, so pad the WAV with a short
+    // lead-in to keep the first word from being clipped.
+    (void) prepend_wav_silence(audio_bytes, kTtsLeadingSilenceMs);
     if (!write_binary_file(output_path, audio_bytes, write_error)) {
         result.message = write_error;
         return result;
