@@ -112,6 +112,7 @@ private:
     void open_gallery(GalleryKind kind);
     void select_gallery_item(std::size_t index);
     void step_gallery_selection(int step);
+    void step_gallery_day(int direction);
     std::string compact_model_label() const;
     std::string compact_personality_label() const;
     std::string gallery_title() const;

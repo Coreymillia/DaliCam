@@ -1585,6 +1585,60 @@ bool ImageViewerServer::handle_client(int client_fd) {
                          body);
     }
 
+    std::optional<Source> bulk_delete_source;
+    if (path == "/camera/bulk-delete") {
+        bulk_delete_source = Source::Camera;
+    }
+    else if (path == "/generated/bulk-delete") {
+        bulk_delete_source = Source::Generated;
+    }
+    else if (path == "/uploads/bulk-delete") {
+        bulk_delete_source = Source::Uploads;
+    }
+    if (request.method == "POST" && bulk_delete_source) {
+        const auto fields = parse_urlencoded_form(request.body);
+        const auto files_text = form_field(fields, "files");
+        std::size_t start = 0;
+        int deleted = 0;
+        int failed = 0;
+        bool removed_any = false;
+        while (start <= files_text.size()) {
+            const auto newline = files_text.find('\n', start);
+            auto filename = files_text.substr(
+                start,
+                newline == std::string::npos ? std::string::npos : newline - start);
+            if (!filename.empty() && filename.back() == '\r') {
+                filename.pop_back();
+            }
+            filename = trim(filename);
+            if (!filename.empty()) {
+                if (const auto image = image_by_name(*bulk_delete_source, filename)) {
+                    std::error_code remove_error;
+                    if (std::filesystem::remove(image->path, remove_error) && !remove_error) {
+                        ++deleted;
+                        removed_any = true;
+                    }
+                    else {
+                        ++failed;
+                    }
+                }
+                else {
+                    ++failed;
+                }
+            }
+            if (newline == std::string::npos) {
+                break;
+            }
+            start = newline + 1;
+        }
+        if (removed_any) {
+            write_sync_state(latest_image_any(), "gallery");
+        }
+        std::ostringstream body;
+        body << "{\"ok\":true,\"deleted\":" << deleted << ",\"failed\":" << failed << '}';
+        return send_text(client_fd, 200, "OK", "application/json", body.str());
+    }
+
     if (request.method == "GET" && (path == "/" || path == "/settings")) {
         const auto settings = load_settings_snapshot();
         std::optional<LatestImage> current = current_image_from_state();
@@ -5466,9 +5520,11 @@ std::string ImageViewerServer::build_page(Source source,
          << ".preview{display:grid;gap:12px;}"
          << ".preview img{display:block;width:100%;max-width:100%;max-height:56vh;object-fit:contain;background:#000;border-radius:8px;}"
          << ".thumb-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:10px;}"
-         << ".thumb{display:grid;gap:8px;background:#101010;border:1px solid #333;border-radius:10px;padding:10px;color:#eee;}"
+         << ".thumb{position:relative;display:grid;gap:8px;background:#101010;border:1px solid #333;border-radius:10px;padding:10px;color:#eee;}"
          << ".thumb:hover{border-color:#5a8cff;}"
-         << ".thumb-image{display:block;}"
+         << ".thumb.selected{border-color:#5a8cff;box-shadow:0 0 0 1px #5a8cff;}"
+         << ".thumb-select{position:absolute;top:14px;left:14px;width:18px;height:18px;z-index:2;accent-color:#2d7dff;cursor:pointer;}"
+         << ".thumb-image{display:block;cursor:zoom-in;}"
          << ".thumb img{display:block;width:100%;height:140px;object-fit:cover;background:#000;border-radius:8px;}"
          << ".thumb-meta{font-size:0.88rem;color:#ddd;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}"
          << ".thumb-sub{font-size:0.8rem;color:#aaa;}"
@@ -5496,6 +5552,22 @@ std::string ImageViewerServer::build_page(Source source,
          << ".day-nav{display:flex;flex-wrap:wrap;gap:8px;align-items:center;}"
          << ".actions{display:flex;flex-wrap:wrap;gap:8px;}"
          << ".actions a,.section-title a{color:#fff;text-decoration:none;background:#2a2a2a;border-radius:8px;padding:8px 12px;}"
+         << ".gallery-btn{border:none;border-radius:8px;padding:8px 12px;font:inherit;text-decoration:none;cursor:pointer;background:#2a2a2a;color:#fff;display:inline-block;}"
+         << ".gallery-btn.primary{background:#2d7dff;}"
+         << ".gallery-btn.danger{background:#cc4b4b;}"
+         << ".gallery-btn:disabled{opacity:.45;cursor:not-allowed;}"
+         << ".bulk-toolbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:12px;padding:8px 10px;border:1px solid #2a2a2a;border-radius:8px;background:#101010;}"
+         << ".bulk-toolbar label{display:flex;align-items:center;gap:6px;font-size:.9rem;color:#ddd;}"
+         << ".bulk-toolbar input[type=checkbox]{width:16px;height:16px;accent-color:#2d7dff;}"
+         << ".lightbox{position:fixed;inset:0;z-index:100;background:rgba(0,0,0,.93);display:none;flex-direction:column;}"
+         << ".lightbox.open{display:flex;}"
+         << ".lightbox-top{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 16px;border-bottom:1px solid #2a2a2a;background:#111;}"
+         << ".lightbox-top strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}"
+         << ".lightbox-stage{flex:1;min-height:0;display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:10px;padding:12px 16px;}"
+         << ".lightbox-stage img{display:block;width:100%;height:100%;min-height:0;max-height:calc(100vh - 180px);object-fit:contain;background:#000;border-radius:8px;}"
+         << ".lightbox-info{display:flex;flex-wrap:wrap;gap:10px;justify-content:space-between;align-items:center;padding:10px 16px 14px;border-top:1px solid #2a2a2a;background:#111;}"
+         << ".lightbox-info form{margin:0;display:inline-block;}"
+         << "@media (max-width:600px){.lightbox-stage{grid-template-columns:1fr;}.lightbox-stage .gallery-btn{display:none;}}"
          << ".section-title{display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin-bottom:10px;}"
          << ".small{color:#bbb;font-size:0.92rem;}"
          << ".notice{padding:16px;}"
@@ -5585,6 +5657,13 @@ std::string ImageViewerServer::build_page(Source source,
             const auto source_key_value = std::string(source == Source::Camera ? "camera"
                                                                               : source == Source::Generated ? "generated"
                                                                                                             : "uploads");
+            html << "<div class=\"bulk-toolbar\">"
+                 << "<label><input type=\"checkbox\" id=\"select-all\"> Select all</label>"
+                 << "<span id=\"selected-count\" class=\"small\">0 selected</span>"
+                 << "<button type=\"button\" class=\"gallery-btn\" id=\"bulk-clear\">Clear</button>"
+                 << "<button type=\"button\" class=\"gallery-btn\" id=\"bulk-download\" disabled>Download selected</button>"
+                 << "<button type=\"button\" class=\"gallery-btn danger\" id=\"bulk-delete\" disabled>Delete selected</button>"
+                 << "</div>";
             html << "<div class=\"thumb-grid\">";
             for (const auto* entry : day_entries) {
                 const std::string select_link = std::string("/settings?source=") + url_encode(source_key_value) +
@@ -5594,8 +5673,20 @@ std::string ImageViewerServer::build_page(Source source,
                                                 "?day=" + url_encode(*selected_day);
                 const std::string raw_link = raw_base + "/" + entry->filename;
                 const std::string thumb_link = thumb_base + "/" + entry->filename;
-                html << "<div class=\"thumb\">"
-                     << "<a class=\"thumb-image\" href=\"" << raw_link << "\" target=\"_blank\" rel=\"noopener\">"
+                const std::string dimensions_text = entry->width > 0 && entry->height > 0
+                                                       ? std::to_string(entry->width) + " × " + std::to_string(entry->height)
+                                                       : std::string("Unknown");
+                html << "<div class=\"thumb\" data-filename=\"" << escape_html(entry->filename)
+                     << "\" data-raw=\"" << escape_html(raw_link)
+                     << "\" data-thumb=\"" << escape_html(thumb_link)
+                     << "\" data-download=\"" << escape_html(download_link)
+                     << "\" data-delete=\"" << escape_html(delete_link)
+                     << "\" data-date=\"" << escape_html(format_date_time_label(entry->modified_at))
+                     << "\" data-size=\"" << escape_html(format_bytes(entry->size_bytes))
+                     << "\" data-dimensions=\"" << escape_html(dimensions_text) << "\">"
+                     << "<input type=\"checkbox\" class=\"thumb-select\" value=\""
+                     << escape_html(entry->filename) << "\" aria-label=\"Select " << escape_html(entry->filename) << "\">"
+                     << "<a class=\"thumb-image\" href=\"" << raw_link << "\">"
                      << "<img loading=\"lazy\" src=\"" << thumb_link << "?t=" << cache_buster
                      << "\" alt=\"" << escape_html(entry->filename) << "\"></a>"
                      << "<span class=\"thumb-meta\">" << escape_html(entry->filename) << "</span>"
@@ -5604,7 +5695,7 @@ std::string ImageViewerServer::build_page(Source source,
                      << "<div class=\"thumb-actions\">"
                      << "<a href=\"" << select_link << "\">Select for editing</a>"
                      << "<a href=\"" << raw_link << "\" target=\"_blank\" rel=\"noopener\">Open raw</a>"
-                     << "<a href=\"" << download_link << "\">Download</a>"
+                     << "<a href=\"" << download_link << "\" download>Download</a>"
                      << "<form method=\"post\" action=\"" << delete_link << "\" onsubmit=\"return confirm('Delete this image?');\">"
                      << "<button type=\"submit\">Delete</button>"
                      << "</form>"
@@ -5653,9 +5744,225 @@ std::string ImageViewerServer::build_page(Source source,
              << "</script></section>";
     }
 
-    html << "<script>"
-         << "(function(){let lastStamp=null;async function refresh(){try{const response=await fetch('/api/state',{cache:'no-store'});if(!response.ok){return;}const state=await response.json();const stamp=state.updated_at_ms||0;if(lastStamp===null){lastStamp=stamp;return;}if(stamp!==lastStamp){window.location.reload();}}catch(error){}}refresh();setInterval(refresh,2500);})();"
-         << "</script></div></body></html>";
+    if (day_view && !day_entries.empty()) {
+        html << "<div id=\"lightbox\" class=\"lightbox\" role=\"dialog\" aria-modal=\"true\" aria-label=\"Image viewer\">"
+             << "<div class=\"lightbox-top\"><strong id=\"lb-title\">Image</strong>"
+             << "<button type=\"button\" class=\"gallery-btn\" id=\"lb-close\">Close (Esc)</button></div>"
+             << "<div class=\"lightbox-stage\">"
+             << "<button type=\"button\" class=\"gallery-btn\" id=\"lb-prev\" aria-label=\"Previous image\">‹</button>"
+             << "<img id=\"lb-image\" alt=\"Selected image\">"
+             << "<button type=\"button\" class=\"gallery-btn\" id=\"lb-next\" aria-label=\"Next image\">›</button>"
+             << "</div>"
+             << "<div class=\"lightbox-info\">"
+             << "<div id=\"lb-meta\" class=\"meta\"></div>"
+             << "<div class=\"actions\">"
+             << "<a id=\"lb-raw\" class=\"gallery-btn\" target=\"_blank\" rel=\"noopener\">Open raw</a>"
+             << "<a id=\"lb-download\" class=\"gallery-btn\" download>Download</a>"
+             << "<form id=\"lb-delete-form\" method=\"post\" onsubmit=\"return confirm('Delete this image?');\">"
+             << "<button type=\"submit\" class=\"gallery-btn danger\">Delete</button></form>"
+             << "</div></div></div>";
+    }
+
+    html << R"JS(<script>
+(function(){
+  const galleryBase = ")JS" << gallery_base << R"JS(";
+  const lightbox = document.getElementById('lightbox');
+  const cards = Array.from(document.querySelectorAll('.thumb'));
+  const cardByFilename = new Map(cards.map(card => [card.dataset.filename, card]));
+
+  // Preserve open months and scroll position for this gallery.
+  const openKey = 'dalicam-gallery-open:' + location.pathname;
+  const monthNodes = Array.from(document.querySelectorAll('details.month-group'));
+  try {
+    const savedOpen = JSON.parse(sessionStorage.getItem(openKey));
+    if (Array.isArray(savedOpen)) {
+      monthNodes.forEach(node => { node.open = savedOpen.includes(node.id); });
+    }
+  } catch (_) {}
+  const saveOpenMonths = () => {
+    try { sessionStorage.setItem(openKey, JSON.stringify(monthNodes.filter(node => node.open).map(node => node.id))); } catch (_) {}
+  };
+  monthNodes.forEach(node => node.addEventListener('toggle', saveOpenMonths));
+
+  const scrollKey = 'dalicam-gallery-scroll:' + location.pathname + location.search;
+  const savedScroll = sessionStorage.getItem(scrollKey);
+  if (savedScroll !== null) {
+    requestAnimationFrame(() => { try { window.scrollTo(0, Number(savedScroll) || 0); } catch (_) {} });
+  }
+  let scrollTimer = 0;
+  window.addEventListener('scroll', () => {
+    clearTimeout(scrollTimer);
+    scrollTimer = setTimeout(() => {
+      try { sessionStorage.setItem(scrollKey, String(window.scrollY)); } catch (_) {}
+    }, 120);
+  }, { passive: true });
+
+  // Bulk selection state.
+  const selectionKey = 'dalicam-gallery-selected:' + location.pathname + location.search;
+  const checkboxes = Array.from(document.querySelectorAll('.thumb-select'));
+  const availableFiles = new Set(checkboxes.map(box => box.value));
+  let selectedFiles = new Set();
+  try {
+    const savedSelected = JSON.parse(sessionStorage.getItem(selectionKey));
+    if (Array.isArray(savedSelected)) {
+      selectedFiles = new Set(savedSelected.filter(name => availableFiles.has(name)));
+    }
+  } catch (_) {}
+  const saveSelection = () => {
+    try { sessionStorage.setItem(selectionKey, JSON.stringify(Array.from(selectedFiles))); } catch (_) {}
+  };
+  const selectAll = document.getElementById('select-all');
+  const selectedCount = document.getElementById('selected-count');
+  const bulkClear = document.getElementById('bulk-clear');
+  const bulkDownload = document.getElementById('bulk-download');
+  const bulkDelete = document.getElementById('bulk-delete');
+
+  function updateSelectionUI() {
+    cards.forEach(card => {
+      const box = card.querySelector('.thumb-select');
+      const checked = !!box && selectedFiles.has(box.value);
+      if (box) box.checked = checked;
+      card.classList.toggle('selected', checked);
+    });
+    if (selectedCount) selectedCount.textContent = selectedFiles.size + ' selected';
+    if (selectAll) {
+      selectAll.checked = cards.length > 0 && selectedFiles.size === cards.length;
+      selectAll.indeterminate = selectedFiles.size > 0 && selectedFiles.size < cards.length;
+    }
+    if (bulkDownload) bulkDownload.disabled = selectedFiles.size === 0;
+    if (bulkDelete) bulkDelete.disabled = selectedFiles.size === 0;
+  }
+  checkboxes.forEach(box => box.addEventListener('change', () => {
+    if (box.checked) selectedFiles.add(box.value); else selectedFiles.delete(box.value);
+    updateSelectionUI();
+    saveSelection();
+  }));
+  if (selectAll) selectAll.addEventListener('change', () => {
+    selectedFiles = selectAll.checked ? new Set(checkboxes.map(box => box.value)) : new Set();
+    updateSelectionUI();
+    saveSelection();
+  });
+  if (bulkClear) bulkClear.addEventListener('click', () => {
+    selectedFiles = new Set();
+    updateSelectionUI();
+    saveSelection();
+  });
+  if (bulkDownload) bulkDownload.addEventListener('click', () => {
+    const files = Array.from(selectedFiles);
+    files.forEach((name, index) => {
+      const card = cardByFilename.get(name);
+      if (!card) return;
+      setTimeout(() => {
+        const link = document.createElement('a');
+        link.href = card.dataset.download;
+        link.download = name;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+      }, index * 220);
+    });
+  });
+  if (bulkDelete) bulkDelete.addEventListener('click', async () => {
+    const files = Array.from(selectedFiles);
+    if (!files.length) return;
+    if (!confirm('Delete ' + files.length + ' selected image' + (files.length === 1 ? '' : 's') + '?')) return;
+    bulkDelete.disabled = true;
+    try {
+      const body = new URLSearchParams();
+      body.set('files', files.join('\n'));
+      const response = await fetch(galleryBase + '/bulk-delete', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body
+      });
+      const payload = await response.json();
+      if (!response.ok || !payload.ok) throw new Error(payload.error || 'Bulk delete failed.');
+      selectedFiles = new Set();
+      saveSelection();
+      window.location.reload();
+    } catch (error) {
+      alert(error instanceof Error ? error.message : 'Bulk delete failed.');
+      updateSelectionUI();
+    }
+  });
+  updateSelectionUI();
+
+  // Lightbox.
+  let lightboxIndex = -1;
+  function showLightbox(index) {
+    if (!lightbox || !cards.length) return;
+    lightboxIndex = (index + cards.length) % cards.length;
+    const card = cards[lightboxIndex];
+    const image = document.getElementById('lb-image');
+    const title = document.getElementById('lb-title');
+    const meta = document.getElementById('lb-meta');
+    const raw = document.getElementById('lb-raw');
+    const download = document.getElementById('lb-download');
+    const deleteForm = document.getElementById('lb-delete-form');
+    if (image) { image.src = card.dataset.raw; image.alt = card.dataset.filename || 'Image'; }
+    if (title) title.textContent = (card.dataset.filename || 'Image') + '  (' + (lightboxIndex + 1) + '/' + cards.length + ')';
+    if (meta) meta.textContent = [card.dataset.date, card.dataset.size, card.dataset.dimensions ? 'Dimensions: ' + card.dataset.dimensions : ''].filter(Boolean).join(' • ');
+    if (raw) raw.href = card.dataset.raw;
+    if (download) { download.href = card.dataset.download; download.download = card.dataset.filename || ''; }
+    if (deleteForm) deleteForm.action = card.dataset.delete;
+    lightbox.classList.add('open');
+    document.body.classList.add('lightbox-open');
+  }
+  function closeLightbox() {
+    if (!lightbox) return;
+    lightbox.classList.remove('open');
+    document.body.classList.remove('lightbox-open');
+    const image = document.getElementById('lb-image');
+    if (image) image.removeAttribute('src');
+    lightboxIndex = -1;
+  }
+  cards.forEach((card, index) => {
+    const imageLink = card.querySelector('.thumb-image');
+    if (imageLink) imageLink.addEventListener('click', event => {
+      event.preventDefault();
+      showLightbox(index);
+    });
+  });
+  const closeButton = document.getElementById('lb-close');
+  const prevButton = document.getElementById('lb-prev');
+  const nextButton = document.getElementById('lb-next');
+  if (closeButton) closeButton.addEventListener('click', closeLightbox);
+  if (prevButton) prevButton.addEventListener('click', () => showLightbox(lightboxIndex - 1));
+  if (nextButton) nextButton.addEventListener('click', () => showLightbox(lightboxIndex + 1));
+  if (lightbox) lightbox.addEventListener('click', event => { if (event.target === lightbox) closeLightbox(); });
+  window.addEventListener('keydown', event => {
+    if (!lightbox || !lightbox.classList.contains('open')) return;
+    if (event.key === 'Escape') { event.preventDefault(); closeLightbox(); }
+    else if (event.key === 'ArrowLeft') { event.preventDefault(); showLightbox(lightboxIndex - 1); }
+    else if (event.key === 'ArrowRight') { event.preventDefault(); showLightbox(lightboxIndex + 1); }
+  });
+
+  window.dalicamSaveGalleryState = () => {
+    saveOpenMonths();
+    saveSelection();
+    try { sessionStorage.setItem(scrollKey, String(window.scrollY)); } catch (_) {}
+  };
+
+  // Refresh gallery when device state changes, preserving state when possible.
+  let lastStamp = null;
+  async function refresh() {
+    try {
+      const response = await fetch('/api/state', { cache: 'no-store' });
+      if (!response.ok) return;
+      const state = await response.json();
+      const stamp = state.updated_at_ms || 0;
+      if (lastStamp === null) { lastStamp = stamp; return; }
+      if (stamp !== lastStamp) {
+        if (document.body.classList.contains('lightbox-open')) return;
+        window.dalicamSaveGalleryState();
+        window.location.reload();
+      }
+    } catch (_) {}
+  }
+  refresh();
+  setInterval(refresh, 2500);
+})();
+</script></div></body></html>)JS";
     return html.str();
 }
 

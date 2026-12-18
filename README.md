@@ -226,10 +226,14 @@ Each gallery shows the latest/selected image with its date at the top, then a co
 - clicking a day opens the day view with only that date’s image thumbnails
 - day view includes **All dates**, **Newer**, and **Older** navigation
 - thumbnails are cached resized PNGs served from `/thumb/` instead of full-resolution files
+- **lightbox viewer**: click a thumbnail to open it full-size with previous/next buttons, arrow-key navigation, Esc to close, metadata, open raw, download, and delete
+- **multi-select bulk actions** in day view: select all/clear, download selected images individually, or bulk delete selected images
+- open months, scroll position, and selected files are preserved across auto-refresh/navigation
+- the device gallery footer shows date/time and position (for example `AI • Dec 17 15:00 • 12/47`) and `Z/C` jumps between days
 
 Each image card includes:
 
-- a cached thumbnail that opens the raw image
+- a cached thumbnail that opens the lightbox/raw image
 - the file name
 - the date and time it was saved
 - **Select for editing**

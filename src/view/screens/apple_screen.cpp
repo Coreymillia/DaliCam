@@ -72,6 +72,35 @@ std::string trim_copy(std::string value) {
     return value;
 }
 
+std::tm local_tm_from_file_time(std::filesystem::file_time_type time_point) {
+    using namespace std::chrono;
+    const auto now_system = system_clock::now();
+    const auto now_file = std::filesystem::file_time_type::clock::now();
+    const auto system_time = time_point_cast<system_clock::duration>(time_point - now_file + now_system);
+    const auto time_value = system_clock::to_time_t(system_time);
+    std::tm local_time{};
+#if defined(_WIN32)
+    localtime_s(&local_time, &time_value);
+#else
+    localtime_r(&time_value, &local_time);
+#endif
+    return local_time;
+}
+
+std::string format_gallery_date(std::filesystem::file_time_type time_point) {
+    const auto local_time = local_tm_from_file_time(time_point);
+    char buffer[32]{};
+    std::strftime(buffer, sizeof(buffer), "%b %d %H:%M", &local_time);
+    return buffer;
+}
+
+std::string gallery_day_key(std::filesystem::file_time_type time_point) {
+    const auto local_time = local_tm_from_file_time(time_point);
+    char buffer[16]{};
+    std::strftime(buffer, sizeof(buffer), "%Y-%m-%d", &local_time);
+    return buffer;
+}
+
 bool is_yes_key(uint32_t key) {
     return key == 'y' || key == 'Y';
 }
@@ -442,7 +471,7 @@ void AppleScreen::build_content(lv_obj_t* content) {
     lv_obj_set_style_text_color(gallery_info_label_, lv_color_white(), 0);
 
     gallery_nav_label_ = lv_label_create(gallery_footer);
-    lv_label_set_text(gallery_nav_label_, "F/X = move   Enter = select   D = delete   Esc = back");
+    lv_label_set_text(gallery_nav_label_, "F/X = move   Z/C = day   Enter = select   D = delete   Esc = back");
     lv_obj_set_width(gallery_nav_label_, LV_PCT(100));
     lv_label_set_long_mode(gallery_nav_label_, LV_LABEL_LONG_DOT);
     auto* gallery_nav_font = assets().load_standard_font(8, app::StandardFontWeight::Regular);
@@ -543,6 +572,16 @@ bool AppleScreen::handle_key(uint32_t key, bool long_pressed) {
 
             if (key == 'x' || key == 'X' || key == LV_KEY_DOWN) {
                 step_gallery_selection(1);
+                return true;
+            }
+
+            if (key == 'z' || key == 'Z' || key == LV_KEY_LEFT) {
+                step_gallery_day(-1);
+                return true;
+            }
+
+            if (key == 'c' || key == 'C' || key == LV_KEY_RIGHT) {
+                step_gallery_day(1);
                 return true;
             }
 
@@ -1618,6 +1657,28 @@ void AppleScreen::step_gallery_selection(int step) {
     select_gallery_item(static_cast<std::size_t>(next));
 }
 
+void AppleScreen::step_gallery_day(int direction) {
+    if (gallery_items_.empty() || gallery_selected_index_ >= gallery_items_.size()) {
+        return;
+    }
+    const auto current_day = gallery_day_key(gallery_items_[gallery_selected_index_].modified_at);
+    const auto count = static_cast<int>(gallery_items_.size());
+    auto next = static_cast<int>(gallery_selected_index_);
+    for (int step = 0; step < count; ++step) {
+        next += direction;
+        while (next < 0) {
+            next += count;
+        }
+        while (next >= count) {
+            next -= count;
+        }
+        if (gallery_day_key(gallery_items_[static_cast<std::size_t>(next)].modified_at) != current_day) {
+            select_gallery_item(static_cast<std::size_t>(next));
+            return;
+        }
+    }
+}
+
 void AppleScreen::refresh_gallery_display() {
     gallery_items_.clear();
 
@@ -1723,8 +1784,8 @@ void AppleScreen::refresh_gallery_status() {
     }
 
     const auto index_text = std::to_string(gallery_selected_index_ + 1) + "/" + std::to_string(gallery_items_.size());
-    const auto source_text = gallery_items_[gallery_selected_index_].source;
-    const std::string info = source_text + " • " + index_text;
+    const auto& item = gallery_items_[gallery_selected_index_];
+    const std::string info = item.source + " • " + format_gallery_date(item.modified_at) + " • " + index_text;
     lv_label_set_text(gallery_info_label_, info.c_str());
     lv_obj_remove_flag(gallery_nav_label_, LV_OBJ_FLAG_HIDDEN);
 }
