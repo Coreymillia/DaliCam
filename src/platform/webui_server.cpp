@@ -28,7 +28,10 @@
 #include <cctype>
 #include <cerrno>
 #include <chrono>
+#include <cmath>
+#include <csetjmp>
 #include <cstdint>
+#include <cstdio>
 #include <ctime>
 #include <cstring>
 #include <filesystem>
@@ -48,6 +51,9 @@
 #include <sys/stat.h>
 #include <sys/time.h>
 #include <unistd.h>
+
+#include <jpeglib.h>
+#include <png.h>
 
 namespace platform::webui {
 namespace {
@@ -291,6 +297,262 @@ bool save_webui_credentials(const std::filesystem::path& path,
     return true;
 }
 
+constexpr int kThumbnailMaxSide = 320;
+constexpr std::uint64_t kThumbnailMaxSourcePixels = 40'000'000ULL;
+
+struct ThumbnailJpegError {
+    jpeg_error_mgr base{};
+    jmp_buf jump{};
+    char message[JMSG_LENGTH_MAX]{};
+};
+
+void thumbnail_jpeg_error_exit(j_common_ptr cinfo) {
+    auto* error_manager = reinterpret_cast<ThumbnailJpegError*>(cinfo->err);
+    (*cinfo->err->format_message)(cinfo, error_manager->message);
+    longjmp(error_manager->jump, 1);
+}
+
+bool decode_jpeg_for_thumbnail(const std::filesystem::path& path,
+                               int& width,
+                               int& height,
+                               std::vector<std::uint8_t>& rgb,
+                               std::string& error) {
+    FILE* file = std::fopen(path.c_str(), "rb");
+    if (!file) {
+        error = "unable to open JPEG";
+        return false;
+    }
+    jpeg_decompress_struct cinfo{};
+    ThumbnailJpegError error_manager{};
+    cinfo.err = jpeg_std_error(&error_manager.base);
+    error_manager.base.error_exit = thumbnail_jpeg_error_exit;
+    if (setjmp(error_manager.jump) != 0) {
+        error = std::string("JPEG decode failed: ") +
+                (error_manager.message[0] ? error_manager.message : "unknown error");
+        jpeg_destroy_decompress(&cinfo);
+        std::fclose(file);
+        return false;
+    }
+
+    jpeg_create_decompress(&cinfo);
+    jpeg_stdio_src(&cinfo, file);
+    jpeg_read_header(&cinfo, TRUE);
+    const int source_width = static_cast<int>(cinfo.image_width);
+    const int source_height = static_cast<int>(cinfo.image_height);
+    if (source_width <= 0 || source_height <= 0 ||
+        static_cast<std::uint64_t>(source_width) * static_cast<std::uint64_t>(source_height) >
+            kThumbnailMaxSourcePixels) {
+        error = "JPEG dimensions are unsupported";
+        jpeg_destroy_decompress(&cinfo);
+        std::fclose(file);
+        return false;
+    }
+
+    int denominator = 1;
+    const int longest_side = std::max(source_width, source_height);
+    for (const int candidate : {2, 4, 8}) {
+        if (longest_side / candidate >= kThumbnailMaxSide) {
+            denominator = candidate;
+        }
+    }
+    cinfo.out_color_space = JCS_RGB;
+    cinfo.scale_num = 1;
+    cinfo.scale_denom = denominator;
+    jpeg_start_decompress(&cinfo);
+    if (cinfo.output_width == 0 || cinfo.output_height == 0 || cinfo.output_components != 3) {
+        error = "JPEG decode produced an unsupported pixel format";
+        jpeg_destroy_decompress(&cinfo);
+        std::fclose(file);
+        return false;
+    }
+
+    width = static_cast<int>(cinfo.output_width);
+    height = static_cast<int>(cinfo.output_height);
+    const std::size_t row_stride = static_cast<std::size_t>(width) * 3U;
+    rgb.assign(row_stride * static_cast<std::size_t>(height), 0);
+    while (cinfo.output_scanline < cinfo.output_height) {
+        JSAMPROW row =
+            rgb.data() + static_cast<std::size_t>(cinfo.output_scanline) * row_stride;
+        jpeg_read_scanlines(&cinfo, &row, 1);
+    }
+    jpeg_finish_decompress(&cinfo);
+    jpeg_destroy_decompress(&cinfo);
+    std::fclose(file);
+    return true;
+}
+
+bool decode_png_for_thumbnail(const std::filesystem::path& path,
+                              int& width,
+                              int& height,
+                              std::vector<std::uint8_t>& rgb,
+                              std::string& error) {
+    png_image image{};
+    image.version = PNG_IMAGE_VERSION;
+    if (!png_image_begin_read_from_file(&image, path.c_str())) {
+        error = std::string("PNG decode failed: ") + (image.message[0] ? image.message : "invalid PNG");
+        return false;
+    }
+    if (image.width == 0 || image.height == 0 ||
+        static_cast<std::uint64_t>(image.width) * static_cast<std::uint64_t>(image.height) >
+            kThumbnailMaxSourcePixels) {
+        error = "PNG dimensions are unsupported";
+        png_image_free(&image);
+        return false;
+    }
+    image.format = PNG_FORMAT_RGBA;
+    std::vector<std::uint8_t> rgba(PNG_IMAGE_SIZE(image));
+    if (!png_image_finish_read(&image, nullptr, rgba.data(), 0, nullptr)) {
+        error = std::string("PNG decode failed: ") + (image.message[0] ? image.message : "decode error");
+        png_image_free(&image);
+        return false;
+    }
+    width = static_cast<int>(image.width);
+    height = static_cast<int>(image.height);
+    const std::size_t pixel_count =
+        static_cast<std::size_t>(width) * static_cast<std::size_t>(height);
+    rgb.resize(pixel_count * 3U);
+    for (std::size_t index = 0; index < pixel_count; ++index) {
+        const auto* src = rgba.data() + index * 4U;
+        const int alpha = src[3];
+        auto* dst = rgb.data() + index * 3U;
+        dst[0] = static_cast<std::uint8_t>((static_cast<int>(src[0]) * alpha + 16 * (255 - alpha) + 127) / 255);
+        dst[1] = static_cast<std::uint8_t>((static_cast<int>(src[1]) * alpha + 16 * (255 - alpha) + 127) / 255);
+        dst[2] = static_cast<std::uint8_t>((static_cast<int>(src[2]) * alpha + 16 * (255 - alpha) + 127) / 255);
+    }
+    png_image_free(&image);
+    return true;
+}
+
+bool decode_image_for_thumbnail(const std::filesystem::path& path,
+                                int& width,
+                                int& height,
+                                std::vector<std::uint8_t>& rgb,
+                                std::string& error) {
+    std::ifstream input(path, std::ios::binary);
+    if (!input) {
+        error = "unable to open image";
+        return false;
+    }
+    unsigned char signature[8]{};
+    input.read(reinterpret_cast<char*>(signature), sizeof(signature));
+    const auto count = input.gcount();
+    if (count >= 3 && signature[0] == 0xFF && signature[1] == 0xD8 && signature[2] == 0xFF) {
+        return decode_jpeg_for_thumbnail(path, width, height, rgb, error);
+    }
+    if (count >= 8 && png_sig_cmp(signature, 0, 8) == 0) {
+        return decode_png_for_thumbnail(path, width, height, rgb, error);
+    }
+    error = "unsupported thumbnail image format";
+    return false;
+}
+
+bool downscale_thumbnail(int source_width,
+                         int source_height,
+                         const std::vector<std::uint8_t>& source_rgb,
+                         int& width,
+                         int& height,
+                         std::vector<std::uint8_t>& output_rgb) {
+    if (source_width <= 0 || source_height <= 0 ||
+        source_rgb.size() < static_cast<std::size_t>(source_width) * static_cast<std::size_t>(source_height) * 3U) {
+        return false;
+    }
+    if (source_width <= kThumbnailMaxSide && source_height <= kThumbnailMaxSide) {
+        width = source_width;
+        height = source_height;
+        output_rgb = source_rgb;
+        return true;
+    }
+    const double scale = std::min(static_cast<double>(kThumbnailMaxSide) / source_width,
+                                  static_cast<double>(kThumbnailMaxSide) / source_height);
+    width = std::max(1, static_cast<int>(std::lround(static_cast<double>(source_width) * scale)));
+    height = std::max(1, static_cast<int>(std::lround(static_cast<double>(source_height) * scale)));
+    output_rgb.resize(static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * 3U);
+    for (int y = 0; y < height; ++y) {
+        const int source_y = std::min(source_height - 1,
+                                      static_cast<int>((static_cast<long long>(y) * source_height) / height));
+        for (int x = 0; x < width; ++x) {
+            const int source_x = std::min(source_width - 1,
+                                          static_cast<int>((static_cast<long long>(x) * source_width) / width));
+            const auto source_offset =
+                (static_cast<std::size_t>(source_y) * static_cast<std::size_t>(source_width) +
+                 static_cast<std::size_t>(source_x)) * 3U;
+            const auto destination_offset =
+                (static_cast<std::size_t>(y) * static_cast<std::size_t>(width) +
+                 static_cast<std::size_t>(x)) * 3U;
+            output_rgb[destination_offset] = source_rgb[source_offset];
+            output_rgb[destination_offset + 1] = source_rgb[source_offset + 1];
+            output_rgb[destination_offset + 2] = source_rgb[source_offset + 2];
+        }
+    }
+    return true;
+}
+
+bool write_png_thumbnail(const std::filesystem::path& path,
+                         int width,
+                         int height,
+                         const std::vector<std::uint8_t>& rgb,
+                         std::string& error) {
+    png_image image{};
+    image.version = PNG_IMAGE_VERSION;
+    image.width = static_cast<png_uint_32>(width);
+    image.height = static_cast<png_uint_32>(height);
+    image.format = PNG_FORMAT_RGB;
+    if (!png_image_write_to_file(&image, path.c_str(), 0, rgb.data(), 0, nullptr)) {
+        error = std::string("PNG thumbnail encode failed: ") +
+                (image.message[0] ? image.message : "unknown error");
+        return false;
+    }
+    return true;
+}
+
+std::optional<std::filesystem::path> ensure_thumbnail(const std::filesystem::path& cache_dir,
+                                                      std::string_view cache_key,
+                                                      const std::filesystem::path& source_path) {
+    std::error_code error;
+    std::filesystem::create_directories(cache_dir, error);
+    if (error) {
+        return std::nullopt;
+    }
+    const auto source_mtime = std::filesystem::last_write_time(source_path, error);
+    if (error) {
+        return std::nullopt;
+    }
+    const auto thumbnail_path = cache_dir / (std::string(cache_key) + ".thumb.png");
+    if (std::filesystem::exists(thumbnail_path, error) && !error) {
+        const auto thumbnail_mtime = std::filesystem::last_write_time(thumbnail_path, error);
+        if (!error && thumbnail_mtime >= source_mtime &&
+            std::filesystem::file_size(thumbnail_path, error) > 0 && !error) {
+            return thumbnail_path;
+        }
+    }
+
+    int source_width = 0;
+    int source_height = 0;
+    std::vector<std::uint8_t> rgb;
+    std::string decode_error;
+    if (!decode_image_for_thumbnail(source_path, source_width, source_height, rgb, decode_error)) {
+        return std::nullopt;
+    }
+    int width = 0;
+    int height = 0;
+    std::vector<std::uint8_t> thumbnail_rgb;
+    if (!downscale_thumbnail(source_width, source_height, rgb, width, height, thumbnail_rgb)) {
+        return std::nullopt;
+    }
+    const auto temp_path = cache_dir / (std::string(cache_key) + ".tmp.png");
+    std::string write_error;
+    if (!write_png_thumbnail(temp_path, width, height, thumbnail_rgb, write_error)) {
+        std::filesystem::remove(temp_path, error);
+        return std::nullopt;
+    }
+    std::filesystem::rename(temp_path, thumbnail_path, error);
+    if (error) {
+        std::filesystem::remove(temp_path, error);
+        return std::nullopt;
+    }
+    return thumbnail_path;
+}
+
 bool is_jpeg_sof_marker(unsigned char marker) {
     switch (marker) {
     case 0xC0:
@@ -505,6 +767,66 @@ std::string format_time_label(std::filesystem::file_time_type time_point) {
     const auto local_time = local_tm_from_file_time(time_point);
     char buffer[32]{};
     std::strftime(buffer, sizeof(buffer), "%H:%M:%S", &local_time);
+    return buffer;
+}
+
+std::string format_date_time_label(std::filesystem::file_time_type time_point) {
+    const auto local_time = local_tm_from_file_time(time_point);
+    char buffer[64]{};
+    std::strftime(buffer, sizeof(buffer), "%b %d, %Y • %I:%M %p", &local_time);
+    return buffer;
+}
+
+bool parse_date_key(std::string_view key, int& year, int& month, int& day) {
+    if (key.size() != 10 || key[4] != '-' || key[7] != '-') {
+        return false;
+    }
+    for (std::size_t index = 0; index < key.size(); ++index) {
+        if (index == 4 || index == 7) {
+            continue;
+        }
+        if (key[index] < '0' || key[index] > '9') {
+            return false;
+        }
+    }
+    year = (key[0] - '0') * 1000 + (key[1] - '0') * 100 + (key[2] - '0') * 10 + (key[3] - '0');
+    month = (key[5] - '0') * 10 + (key[6] - '0');
+    day = (key[8] - '0') * 10 + (key[9] - '0');
+    return year >= 1970 && year <= 9999 && month >= 1 && month <= 12 && day >= 1 && day <= 31;
+}
+
+std::string format_month_label(std::string_view day_key) {
+    int year = 0;
+    int month = 0;
+    int day = 0;
+    if (!parse_date_key(day_key, year, month, day)) {
+        return std::string(day_key.substr(0, std::min<std::size_t>(7, day_key.size())));
+    }
+    static constexpr std::array<const char*, 12> kMonths = {
+        "January", "February", "March", "April", "May", "June",
+        "July", "August", "September", "October", "November", "December"};
+    return std::string(kMonths[static_cast<std::size_t>(month - 1)]) + " " + std::to_string(year);
+}
+
+std::string format_day_long_label(std::string_view day_key) {
+    int year = 0;
+    int month = 0;
+    int day = 0;
+    if (!parse_date_key(day_key, year, month, day)) {
+        return std::string(day_key);
+    }
+    std::tm local_time{};
+    local_time.tm_year = year - 1900;
+    local_time.tm_mon = month - 1;
+    local_time.tm_mday = day;
+    local_time.tm_hour = 12;
+    local_time.tm_isdst = -1;
+    const std::time_t time = std::mktime(&local_time);
+    if (time == static_cast<std::time_t>(-1)) {
+        return std::string(day_key);
+    }
+    char buffer[64]{};
+    std::strftime(buffer, sizeof(buffer), "%A, %B %d, %Y", &local_time);
     return buffer;
 }
 
@@ -1137,6 +1459,15 @@ bool ImageViewerServer::handle_client(int client_fd) {
     const auto query_fields = query_pos == std::string::npos
                                   ? std::unordered_map<std::string, std::string>{}
                                   : parse_urlencoded_form(std::string_view(request.path).substr(query_pos + 1));
+    std::optional<std::string> requested_day;
+    if (const auto day_it = query_fields.find("day"); day_it != query_fields.end() && !day_it->second.empty()) {
+        int year = 0;
+        int month = 0;
+        int day = 0;
+        if (parse_date_key(day_it->second, year, month, day)) {
+            requested_day = day_it->second;
+        }
+    }
 
     if (request.method == "POST" && !same_origin_request(request)) {
         return send_text(client_fd, 403, "Forbidden", "application/json", json_error_body("Cross-origin request rejected."));
@@ -2518,6 +2849,23 @@ bool ImageViewerServer::handle_client(int client_fd) {
         return send_text(client_fd, 404, "Not Found", "text/html; charset=utf-8", body);
     }
 
+    if (route->thumb) {
+        const auto image = route->filename ? image_by_name(route->source, *route->filename)
+                                           : latest_image(route->source);
+        if (!image) {
+            return send_text(client_fd, 404, "Not Found", "text/html; charset=utf-8",
+                             make_error_page(404, "Not Found", "No image is available yet"));
+        }
+        const auto cache_dir = settings_path_.parent_path() / "temp" / "thumbnails";
+        const auto cache_key = source_key(route->source) + "-" + image->filename;
+        const auto thumbnail = ensure_thumbnail(cache_dir, cache_key, image->path);
+        std::string file_error;
+        if (thumbnail) {
+            return send_file(client_fd, *thumbnail, "image/png", file_error);
+        }
+        return send_file(client_fd, image->path, content_type_for_path(image->path), file_error);
+    }
+
     if (route->raw || route->download) {
         const auto image = route->filename ? image_by_name(route->source, *route->filename)
                                            : latest_image(route->source);
@@ -2544,7 +2892,8 @@ bool ImageViewerServer::handle_client(int client_fd) {
         if (!image) {
             const auto body = build_page(route->source,
                                          std::nullopt,
-                                         message_box("Delete failed", "No matching image was found.", false));
+                                         message_box("Delete failed", "No matching image was found.", false),
+                                         requested_day);
             return send_text(client_fd, 404, "Not Found", "text/html; charset=utf-8", body);
         }
 
@@ -2555,7 +2904,8 @@ bool ImageViewerServer::handle_client(int client_fd) {
                                          std::nullopt,
                                          message_box("Delete failed",
                                                      remove_error ? remove_error.message() : "The file could not be deleted.",
-                                                     false));
+                                                     false),
+                                         requested_day);
             return send_text(client_fd, 500, "Internal Server Error", "text/html; charset=utf-8", body);
         }
 
@@ -2565,19 +2915,20 @@ bool ImageViewerServer::handle_client(int client_fd) {
                                      std::nullopt,
                                      message_box("Image deleted",
                                                  "The image was removed from storage.",
-                                                 true));
+                                                 true),
+                                     requested_day);
         return send_text(client_fd, 200, "OK", "text/html; charset=utf-8", body);
     }
 
     std::optional<std::string> selected_filename = route->filename;
-    if (!selected_filename) {
+    if (!selected_filename && !requested_day) {
         const auto current = current_image_from_state();
         if (current && current->source == route->source) {
             selected_filename = current->image.filename;
         }
     }
 
-    const auto body = build_page(route->source, selected_filename);
+    const auto body = build_page(route->source, selected_filename, std::nullopt, requested_day);
     return send_text(client_fd, 200, "OK", "text/html; charset=utf-8", body);
 }
 
@@ -2754,28 +3105,35 @@ std::optional<ImageViewerServer::Route> ImageViewerServer::parse_route(std::stri
                                 bool raw,
                                 bool download,
                                 bool delete_request,
+                                bool thumb,
                                 std::optional<std::string> filename = std::nullopt) {
-        return Route{source, raw, download, delete_request, std::move(filename)};
+        return Route{source, raw, download, delete_request, thumb, std::move(filename)};
     };
 
     const auto match_prefix = [&](std::string_view prefix, Source source) -> std::optional<Route> {
         if (path == prefix) {
-            return make_route(source, false, false, false);
+            return make_route(source, false, false, false, false);
         }
         if (path == std::string(prefix) + "/raw") {
-            return make_route(source, true, false, false);
+            return make_route(source, true, false, false, false);
         }
         if (path.rfind(std::string(prefix) + "/raw/", 0) == 0) {
-            return make_route(source, true, false, false, std::string(path.substr(prefix.size() + 5)));
+            return make_route(source, true, false, false, false, std::string(path.substr(prefix.size() + 5)));
+        }
+        if (path == std::string(prefix) + "/thumb") {
+            return make_route(source, false, false, false, true);
+        }
+        if (path.rfind(std::string(prefix) + "/thumb/", 0) == 0) {
+            return make_route(source, false, false, false, true, std::string(path.substr(prefix.size() + 7)));
         }
         if (path.rfind(std::string(prefix) + "/download/", 0) == 0) {
-            return make_route(source, false, true, false, std::string(path.substr(prefix.size() + 10)));
+            return make_route(source, false, true, false, false, std::string(path.substr(prefix.size() + 10)));
         }
         if (path.rfind(std::string(prefix) + "/delete/", 0) == 0) {
-            return make_route(source, false, false, true, std::string(path.substr(prefix.size() + 8)));
+            return make_route(source, false, false, true, false, std::string(path.substr(prefix.size() + 8)));
         }
         if (path.rfind(std::string(prefix) + "/", 0) == 0) {
-            return make_route(source, false, false, false, std::string(path.substr(prefix.size() + 1)));
+            return make_route(source, false, false, false, false, std::string(path.substr(prefix.size() + 1)));
         }
         return std::nullopt;
     };
@@ -4989,15 +5347,79 @@ setInterval(loadState, 5000);
 
 std::string ImageViewerServer::build_page(Source source,
                                            std::optional<std::string> selected_filename,
-                                           std::optional<std::string> message) const {
+                                           std::optional<std::string> message,
+                                           std::optional<std::string> selected_day) const {
     const auto title = source_label(source);
     const auto images = list_images(source);
+
+    std::vector<std::string> day_order;
+    std::unordered_map<std::string, std::vector<const ImageInfo*>> day_images;
+    for (const auto& image : images) {
+        const auto day = format_day_label(image.modified_at);
+        if (day_images.find(day) == day_images.end()) {
+            day_order.push_back(day);
+        }
+        day_images[day].push_back(&image);
+    }
+
+    struct DayGroup {
+        std::string key;
+        std::vector<const ImageInfo*> images;
+    };
+    struct MonthGroup {
+        std::string key;
+        std::string label;
+        std::vector<DayGroup> days;
+        std::size_t image_count{0};
+    };
+    std::vector<MonthGroup> months;
+    std::unordered_map<std::string, std::size_t> month_lookup;
+    for (const auto& day : day_order) {
+        const auto month_key = day.substr(0, std::min<std::size_t>(7, day.size()));
+        auto month_it = month_lookup.find(month_key);
+        if (month_it == month_lookup.end()) {
+            MonthGroup month;
+            month.key = month_key;
+            month.label = format_month_label(day);
+            months.push_back(std::move(month));
+            month_it = month_lookup.emplace(month_key, months.size() - 1).first;
+        }
+        auto& month = months[month_it->second];
+        DayGroup group;
+        group.key = day;
+        group.images = day_images[day];
+        month.image_count += group.images.size();
+        month.days.push_back(std::move(group));
+    }
+
+    bool day_view = false;
+    std::vector<const ImageInfo*> day_entries;
+    if (selected_day) {
+        int year = 0;
+        int month = 0;
+        int day = 0;
+        if (parse_date_key(*selected_day, year, month, day)) {
+            day_view = true;
+            const auto iterator = day_images.find(*selected_day);
+            if (iterator != day_images.end()) {
+                day_entries = iterator->second;
+            }
+        }
+    }
+
     std::optional<ImageInfo> selected_image;
     if (selected_filename) {
         selected_image = image_by_name(source, *selected_filename);
     }
-    if (!selected_image && !images.empty()) {
-        selected_image = images.front();
+    if (!selected_image) {
+        if (day_view) {
+            if (!day_entries.empty()) {
+                selected_image = *day_entries.front();
+            }
+        }
+        else if (!images.empty()) {
+            selected_image = images.front();
+        }
     }
 
     const std::string gallery_base = source == Source::Camera ? "/camera"
@@ -5006,19 +5428,14 @@ std::string ImageViewerServer::build_page(Source source,
     const std::string raw_base = source == Source::Camera ? "/camera/raw"
                                 : source == Source::Generated ? "/generated/raw"
                                                               : "/uploads/raw";
+    const std::string thumb_base = gallery_base + "/thumb";
     const auto cache_buster = std::to_string(
         std::chrono::duration_cast<std::chrono::milliseconds>(
             std::chrono::system_clock::now().time_since_epoch()).count());
 
-    std::vector<std::string> day_order;
-    std::unordered_map<std::string, std::vector<const ImageInfo*>> grouped;
-    for (const auto& image : images) {
-        const auto day = format_day_label(image.modified_at);
-        if (grouped.find(day) == grouped.end()) {
-            day_order.push_back(day);
-        }
-        grouped[day].push_back(&image);
-    }
+    const std::string open_month_key = day_view
+                                           ? selected_day->substr(0, std::min<std::size_t>(7, selected_day->size()))
+                                           : (months.empty() ? std::string() : months.front().key);
 
     std::ostringstream html;
     html << "<!doctype html><html><head><meta charset=\"utf-8\">"
@@ -5038,6 +5455,7 @@ std::string ImageViewerServer::build_page(Source source,
          << ".thumb-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:10px;}"
          << ".thumb{display:grid;gap:8px;background:#101010;border:1px solid #333;border-radius:10px;padding:10px;color:#eee;}"
          << ".thumb:hover{border-color:#5a8cff;}"
+         << ".thumb-image{display:block;}"
          << ".thumb img{display:block;width:100%;height:140px;object-fit:cover;background:#000;border-radius:8px;}"
          << ".thumb-meta{font-size:0.88rem;color:#ddd;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}"
          << ".thumb-sub{font-size:0.8rem;color:#aaa;}"
@@ -5046,20 +5464,35 @@ std::string ImageViewerServer::build_page(Source source,
          << ".thumb-actions a,.thumb-actions button{padding:8px 10px;border-radius:8px;border:none;font:inherit;text-decoration:none;cursor:pointer;}"
          << ".thumb-actions a{background:#2a2a2a;color:#fff;display:inline-block;}"
          << ".thumb-actions button{background:#cc4b4b;color:#fff;}"
-         << ".day-group{border:1px solid #2a2a2a;border-radius:10px;padding:10px;background:#141414;}"
+         << ".month-nav{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:12px;}"
+         << ".month-nav select{width:auto;min-width:220px;max-width:100%;background:#0d0d0d;color:#eee;border:1px solid #444;border-radius:8px;padding:8px 10px;font:inherit;}"
+         << ".month-group{border:1px solid #2a2a2a;border-radius:10px;padding:10px;background:#141414;}"
+         << ".month-group + .month-group{margin-top:10px;}"
+         << ".month-group summary{cursor:pointer;list-style:none;}"
+         << ".month-group summary::-webkit-details-marker{display:none;}"
+         << ".month-group summary::marker{display:none;content:'';}"
+         << ".month-summary{display:flex;justify-content:space-between;align-items:baseline;gap:10px;font-weight:700;}"
+         << ".day-list{display:grid;gap:8px;margin-top:10px;}"
+         << ".day-row{display:flex;align-items:center;gap:12px;background:#101010;border:1px solid #2a2a2a;border-radius:8px;padding:8px;color:#eee;text-decoration:none;}"
+         << ".day-row:hover{border-color:#5a8cff;background:#121822;}"
+         << ".day-cover{width:72px;height:56px;object-fit:cover;border-radius:6px;background:#000;flex:0 0 auto;}"
+         << ".day-main{display:grid;gap:4px;min-width:0;flex:1;}"
+         << ".day-arrow{font-size:1.5rem;line-height:1;color:#9fd3ff;}"
+         << ".day-view-head{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;margin-bottom:12px;}"
+         << ".day-view-title{display:flex;flex-wrap:wrap;gap:8px;align-items:baseline;}"
+         << ".day-nav{display:flex;flex-wrap:wrap;gap:8px;align-items:center;}"
+         << ".actions{display:flex;flex-wrap:wrap;gap:8px;}"
+         << ".actions a,.section-title a{color:#fff;text-decoration:none;background:#2a2a2a;border-radius:8px;padding:8px 12px;}"
          << ".section-title{display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin-bottom:10px;}"
          << ".small{color:#bbb;font-size:0.92rem;}"
-         << ".day-group + .day-group{margin-top:10px;}"
-         << ".day-group summary{cursor:pointer;font-weight:700;list-style:none;}"
-         << ".day-group summary::-webkit-details-marker{display:none;}"
-         << ".actions{display:flex;flex-wrap:wrap;gap:8px;}"
-         << ".actions a{color:#fff;text-decoration:none;background:#2a2a2a;border-radius:8px;padding:8px 12px;}"
          << ".notice{padding:16px;}"
          << "code{background:#222;padding:2px 6px;border-radius:4px;}"
          << "</style></head><body>"
          << "<header><div><strong>" << escape_html(title) << " Gallery</strong>"
          << "<div class=\"meta\">"
-         << "<span>" << images.size() << " image" << (images.size() == 1 ? "" : "s") << "</span>";
+         << "<span>" << images.size() << " image" << (images.size() == 1 ? "" : "s") << "</span>"
+         << "<span>" << day_order.size() << " day" << (day_order.size() == 1 ? "" : "s") << "</span>"
+         << "<span>" << months.size() << " month" << (months.size() == 1 ? "" : "s") << "</span>";
     if (selected_image) {
         html << "<span>Selected: " << escape_html(selected_image->filename) << "</span>";
         if (selected_image->width > 0 && selected_image->height > 0) {
@@ -5084,63 +5517,130 @@ std::string ImageViewerServer::build_page(Source source,
     if (selected_image) {
         const auto selected_raw = raw_base + "/" + selected_image->filename;
         html << "<section class=\"card preview\">"
-             << "<div class=\"section-title\"><strong>Selected image</strong><span class=\"small\">Click any thumbnail to switch</span></div>"
+             << "<div class=\"section-title\"><strong>" << (day_view ? "Selected image" : "Latest image") << "</strong>"
+             << "<span class=\"small\">" << escape_html(source_label(source)) << " • "
+             << escape_html(format_date_time_label(selected_image->modified_at)) << "</span></div>"
              << "<img src=\"" << selected_raw << "?t=" << cache_buster << "\" alt=\"Selected image\">"
              << "<div class=\"meta\">"
              << "<span>File: " << escape_html(selected_image->filename) << "</span>"
+             << "<span>Date: " << escape_html(format_date_time_label(selected_image->modified_at)) << "</span>"
              << "<span>Size: " << escape_html(format_bytes(selected_image->size_bytes)) << "</span>";
         if (selected_image->width > 0 && selected_image->height > 0) {
             html << "<span>Dimensions: " << selected_image->width << " × " << selected_image->height << "</span>";
         }
         html << "</div>"
              << "<div class=\"actions\">"
-             << "<a href=\"" << selected_raw << "\">Open raw</a>"
-             << "<a href=\"" << gallery_base << "\">Back to newest</a>"
-             << "</div></section>";
-    } else {
-        html << "<section class=\"card notice\">No images were found in <code>" << escape_html(source_dir(source).string())
+             << "<a href=\"" << raw_base << "/" << selected_image->filename << "\" target=\"_blank\" rel=\"noopener\">Open raw</a>"
+             << "<a href=\"" << gallery_base << "\">All dates</a>";
+        if (selected_filename) {
+            html << "<a href=\"/settings?source="
+                 << url_encode(source == Source::Camera ? "camera"
+                              : source == Source::Generated ? "generated"
+                                                            : "uploads")
+                 << "&file=" << url_encode(selected_image->filename) << "\">Select for editing</a>";
+        }
+        html << "</div></section>";
+    }
+    else if (images.empty()) {
+        html << "<section class=\"card notice\">No images were found in <code>"
+             << escape_html(source_dir(source).string())
              << "</code>.</section>";
     }
 
-    html << "<section class=\"card\">"
-         << "<div class=\"section-title\"><strong>By day</strong><span class=\"small\">Most recent first</span></div>";
+    if (day_view) {
+        html << "<section class=\"card\"><div class=\"day-view-head\">"
+             << "<div class=\"day-view-title\"><strong>" << escape_html(format_day_long_label(*selected_day)) << "</strong>"
+             << "<span class=\"small\">" << day_entries.size() << " image" << (day_entries.size() == 1 ? "" : "s") << "</span></div>"
+             << "<div class=\"day-nav\"><a href=\"" << gallery_base << "\">← All dates</a>";
+        const auto position = std::find(day_order.begin(), day_order.end(), *selected_day);
+        if (position != day_order.end()) {
+            const auto index = static_cast<std::size_t>(std::distance(day_order.begin(), position));
+            if (index > 0) {
+                html << "<a href=\"" << gallery_base << "?day=" << day_order[index - 1] << "\">← Newer</a>";
+            }
+            if (index + 1 < day_order.size()) {
+                html << "<a href=\"" << gallery_base << "?day=" << day_order[index + 1] << "\">Older →</a>";
+            }
+        }
+        html << "</div></div>";
 
-    if (images.empty()) {
-        html << "<div class=\"small\">There are no images in this gallery yet.</div>";
-    } else {
-        for (const auto& day : day_order) {
-            const auto& entries = grouped[day];
-            html << "<details class=\"day-group\" open>"
-                 << "<summary>" << escape_html(day) << " <span class=\"small\">(" << entries.size() << ")</span></summary>"
-                 << "<div class=\"thumb-grid\">";
-            for (const auto* entry : entries) {
-                const std::string select_link = std::string("/settings?source=") +
-                                                url_encode(source == Source::Camera ? "camera"
-                                                           : source == Source::Generated ? "generated"
-                                                                                         : "uploads") +
+        if (day_entries.empty()) {
+            html << "<div class=\"small\">No images were found on this date. "
+                 << "<a href=\"" << gallery_base << "\">Return to all dates</a>.</div>";
+        }
+        else {
+            const auto source_key_value = std::string(source == Source::Camera ? "camera"
+                                                                              : source == Source::Generated ? "generated"
+                                                                                                            : "uploads");
+            html << "<div class=\"thumb-grid\">";
+            for (const auto* entry : day_entries) {
+                const std::string select_link = std::string("/settings?source=") + url_encode(source_key_value) +
                                                 "&file=" + url_encode(entry->filename);
                 const std::string download_link = gallery_base + "/download/" + entry->filename;
-                const std::string delete_link = gallery_base + "/delete/" + entry->filename;
-                const std::string thumb_raw = raw_base + "/" + entry->filename;
+                const std::string delete_link = gallery_base + "/delete/" + entry->filename +
+                                                "?day=" + url_encode(*selected_day);
+                const std::string raw_link = raw_base + "/" + entry->filename;
+                const std::string thumb_link = thumb_base + "/" + entry->filename;
                 html << "<div class=\"thumb\">"
-                     << "<img loading=\"lazy\" src=\"" << thumb_raw << "?t=" << cache_buster << "\" alt=\"" << escape_html(entry->filename) << "\">"
+                     << "<a class=\"thumb-image\" href=\"" << raw_link << "\" target=\"_blank\" rel=\"noopener\">"
+                     << "<img loading=\"lazy\" src=\"" << thumb_link << "?t=" << cache_buster
+                     << "\" alt=\"" << escape_html(entry->filename) << "\"></a>"
                      << "<span class=\"thumb-meta\">" << escape_html(entry->filename) << "</span>"
-                     << "<span class=\"thumb-sub\">" << escape_html(format_time_label(entry->modified_at)) << " • "
+                     << "<span class=\"thumb-sub\">" << escape_html(format_date_time_label(entry->modified_at)) << " • "
                      << escape_html(format_bytes(entry->size_bytes)) << "</span>"
                      << "<div class=\"thumb-actions\">"
                      << "<a href=\"" << select_link << "\">Select for editing</a>"
+                     << "<a href=\"" << raw_link << "\" target=\"_blank\" rel=\"noopener\">Open raw</a>"
                      << "<a href=\"" << download_link << "\">Download</a>"
                      << "<form method=\"post\" action=\"" << delete_link << "\" onsubmit=\"return confirm('Delete this image?');\">"
                      << "<button type=\"submit\">Delete</button>"
                      << "</form>"
                      << "</div></div>";
             }
+            html << "</div>";
+        }
+        html << "</section>";
+    }
+    else if (!images.empty()) {
+        html << "<section class=\"card\"><div class=\"section-title\"><strong>Browse by month</strong>"
+             << "<span class=\"small\">" << day_order.size() << " day" << (day_order.size() == 1 ? "" : "s")
+             << " • " << images.size() << " image" << (images.size() == 1 ? "" : "s") << "</span></div>";
+        html << "<div class=\"month-nav\"><label for=\"month-jump\" class=\"small\">Jump to month</label>"
+             << "<select id=\"month-jump\"><option value=\"\">Choose a month…</option>";
+        for (const auto& month : months) {
+            html << "<option value=\"month-" << month.key << "\">" << escape_html(month.label)
+                 << " (" << month.image_count << ")</option>";
+        }
+        html << "</select><a href=\"" << gallery_base << "\">Newest</a></div>";
+
+        for (const auto& month : months) {
+            html << "<details class=\"month-group\" id=\"month-" << month.key << "\""
+                 << (month.key == open_month_key ? " open" : "") << ">"
+                 << "<summary><span class=\"month-summary\"><span>" << escape_html(month.label) << "</span>"
+                 << "<span class=\"small\">" << month.image_count << " image" << (month.image_count == 1 ? "" : "s")
+                 << " • " << month.days.size() << " day" << (month.days.size() == 1 ? "" : "s") << "</span></span></summary>"
+                 << "<div class=\"day-list\">";
+            for (const auto& day : month.days) {
+                const auto* cover = day.images.front();
+                const auto thumb_link = thumb_base + "/" + cover->filename;
+                html << "<a class=\"day-row\" href=\"" << gallery_base << "?day=" << day.key << "\">"
+                     << "<img class=\"day-cover\" loading=\"lazy\" src=\"" << thumb_link << "?t=" << cache_buster
+                     << "\" alt=\"\">"
+                     << "<span class=\"day-main\"><strong>" << escape_html(format_day_long_label(day.key)) << "</strong>"
+                     << "<span class=\"small\">" << day.images.size() << " image" << (day.images.size() == 1 ? "" : "s")
+                     << " • latest " << escape_html(format_time_label(cover->modified_at)) << "</span></span>"
+                     << "<span class=\"day-arrow\">›</span></a>";
+            }
             html << "</div></details>";
         }
+        html << "<script>"
+             << "(function(){const select=document.getElementById('month-jump');if(!select)return;"
+             << "select.addEventListener('change',function(){const target=document.getElementById(select.value);"
+             << "if(!target)return;target.open=true;target.scrollIntoView({behavior:'smooth',block:'start'});});})();"
+             << "</script></section>";
     }
 
-    html << "</section>"
-         << "<script>"
+    html << "<script>"
          << "(function(){let lastStamp=null;async function refresh(){try{const response=await fetch('/api/state',{cache:'no-store'});if(!response.ok){return;}const state=await response.json();const stamp=state.updated_at_ms||0;if(lastStamp===null){lastStamp=stamp;return;}if(stamp!==lastStamp){window.location.reload();}}catch(error){}}refresh();setInterval(refresh,2500);})();"
          << "</script></div></body></html>";
     return html.str();

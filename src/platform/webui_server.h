@@ -82,6 +82,7 @@ private:
         bool raw{false};
         bool download{false};
         bool delete_request{false};
+        bool thumb{false};
         std::optional<std::string> filename;
     };
 
@@ -148,7 +149,8 @@ private:
                                     std::optional<std::string> message) const;
     std::string build_page(Source source,
                            std::optional<std::string> selected_filename,
-                           std::optional<std::string> message = std::nullopt) const;
+                           std::optional<std::string> message = std::nullopt,
+                           std::optional<std::string> selected_day = std::nullopt) const;
     std::string build_listings_state_json() const;
     std::string build_listings_page() const;
     std::string build_chat_state_json() const;

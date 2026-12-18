@@ -214,14 +214,22 @@ There are three gallery pages:
 - Generated gallery
 - Uploads gallery
 
-Each gallery is grouped by **day** so the page stays readable.
+Each gallery shows the latest/selected image with its date at the top, then a compact **month → day** browser:
+
+- months are collapsible and the newest month is open by default
+- a **Jump to month** dropdown gives quick access to older months
+- each month lists day rows with a cover thumbnail, image count, and latest time
+- clicking a day opens the day view with only that date’s image thumbnails
+- day view includes **All dates**, **Newer**, and **Older** navigation
+- thumbnails are cached resized PNGs served from `/thumb/` instead of full-resolution files
 
 Each image card includes:
 
-- a thumbnail
+- a cached thumbnail that opens the raw image
 - the file name
-- the time it was saved
+- the date and time it was saved
 - **Select for editing**
+- **Open raw**
 - **Download**
 - **Delete**
 
