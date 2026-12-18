@@ -1,0 +1,78 @@
+/*
+ * SPDX-FileCopyrightText: 2026 M5Stack Technology CO LTD
+ *
+ * SPDX-License-Identifier: MIT
+ */
+
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <filesystem>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace platform::chat {
+
+struct Personality {
+    std::string id;
+    std::string name;
+    std::string prompt;
+};
+
+struct Message {
+    std::string role;
+    std::string content;
+    std::string created_at;
+};
+
+struct Session {
+    std::string id;
+    std::string title;
+    std::string created_at;
+    std::string updated_at;
+    std::vector<Message> messages;
+};
+
+struct SessionSummary {
+    std::string id;
+    std::string title;
+    std::string created_at;
+    std::string updated_at;
+    std::size_t message_count{0};
+};
+
+struct State {
+    std::string selected_personality_id;
+    std::string selected_session_id;
+};
+
+inline constexpr std::size_t kMaxSessions = 10;
+inline constexpr std::uintmax_t kMaxHistoryBytes = 1024ull * 1024ull * 1024ull;
+
+std::filesystem::path root_from_settings_path(const std::filesystem::path& settings_path);
+std::filesystem::path sessions_dir(const std::filesystem::path& root);
+bool ensure_directories(const std::filesystem::path& root, std::string& error);
+
+std::vector<Personality> load_personalities(const std::filesystem::path& root, std::string& error);
+bool save_personalities(const std::filesystem::path& root,
+                        const std::vector<Personality>& personalities,
+                        std::string& error);
+
+State load_state(const std::filesystem::path& root, std::string& error);
+bool save_state(const std::filesystem::path& root, const State& state, std::string& error);
+
+std::string make_session_id();
+std::string make_message_timestamp();
+std::string make_session_title(std::string_view text);
+
+std::vector<SessionSummary> list_sessions(const std::filesystem::path& root, std::string& error);
+std::optional<Session> load_session(const std::filesystem::path& root,
+                                    std::string_view id,
+                                    std::string& error);
+bool save_session(const std::filesystem::path& root, const Session& session, std::string& error);
+bool delete_session(const std::filesystem::path& root, std::string_view id, std::string& error);
+
+} // namespace platform::chat

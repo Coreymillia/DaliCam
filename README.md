@@ -1,6 +1,6 @@
 # DaliCam
 
-DaliCam is a CardputerZero image and video workflow app for capturing photos, uploading test images, browsing galleries, and generating new images with Gemini, OpenAI, and Meta models. It also includes a browser-based **Online Listings** workspace that turns an item photo into a copy-ready store listing, and a **Video Editor / Video Gallery** powered by Meta Muse Video 2 or Gemini Omni 1.2 Flash using the provider selected in DaliCam settings.
+DaliCam is a CardputerZero image, video, and text workflow app for capturing photos, uploading test images, browsing galleries, generating new images with Gemini, OpenAI, and Meta models, and chatting with a text-only **Chatbot** on the device or in the WebUI. It also includes a browser-based **Online Listings** workspace that turns an item photo into a copy-ready store listing, and a **Video Editor / Video Gallery** powered by Meta Muse Video 2 or Gemini Omni 1.2 Flash using the provider selected in DaliCam settings.
 
 It is designed to run **stand-alone on the device first**, with a WebUI companion on port `8080` for settings, gallery browsing, uploads, remote capture, and Online Listings.
 
@@ -22,7 +22,9 @@ DaliCam currently provides:
 - compact camera-first device layout with a letterboxed preview and clean preview cancellation
 - auto-hiding gallery overlays that stay out of the way while browsing
 - compact scrollable settings with provider-aware API key and model controls
-- QR code overlay in device settings for the eBay store and YouTube channel
+- text-only **Chatbot** with provider-aware chat models, curated personalities, custom personality editing, and saved conversations
+- 5-button device toolbar that toggles between Image Bot and Chat Bot
+- QR code overlay in device settings for the eBay store, YouTube channel, and GitHub repository
 - idle screensaver with selectable timeout, an AI gallery slideshow, and procedural Scope, Rain, Orbit, Pulse, and CRT animations
 - local camera FX filters (Solarize, Neon Edge, Thermal, Comic, Game Boy, VHS, Glitch, Noir, Bloom) that work offline and can feed filtered captures into AI generation
 - in-process JPEG/PNG preview rendering with thumbnail caching for faster gallery, preview, and screensaver updates
@@ -68,7 +70,7 @@ The main screen is the primary workflow screen.
 
 It includes:
 
-- a compact top toolbar over the preview with **AI**, **Photos**, **Settings**, and **Capture** buttons
+- a compact top toolbar over the preview with **AI**, **Photos**, **Settings**, **Capture**, and **Chat** buttons
 - an aspect-preserving, letterboxed preview that fills the main content area
 - a slim prompt strip along the bottom for optional generation instructions
 - a compact header showing the app name, current model, preset, and status
@@ -151,12 +153,14 @@ The settings screen uses a compact scrollable row layout:
 - **Provider** — Gemini, OpenAI, or Meta
 - **API key** — for the selected provider
 - **Model** — for the selected provider
+- **Chat model** — text model used by the Chatbot for the selected provider
 - **Personality** — image generation preset
+- **Chat persona** — conversational personality used by the Chatbot
 - **Screensaver** — Off, AI, Camera, Mixed, Scope, Rain, Orbit, Pulse, or CRT
 - **Timeout** — 30 seconds through 3 minutes in 30-second steps
-- **QR Codes** — opens a full-screen overlay with QR codes for the eBay store and YouTube channel
+- **QR Codes** — opens a full-screen overlay with QR codes for the eBay store, YouTube channel, and GitHub repository
 
-Up/Down moves between rows, Left/Right changes values, typing edits the active API key, Enter saves, and Esc returns. Select **QR Codes** and press Enter/Right (or click it) to open the QR overlay; press Esc/Back or click the backdrop to close it.
+Up/Down moves between rows, Left/Right changes values, typing edits the active API key, Enter saves, and Esc returns. Select **QR Codes** and press Enter/Right (or click it) to open the QR overlay; press Esc/Back or click the backdrop to close it. Use **Chat** on the main toolbar to toggle into the on-device Chatbot screen; the Chatbot screen has an **Image** button (or Esc) to return to the image workflow.
 
 ### Screensaver
 
@@ -180,6 +184,7 @@ The WebUI home page contains:
 - Remote capture button
 - upload area
 - latest image preview
+- **Chatbot** button for the text chatbot workspace
 - **Online Listings** button for the separate listing workspace
 
 ### WebUI prompt box
@@ -272,6 +277,27 @@ Video jobs are asynchronous. DaliCam stores each job in `videos/jobs.ini`, polls
 
 Saved clips appear in the **Video Gallery** page linked from the DaliCam home page (`/video-gallery`) and inside the Video Editor page. Videos can be played directly in the browser, downloaded, or deleted.
 
+### Chatbot
+
+The **Chatbot** is a text-only chat workspace available from the single **Chatbot** button on the DaliCam Home page (`/chatbot`) and from the **Chat** button on the device main toolbar. It uses the **Provider**, API key, and chat model selected in DaliCam settings.
+
+Chat models:
+
+- **Gemini** — `gemini-3.5-flash-lite` (default), `gemini-4-hydrogen`
+- **OpenAI** — `gpt-6-luna` (default), `gpt-5.6-luna`
+- **Meta** — `muse-spark-1.3` (default), `muse-ember-1.1`
+
+Chatbot features:
+
+- text conversations with multi-turn history sent to the selected provider
+- 10 curated personalities: Neutral, Friendly, Tutor, Detective, Philosopher, Zen, Mythic Oracle, Roast Bot, Word Game Bot, and Occam's Razor
+- create, edit, delete, and select personalities from the WebUI
+- select the active chat personality from the device Settings screen
+- start a new conversation, restore a previous conversation, continue a saved conversation, or delete a saved conversation
+- one shared conversation history between the device and WebUI
+
+**Chat history limits:** DaliCam keeps up to **10 saved chat sessions** and a maximum of **1 GB** of chat history on the device. When either limit is exceeded, the oldest chat history/session is automatically removed so storage stays bounded. This behavior is intentional and documented here rather than shown as an in-app warning.
+
 ### Remote capture
 
 The WebUI includes a **Remote capture** button so you can take a photo without holding the device.
@@ -310,6 +336,28 @@ Meta Online Listings requests automatically use `muse-spark-1.3` for image under
 - `gemini-omni-1.2-flash` — Gemini Omni 1.2 Flash (requires Gemini API key)
 
 OpenAI video generation is not available yet.
+
+### Supported chat models
+
+- `gemini-3.5-flash-lite` — Gemini 3.5 Flash Lite (default Gemini chat model)
+- `gemini-4-hydrogen` — Gemini 4 Hydrogen
+- `gpt-6-luna` — OpenAI GPT-6 Luna (default OpenAI chat model)
+- `gpt-5.6-luna` — OpenAI GPT-5.6 Luna
+- `muse-spark-1.3` — Meta Muse Spark 1.3 (default Meta chat model)
+- `muse-ember-1.1` — Meta Muse Ember 1.1
+
+### Included chatbot personalities
+
+- Neutral
+- Friendly
+- Tutor
+- Detective
+- Philosopher
+- Zen
+- Mythic Oracle
+- Roast Bot
+- Word Game Bot
+- Occam's Razor
 
 ### Included personality presets
 
@@ -369,6 +417,9 @@ Typical paths:
 - `~/.local/share/DaliCam/listings/uploads/` — Online Listings item images
 - `~/.local/share/DaliCam/listings/personalities.ini` — saved listing personalities
 - `~/.local/share/DaliCam/listings/state.ini` — active listing image, custom instructions, and last draft
+- `~/.local/share/DaliCam/chat/personalities.ini` — saved Chatbot personalities
+- `~/.local/share/DaliCam/chat/state.ini` — selected Chatbot personality and active conversation
+- `~/.local/share/DaliCam/chat/sessions/` — saved Chatbot conversations (10 sessions / 1 GB cap; oldest history auto-pruned)
 
 ## Installation
 
@@ -427,7 +478,7 @@ These are the next ideas being considered for later work:
 - bulk select in the WebUI
 - better photo management tools
 - preview refresh interval control DONE. Does not work. PREVIEW needs work.
-- Chatbot using groq, deepseek, gemini and openai
+- Streaming Chatbot replies and additional chat providers
 - more listing personality templates for different store styles
 - camera and mixed screensaver rendering
 - Probably other things, maybe nothing. IF you see this then thanks. 
@@ -441,5 +492,6 @@ These are the next ideas being considered for later work:
 - The WebUI is meant for testing, administration, and image management while still keeping the device usable on its own.
 - Online Listings is browser-only; it uses the uploaded item image and the AI provider selected in DaliCam settings (Meta uses `muse-spark-1.3` for listing text).
 - Video generation is WebUI-only and uses the provider selected in DaliCam settings: Meta `muse-video-2.0` or Gemini `gemini-omni-1.2-flash`; it does not add controls to the device UI. OpenAI video generation is not available yet.
+- Chatbot is available on both the device and WebUI. It uses the provider, API key, and chat model selected in DaliCam settings, shares bounded conversation history, and automatically prunes the oldest chat history after 10 saved sessions or 1 GB of stored chat data.
 - The repository is MIT licensed.
 - "Good artists copy; great artists steal”

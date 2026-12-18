@@ -139,6 +139,8 @@ private:
                            std::optional<std::string> message = std::nullopt) const;
     std::string build_listings_state_json() const;
     std::string build_listings_page() const;
+    std::string build_chat_state_json() const;
+    std::string build_chatbot_page() const;
     std::string build_videos_state_json() const;
     std::string build_videos_page() const;
     std::string build_video_gallery_page(std::optional<std::string> message = std::nullopt) const;
@@ -149,6 +151,7 @@ private:
     std::filesystem::path settings_path_;
     std::filesystem::path state_path_;
     std::filesystem::path listings_dir_;
+    std::filesystem::path chat_dir_;
     std::filesystem::path videos_dir_;
     uint16_t port_;
     int listen_fd_{-1};

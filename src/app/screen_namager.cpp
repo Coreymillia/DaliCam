@@ -8,6 +8,7 @@
 
 #include "apple_screen.h"
 #include "butter_screen.h"
+#include "chat_screen.h"
 
 namespace app {
 namespace {
@@ -68,6 +69,12 @@ void ScreenManager::show_butter_screen() {
     has_loaded_page_ = true;
 }
 
+void ScreenManager::show_chat_screen() {
+    load_screen(std::make_unique<screen::ChatScreen>(view_model_, assets_, settings_, paths_));
+    loaded_page_ = model::AppPage::Chat;
+    has_loaded_page_ = true;
+}
+
 void ScreenManager::request_page(model::AppPage page) {
     requested_page_ = page;
 
@@ -87,6 +94,10 @@ void ScreenManager::flush_requested_page() {
 
     if (requested_page_ == model::AppPage::Butter) {
         show_butter_screen();
+        return;
+    }
+    if (requested_page_ == model::AppPage::Chat) {
+        show_chat_screen();
         return;
     }
 

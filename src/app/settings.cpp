@@ -232,6 +232,24 @@ bool Settings::is_supported_meta_model(std::string_view model) {
     });
 }
 
+bool Settings::is_supported_gemini_chat_model(std::string_view model) {
+    return std::any_of(kGeminiChatModelOptions.begin(), kGeminiChatModelOptions.end(), [&](const auto& option) {
+        return option.id == model;
+    });
+}
+
+bool Settings::is_supported_openai_chat_model(std::string_view model) {
+    return std::any_of(kOpenAIChatModelOptions.begin(), kOpenAIChatModelOptions.end(), [&](const auto& option) {
+        return option.id == model;
+    });
+}
+
+bool Settings::is_supported_meta_chat_model(std::string_view model) {
+    return std::any_of(kMetaChatModelOptions.begin(), kMetaChatModelOptions.end(), [&](const auto& option) {
+        return option.id == model;
+    });
+}
+
 bool Settings::is_custom_personality(std::string_view personality) {
     return lowercase(trim(std::string(personality))) == "custom";
 }
@@ -283,6 +301,9 @@ bool Settings::load(const std::filesystem::path& path, std::string& error) {
             else if (key == "model") {
                 gemini_model = value;
             }
+            else if (key == "chat_model") {
+                gemini_chat_model = value;
+            }
         }
         else if (section == "openai") {
             if (key == "api_key") {
@@ -291,6 +312,9 @@ bool Settings::load(const std::filesystem::path& path, std::string& error) {
             else if (key == "model") {
                 openai_model = value;
             }
+            else if (key == "chat_model") {
+                openai_chat_model = value;
+            }
         }
         else if (section == "meta") {
             if (key == "api_key") {
@@ -298,6 +322,9 @@ bool Settings::load(const std::filesystem::path& path, std::string& error) {
             }
             else if (key == "model") {
                 meta_model = value;
+            }
+            else if (key == "chat_model") {
+                meta_chat_model = value;
             }
         }
         else if (section == "generation") {
@@ -367,6 +394,15 @@ bool Settings::load(const std::filesystem::path& path, std::string& error) {
     if (!is_supported_meta_model(meta_model)) {
         meta_model = std::string(kDefaultMetaModel);
     }
+    if (!is_supported_gemini_chat_model(gemini_chat_model)) {
+        gemini_chat_model = std::string(kDefaultGeminiChatModel);
+    }
+    if (!is_supported_openai_chat_model(openai_chat_model)) {
+        openai_chat_model = std::string(kDefaultOpenAIChatModel);
+    }
+    if (!is_supported_meta_chat_model(meta_chat_model)) {
+        meta_chat_model = std::string(kDefaultMetaChatModel);
+    }
 
     generation_provider = normalize_provider(generation_provider);
     default_personality = normalize_personality(default_personality);
@@ -399,6 +435,15 @@ bool Settings::save(const std::filesystem::path& path, std::string& error) const
     const std::string meta_model_to_save = is_supported_meta_model(meta_model)
                                                ? meta_model
                                                : std::string(kDefaultMetaModel);
+    const std::string gemini_chat_model_to_save = is_supported_gemini_chat_model(gemini_chat_model)
+                                                      ? gemini_chat_model
+                                                      : std::string(kDefaultGeminiChatModel);
+    const std::string openai_chat_model_to_save = is_supported_openai_chat_model(openai_chat_model)
+                                                      ? openai_chat_model
+                                                      : std::string(kDefaultOpenAIChatModel);
+    const std::string meta_chat_model_to_save = is_supported_meta_chat_model(meta_chat_model)
+                                                    ? meta_chat_model
+                                                    : std::string(kDefaultMetaChatModel);
 
     std::ofstream output(path, std::ios::trunc);
     if (!output) {
@@ -408,15 +453,18 @@ bool Settings::save(const std::filesystem::path& path, std::string& error) const
 
     output << "[gemini]\n";
     output << "api_key=" << gemini_api_key << '\n';
-    output << "model=" << gemini_model_to_save << "\n\n";
+    output << "model=" << gemini_model_to_save << '\n';
+    output << "chat_model=" << gemini_chat_model_to_save << "\n\n";
 
     output << "[openai]\n";
     output << "api_key=" << openai_api_key << '\n';
-    output << "model=" << openai_model_to_save << "\n\n";
+    output << "model=" << openai_model_to_save << '\n';
+    output << "chat_model=" << openai_chat_model_to_save << "\n\n";
 
     output << "[meta]\n";
     output << "api_key=" << meta_api_key << '\n';
-    output << "model=" << meta_model_to_save << "\n\n";
+    output << "model=" << meta_model_to_save << '\n';
+    output << "chat_model=" << meta_chat_model_to_save << "\n\n";
 
     output << "[generation]\n";
     output << "provider=" << normalize_provider(generation_provider) << '\n';

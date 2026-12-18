@@ -26,6 +26,9 @@ inline constexpr std::string_view kDefaultGeminiModel = "gemini-nano-banana-2.1"
 inline constexpr std::string_view kDefaultOpenAIModel = "gpt-image-2.5-flare";
 inline constexpr std::string_view kDefaultMetaModel = "muse-image-2.0";
 inline constexpr std::string_view kMetaListingModel = "muse-spark-1.3";
+inline constexpr std::string_view kDefaultGeminiChatModel = "gemini-3.5-flash-lite";
+inline constexpr std::string_view kDefaultOpenAIChatModel = "gpt-6-luna";
+inline constexpr std::string_view kDefaultMetaChatModel = "muse-spark-1.3";
 inline constexpr std::string_view kMetaVideoModel = "muse-video-2.0";
 inline constexpr double kMetaVideoPricePerSecond = 0.08;
 inline constexpr std::string_view kGeminiVideoModel = "gemini-omni-1.2-flash";
@@ -53,6 +56,21 @@ inline constexpr std::array<ModelOption, 4> kOpenAIModelOptions = {{
 inline constexpr std::array<ModelOption, 2> kMetaModelOptions = {{
     {"muse-image-2.0", "Muse Image 2"},
     {"muse-image-1.0", "Muse Image 1"},
+}};
+
+inline constexpr std::array<ModelOption, 2> kGeminiChatModelOptions = {{
+    {"gemini-3.5-flash-lite", "3.5 Flash Lite"},
+    {"gemini-4-hydrogen", "4 Hydrogen"},
+}};
+
+inline constexpr std::array<ModelOption, 2> kOpenAIChatModelOptions = {{
+    {"gpt-6-luna", "6 Luna"},
+    {"gpt-5.6-luna", "5.6 Luna"},
+}};
+
+inline constexpr std::array<ModelOption, 2> kMetaChatModelOptions = {{
+    {"muse-spark-1.3", "Muse Spark 1.3"},
+    {"muse-ember-1.1", "Muse Ember 1.1"},
 }};
 
 inline constexpr std::string_view provider_to_string(GenerationProvider provider) {
@@ -99,6 +117,59 @@ inline constexpr const std::array<ModelOption, 4>& supported_openai_models() {
 
 inline constexpr const std::array<ModelOption, 2>& supported_meta_models() {
     return kMetaModelOptions;
+}
+
+inline constexpr const std::array<ModelOption, 2>& supported_gemini_chat_models() {
+    return kGeminiChatModelOptions;
+}
+
+inline constexpr const std::array<ModelOption, 2>& supported_openai_chat_models() {
+    return kOpenAIChatModelOptions;
+}
+
+inline constexpr const std::array<ModelOption, 2>& supported_meta_chat_models() {
+    return kMetaChatModelOptions;
+}
+
+inline constexpr const ModelOption* find_chat_model_option(GenerationProvider provider, std::string_view model) {
+    if (provider == GenerationProvider::OpenAI) {
+        for (const auto& option : kOpenAIChatModelOptions) {
+            if (option.id == model) {
+                return &option;
+            }
+        }
+        return nullptr;
+    }
+    if (provider == GenerationProvider::Meta) {
+        for (const auto& option : kMetaChatModelOptions) {
+            if (option.id == model) {
+                return &option;
+            }
+        }
+        return nullptr;
+    }
+    for (const auto& option : kGeminiChatModelOptions) {
+        if (option.id == model) {
+            return &option;
+        }
+    }
+    return nullptr;
+}
+
+inline constexpr bool is_supported_chat_model(GenerationProvider provider, std::string_view model) {
+    return find_chat_model_option(provider, model) != nullptr;
+}
+
+inline constexpr std::string_view default_chat_model_for(GenerationProvider provider) {
+    switch (provider) {
+        case GenerationProvider::Gemini:
+            return kDefaultGeminiChatModel;
+        case GenerationProvider::OpenAI:
+            return kDefaultOpenAIChatModel;
+        case GenerationProvider::Meta:
+            return kDefaultMetaChatModel;
+    }
+    return kDefaultGeminiChatModel;
 }
 
 inline constexpr const ModelOption* find_model_option(GenerationProvider provider, std::string_view model) {

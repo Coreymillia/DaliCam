@@ -38,10 +38,10 @@ namespace screen {
 namespace {
 
 constexpr std::size_t kMaxPromptLength = 512;
-constexpr int kToolbarButtonWidth = 72;
+constexpr int kToolbarButtonWidth = 59;
 constexpr int kToolbarHeight = 22;
-constexpr int kToolbarGap = 4;
-constexpr int kToolbarWidth = kToolbarButtonWidth * 4 + kToolbarGap * 3;
+constexpr int kToolbarGap = 3;
+constexpr int kToolbarWidth = kToolbarButtonWidth * 5 + kToolbarGap * 4;
 constexpr int kOverlayMargin = 4;
 constexpr int kOverlayHorizontalInset = 8;
 constexpr int kOverlayWidth = 320 - kOverlayHorizontalInset * 2;
@@ -199,6 +199,7 @@ void AppleScreen::build_content(lv_obj_t* content) {
     media_gallery_button_ = make_toolbar_button("Photos", media_gallery_button_cb);
     settings_button_ = make_toolbar_button("Settings", settings_button_cb);
     capture_button_ = make_toolbar_button("Capture", capture_button_cb);
+    chat_button_ = make_toolbar_button("Chat", chat_button_cb);
 
     preview_card_ = lv_obj_create(panel);
     lv_obj_remove_style_all(preview_card_);
@@ -662,7 +663,7 @@ bool AppleScreen::handle_key(uint32_t key, bool long_pressed) {
         }
 
         if (key == LV_KEY_RIGHT) {
-            focus_ = FocusTarget::AiGallery;
+            focus_ = FocusTarget::Chat;
             refresh_focus_display();
             return true;
         }
@@ -691,7 +692,7 @@ bool AppleScreen::handle_key(uint32_t key, bool long_pressed) {
             return true;
         }
         if (key == LV_KEY_LEFT) {
-            focus_ = FocusTarget::Capture;
+            focus_ = FocusTarget::Chat;
             refresh_focus_display();
             return true;
         }
@@ -720,6 +721,29 @@ bool AppleScreen::handle_key(uint32_t key, bool long_pressed) {
         }
         if (key == LV_KEY_RIGHT) {
             focus_ = FocusTarget::Settings;
+            refresh_focus_display();
+            return true;
+        }
+        return false;
+    }
+
+    if (focus_ == FocusTarget::Chat) {
+        if (key == LV_KEY_ENTER || key == '\r' || key == '\n') {
+            view_model().show_chat_page();
+            return true;
+        }
+        if (key == LV_KEY_ESC || key == LV_KEY_DOWN) {
+            focus_ = FocusTarget::Prompt;
+            refresh_focus_display();
+            return true;
+        }
+        if (key == LV_KEY_LEFT) {
+            focus_ = FocusTarget::Capture;
+            refresh_focus_display();
+            return true;
+        }
+        if (key == LV_KEY_RIGHT) {
+            focus_ = FocusTarget::AiGallery;
             refresh_focus_display();
             return true;
         }
@@ -834,6 +858,9 @@ void AppleScreen::refresh_focus_display() {
         if (capture_button_) {
             lv_obj_remove_state(capture_button_, LV_STATE_FOCUSED);
         }
+        if (chat_button_) {
+            lv_obj_remove_state(chat_button_, LV_STATE_FOCUSED);
+        }
         const auto palette = view::palette(view_model().is_dark_mode());
         if (prompt_card_) {
             lv_obj_set_style_border_width(prompt_card_, 1, 0);
@@ -858,6 +885,11 @@ void AppleScreen::refresh_focus_display() {
             lv_obj_set_style_border_width(capture_button_, 1, 0);
             lv_obj_set_style_border_color(capture_button_, palette.border, 0);
             lv_obj_set_style_border_opa(capture_button_, LV_OPA_40, 0);
+        }
+        if (chat_button_) {
+            lv_obj_set_style_border_width(chat_button_, 1, 0);
+            lv_obj_set_style_border_color(chat_button_, palette.border, 0);
+            lv_obj_set_style_border_opa(chat_button_, LV_OPA_40, 0);
         }
         return;
     }
@@ -911,6 +943,15 @@ void AppleScreen::refresh_focus_display() {
         }
     }
 
+    if (chat_button_) {
+        if (focus_ == FocusTarget::Chat) {
+            lv_obj_add_state(chat_button_, LV_STATE_FOCUSED);
+        }
+        else {
+            lv_obj_remove_state(chat_button_, LV_STATE_FOCUSED);
+        }
+    }
+
     const auto palette = view::palette(view_model().is_dark_mode());
     if (prompt_card_) {
         lv_obj_set_style_border_width(prompt_card_, focus_ == FocusTarget::Prompt ? 2 : 1, 0);
@@ -935,6 +976,11 @@ void AppleScreen::refresh_focus_display() {
         lv_obj_set_style_border_width(capture_button_, focus_ == FocusTarget::Capture ? 2 : 1, 0);
         lv_obj_set_style_border_color(capture_button_, focus_ == FocusTarget::Capture ? palette.primary : palette.border, 0);
         lv_obj_set_style_border_opa(capture_button_, focus_ == FocusTarget::Capture ? LV_OPA_COVER : LV_OPA_40, 0);
+    }
+    if (chat_button_) {
+        lv_obj_set_style_border_width(chat_button_, focus_ == FocusTarget::Chat ? 2 : 1, 0);
+        lv_obj_set_style_border_color(chat_button_, focus_ == FocusTarget::Chat ? palette.primary : palette.border, 0);
+        lv_obj_set_style_border_opa(chat_button_, focus_ == FocusTarget::Chat ? LV_OPA_COVER : LV_OPA_40, 0);
     }
 }
 
@@ -1529,6 +1575,14 @@ void AppleScreen::media_gallery_button_cb(lv_event_t* event) {
         return;
     }
     screen->open_gallery(GalleryKind::Media);
+}
+
+void AppleScreen::chat_button_cb(lv_event_t* event) {
+    auto* screen = static_cast<AppleScreen*>(lv_event_get_user_data(event));
+    if (!screen) {
+        return;
+    }
+    screen->view_model().show_chat_page();
 }
 
 void AppleScreen::gallery_close_button_cb(lv_event_t* event) {

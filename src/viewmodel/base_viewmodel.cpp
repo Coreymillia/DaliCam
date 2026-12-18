@@ -104,6 +104,11 @@ void BaseViewModel::show_butter_page() {
     publish_all();
 }
 
+void BaseViewModel::show_chat_page() {
+    model_.set_current_page(model::AppPage::Chat);
+    publish_all();
+}
+
 void BaseViewModel::toggle_page() {
     model_.toggle_page();
     publish_all();

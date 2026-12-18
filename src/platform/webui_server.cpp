@@ -7,6 +7,7 @@
 #include "webui_server.h"
 
 #include "camera_capture.h"
+#include "../app/chat_client.h"
 #include "../app/gemini_client.h"
 #include "../app/gemini_video_client.h"
 #include "../app/listing_client.h"
@@ -16,6 +17,7 @@
 #include "../app/prompt_presets.h"
 #include "../app/settings.h"
 #include "../app/sync_state.h"
+#include "chat_store.h"
 #include "listings_store.h"
 #include "video_store.h"
 
@@ -496,6 +498,7 @@ ImageViewerServer::ImageViewerServer(std::filesystem::path camera_dir,
       settings_path_(std::move(settings_path)),
       state_path_(std::move(state_path)),
       listings_dir_(platform::listings::root_from_settings_path(settings_path_)),
+      chat_dir_(platform::chat::root_from_settings_path(settings_path_)),
       videos_dir_(platform::videos::root_from_generated_dir(generated_dir_)),
       port_(port) {
 }
@@ -1208,6 +1211,316 @@ bool ImageViewerServer::handle_client(int client_fd) const {
             return send_text(client_fd, 500, "Internal Server Error", "application/json", json_error_body(store_error));
         }
         return send_text(client_fd, 200, "OK", "application/json", build_listings_state_json());
+    }
+
+    if (request.method == "GET" && path == "/chatbot") {
+        return send_text(client_fd, 200, "OK", "text/html; charset=utf-8", build_chatbot_page());
+    }
+
+    if (request.method == "GET" && path == "/api/chat/state") {
+        return send_text(client_fd, 200, "OK", "application/json", build_chat_state_json());
+    }
+
+    if (request.method == "POST" && path == "/api/chat/model") {
+        const auto fields = parse_urlencoded_form(request.body);
+        const auto field = [&](std::string_view name) -> std::string {
+            const auto it = fields.find(std::string(name));
+            return it == fields.end() ? std::string() : it->second;
+        };
+        const auto model = trim(field("model"));
+        auto settings = load_settings_snapshot();
+        const auto provider = app::Settings::provider_from_setting(settings.generation_provider);
+        bool supported = false;
+        if (provider == app::GenerationProvider::OpenAI) {
+            supported = app::Settings::is_supported_openai_chat_model(model);
+            if (supported) {
+                settings.openai_chat_model = model;
+            }
+        }
+        else if (provider == app::GenerationProvider::Meta) {
+            supported = app::Settings::is_supported_meta_chat_model(model);
+            if (supported) {
+                settings.meta_chat_model = model;
+            }
+        }
+        else {
+            supported = app::Settings::is_supported_gemini_chat_model(model);
+            if (supported) {
+                settings.gemini_chat_model = model;
+            }
+        }
+        if (!supported) {
+            return send_text(client_fd, 400, "Bad Request", "application/json",
+                             json_error_body("Unsupported chat model for " +
+                                             std::string(app::provider_label(provider)) + "."));
+        }
+        std::string save_error;
+        if (!settings.save(settings_path_, save_error)) {
+            return send_text(client_fd, 500, "Internal Server Error", "application/json",
+                             json_error_body(save_error));
+        }
+        return send_text(client_fd, 200, "OK", "application/json", build_chat_state_json());
+    }
+
+    if (request.method == "POST" && path == "/api/chat/personalities") {
+        const auto fields = parse_urlencoded_form(request.body);
+        const auto field = [&](std::string_view name) -> std::string {
+            const auto it = fields.find(std::string(name));
+            return it == fields.end() ? std::string() : it->second;
+        };
+        const auto action = lowercase(trim(field("action")));
+        std::string store_error;
+        auto personalities = platform::chat::load_personalities(chat_dir_, store_error);
+        if (!store_error.empty()) {
+            return send_text(client_fd, 500, "Internal Server Error", "application/json",
+                             json_error_body(store_error));
+        }
+        auto state = platform::chat::load_state(chat_dir_, store_error);
+
+        if (action == "select") {
+            const auto id = trim(field("id"));
+            const auto found = std::any_of(personalities.begin(), personalities.end(), [&](const auto& personality) {
+                return personality.id == id;
+            });
+            if (!found) {
+                return send_text(client_fd, 400, "Bad Request", "application/json",
+                                 json_error_body("Chat personality not found."));
+            }
+            state.selected_personality_id = id;
+        }
+        else if (action == "create" || action == "update") {
+            const auto name = trim(field("name"));
+            const auto prompt = trim(field("prompt"));
+            if (name.empty()) {
+                return send_text(client_fd, 400, "Bad Request", "application/json",
+                                 json_error_body("Chat personality name is required."));
+            }
+            if (prompt.empty()) {
+                return send_text(client_fd, 400, "Bad Request", "application/json",
+                                 json_error_body("Chat personality prompt is required."));
+            }
+            if (action == "create") {
+                platform::chat::Personality personality;
+                personality.id = unique_upload_name("chatp", "");
+                personality.name = name;
+                personality.prompt = prompt;
+                personalities.push_back(personality);
+                state.selected_personality_id = personality.id;
+            }
+            else {
+                const auto id = trim(field("id"));
+                auto it = std::find_if(personalities.begin(), personalities.end(), [&](const auto& personality) {
+                    return personality.id == id;
+                });
+                if (it == personalities.end()) {
+                    return send_text(client_fd, 404, "Not Found", "application/json",
+                                     json_error_body("Chat personality not found."));
+                }
+                it->name = name;
+                it->prompt = prompt;
+                state.selected_personality_id = it->id;
+            }
+        }
+        else if (action == "delete") {
+            const auto id = trim(field("id"));
+            if (personalities.size() <= 1) {
+                return send_text(client_fd, 400, "Bad Request", "application/json",
+                                 json_error_body("Keep at least one chat personality."));
+            }
+            const auto before = personalities.size();
+            personalities.erase(
+                std::remove_if(personalities.begin(), personalities.end(), [&](const auto& personality) {
+                    return personality.id == id;
+                }),
+                personalities.end());
+            if (personalities.size() == before) {
+                return send_text(client_fd, 404, "Not Found", "application/json",
+                                 json_error_body("Chat personality not found."));
+            }
+            if (state.selected_personality_id == id) {
+                state.selected_personality_id = personalities.empty() ? std::string() : personalities.front().id;
+            }
+        }
+        else {
+            return send_text(client_fd, 400, "Bad Request", "application/json",
+                             json_error_body("Unsupported chat personality action."));
+        }
+
+        if (!platform::chat::save_personalities(chat_dir_, personalities, store_error)) {
+            return send_text(client_fd, 500, "Internal Server Error", "application/json",
+                             json_error_body(store_error));
+        }
+        if (!platform::chat::save_state(chat_dir_, state, store_error)) {
+            return send_text(client_fd, 500, "Internal Server Error", "application/json",
+                             json_error_body(store_error));
+        }
+        return send_text(client_fd, 200, "OK", "application/json", build_chat_state_json());
+    }
+
+    if (request.method == "POST" && path == "/api/chat/sessions") {
+        const auto fields = parse_urlencoded_form(request.body);
+        const auto field = [&](std::string_view name) -> std::string {
+            const auto it = fields.find(std::string(name));
+            return it == fields.end() ? std::string() : it->second;
+        };
+        const auto action = lowercase(trim(field("action")));
+        std::string store_error;
+        auto state = platform::chat::load_state(chat_dir_, store_error);
+
+        if (action == "new") {
+            platform::chat::Session session;
+            session.id = platform::chat::make_session_id();
+            session.title = "New Chat";
+            session.created_at = platform::chat::make_message_timestamp();
+            session.updated_at = session.created_at;
+            if (!platform::chat::save_session(chat_dir_, session, store_error)) {
+                return send_text(client_fd, 500, "Internal Server Error", "application/json",
+                                 json_error_body(store_error));
+            }
+            state.selected_session_id = session.id;
+        }
+        else if (action == "select") {
+            const auto id = trim(field("id"));
+            std::string load_error;
+            if (!platform::chat::load_session(chat_dir_, id, load_error)) {
+                return send_text(client_fd, 404, "Not Found", "application/json",
+                                 json_error_body("Chat session not found."));
+            }
+            state.selected_session_id = id;
+        }
+        else if (action == "delete") {
+            const auto id = trim(field("id"));
+            if (!platform::chat::delete_session(chat_dir_, id, store_error)) {
+                return send_text(client_fd, 404, "Not Found", "application/json",
+                                 json_error_body(store_error.empty() ? "Chat session not found." : store_error));
+            }
+            if (state.selected_session_id == id) {
+                auto sessions = platform::chat::list_sessions(chat_dir_, store_error);
+                state.selected_session_id = sessions.empty() ? std::string() : sessions.front().id;
+            }
+        }
+        else {
+            return send_text(client_fd, 400, "Bad Request", "application/json",
+                             json_error_body("Unsupported chat session action."));
+        }
+
+        if (!platform::chat::save_state(chat_dir_, state, store_error)) {
+            return send_text(client_fd, 500, "Internal Server Error", "application/json",
+                             json_error_body(store_error));
+        }
+        return send_text(client_fd, 200, "OK", "application/json", build_chat_state_json());
+    }
+
+    if (request.method == "POST" && path == "/api/chat/send") {
+        const auto fields = parse_urlencoded_form(request.body);
+        const auto field = [&](std::string_view name) -> std::string {
+            const auto it = fields.find(std::string(name));
+            return it == fields.end() ? std::string() : it->second;
+        };
+        const auto message_text = trim(field("message"));
+        if (message_text.empty()) {
+            return send_text(client_fd, 400, "Bad Request", "application/json",
+                             json_error_body("Enter a chat message first."));
+        }
+
+        const auto settings = load_settings_snapshot();
+        const auto provider = app::Settings::provider_from_setting(settings.generation_provider);
+        const auto& api_key = provider == app::GenerationProvider::OpenAI
+                                  ? settings.openai_api_key
+                                  : (provider == app::GenerationProvider::Meta
+                                         ? settings.meta_api_key
+                                         : settings.gemini_api_key);
+        const auto& model = provider == app::GenerationProvider::OpenAI
+                                ? settings.openai_chat_model
+                                : (provider == app::GenerationProvider::Meta
+                                       ? settings.meta_chat_model
+                                       : settings.gemini_chat_model);
+        if (api_key.empty()) {
+            return send_text(client_fd, 400, "Bad Request", "application/json",
+                             json_error_body("Set the " + std::string(app::provider_label(provider)) +
+                                             " API key in DaliCam settings first."));
+        }
+
+        std::string store_error;
+        if (!platform::chat::ensure_directories(chat_dir_, store_error)) {
+            return send_text(client_fd, 500, "Internal Server Error", "application/json",
+                             json_error_body(store_error));
+        }
+        auto personalities = platform::chat::load_personalities(chat_dir_, store_error);
+        if (personalities.empty()) {
+            return send_text(client_fd, 500, "Internal Server Error", "application/json",
+                             json_error_body("No chat personalities are available."));
+        }
+        auto state = platform::chat::load_state(chat_dir_, store_error);
+        auto personality_it = std::find_if(personalities.begin(), personalities.end(), [&](const auto& personality) {
+            return personality.id == state.selected_personality_id;
+        });
+        if (personality_it == personalities.end()) {
+            personality_it = personalities.begin();
+            state.selected_personality_id = personality_it->id;
+        }
+
+        std::optional<platform::chat::Session> session;
+        if (!state.selected_session_id.empty()) {
+            session = platform::chat::load_session(chat_dir_, state.selected_session_id, store_error);
+        }
+        if (!session) {
+            platform::chat::Session fresh;
+            fresh.id = platform::chat::make_session_id();
+            fresh.title = "New Chat";
+            fresh.created_at = platform::chat::make_message_timestamp();
+            fresh.updated_at = fresh.created_at;
+            session = std::move(fresh);
+        }
+
+        std::vector<app::ChatTurn> history;
+        std::size_t total_chars = 0;
+        for (auto it = session->messages.rbegin();
+             it != session->messages.rend() && history.size() < 30;
+             ++it) {
+            if (!history.empty() && total_chars + it->content.size() > 24000) {
+                break;
+            }
+            history.push_back(app::ChatTurn{it->role, it->content});
+            total_chars += it->content.size();
+        }
+        std::reverse(history.begin(), history.end());
+        history.push_back(app::ChatTurn{"user", message_text});
+
+        const auto temp_dir = std::filesystem::temp_directory_path() / "dalicam-webui";
+        const auto completion = app::send_chat_request(provider,
+                                                       api_key,
+                                                       model,
+                                                       personality_it->prompt,
+                                                       history,
+                                                       temp_dir);
+        if (!completion.ok) {
+            return send_text(client_fd, 502, "Bad Gateway", "application/json",
+                             json_error_body(completion.message.empty()
+                                                 ? "Chat request failed."
+                                                 : completion.message));
+        }
+
+        const auto now = platform::chat::make_message_timestamp();
+        session->messages.push_back(platform::chat::Message{"user", message_text, now});
+        session->messages.push_back(platform::chat::Message{"assistant", completion.reply, now});
+        if (session->title.empty() || session->title == "New Chat") {
+            session->title = platform::chat::make_session_title(message_text);
+        }
+        if (session->created_at.empty()) {
+            session->created_at = now;
+        }
+        session->updated_at = now;
+        if (!platform::chat::save_session(chat_dir_, *session, store_error)) {
+            return send_text(client_fd, 500, "Internal Server Error", "application/json",
+                             json_error_body(store_error));
+        }
+        state.selected_session_id = session->id;
+        if (!platform::chat::save_state(chat_dir_, state, store_error)) {
+            return send_text(client_fd, 500, "Internal Server Error", "application/json",
+                             json_error_body(store_error));
+        }
+        return send_text(client_fd, 200, "OK", "application/json", build_chat_state_json());
     }
 
     if (request.method == "GET" && path == "/videos") {
@@ -2378,6 +2691,428 @@ std::string ImageViewerServer::build_state_json(const app::SyncState& state,
     return out.str();
 }
 
+std::string ImageViewerServer::build_chat_state_json() const {
+    std::string store_error;
+    const auto settings = load_settings_snapshot();
+    const auto provider = app::Settings::provider_from_setting(settings.generation_provider);
+    const auto provider_value = std::string(app::provider_to_string(provider));
+    const auto provider_name = std::string(app::provider_label(provider));
+    const auto& api_key = provider == app::GenerationProvider::OpenAI
+                              ? settings.openai_api_key
+                              : (provider == app::GenerationProvider::Meta
+                                     ? settings.meta_api_key
+                                     : settings.gemini_api_key);
+    const auto& model = provider == app::GenerationProvider::OpenAI
+                            ? settings.openai_chat_model
+                            : (provider == app::GenerationProvider::Meta
+                                   ? settings.meta_chat_model
+                                   : settings.gemini_chat_model);
+    const auto& chat_models = provider == app::GenerationProvider::OpenAI
+                                  ? app::kOpenAIChatModelOptions
+                                  : (provider == app::GenerationProvider::Meta
+                                         ? app::kMetaChatModelOptions
+                                         : app::kGeminiChatModelOptions);
+
+    auto personalities = platform::chat::load_personalities(chat_dir_, store_error);
+    auto state = platform::chat::load_state(chat_dir_, store_error);
+    auto sessions = platform::chat::list_sessions(chat_dir_, store_error);
+
+    bool state_changed = false;
+    auto selected_personality_id = state.selected_personality_id;
+    const auto has_personality = [&](const std::string& id) {
+        return std::any_of(personalities.begin(), personalities.end(), [&](const auto& personality) {
+            return personality.id == id;
+        });
+    };
+    if (selected_personality_id.empty() || !has_personality(selected_personality_id)) {
+        selected_personality_id = personalities.empty() ? std::string() : personalities.front().id;
+        state.selected_personality_id = selected_personality_id;
+        state_changed = true;
+    }
+
+    const auto session_exists = [&](const std::string& id) {
+        return std::any_of(sessions.begin(), sessions.end(), [&](const auto& summary) {
+            return summary.id == id;
+        });
+    };
+    if (state.selected_session_id.empty() && !sessions.empty()) {
+        state.selected_session_id = sessions.front().id;
+        state_changed = true;
+    }
+    else if (!state.selected_session_id.empty() && !session_exists(state.selected_session_id)) {
+        state.selected_session_id = sessions.empty() ? std::string() : sessions.front().id;
+        state_changed = true;
+    }
+    if (state_changed) {
+        (void) platform::chat::save_state(chat_dir_, state, store_error);
+    }
+
+    std::optional<platform::chat::Session> session;
+    if (!state.selected_session_id.empty()) {
+        session = platform::chat::load_session(chat_dir_, state.selected_session_id, store_error);
+    }
+
+    std::ostringstream out;
+    out << "{\"ok\":true"
+        << ",\"provider\":\"" << json_escape(provider_name) << "\""
+        << ",\"providerId\":\"" << json_escape(provider_value) << "\""
+        << ",\"model\":\"" << json_escape(model) << "\""
+        << ",\"apiKeyConfigured\":" << (api_key.empty() ? "false" : "true")
+        << ",\"chatModels\":[";
+    for (std::size_t index = 0; index < chat_models.size(); ++index) {
+        if (index > 0) {
+            out << ',';
+        }
+        out << "{\"id\":\"" << json_escape(chat_models[index].id) << "\""
+            << ",\"label\":\"" << json_escape(chat_models[index].label) << "\"}";
+    }
+    out << "],\"personalities\":[";
+    for (std::size_t index = 0; index < personalities.size(); ++index) {
+        if (index > 0) {
+            out << ',';
+        }
+        out << "{\"id\":\"" << json_escape(personalities[index].id) << "\""
+            << ",\"name\":\"" << json_escape(personalities[index].name) << "\""
+            << ",\"prompt\":\"" << json_escape(personalities[index].prompt) << "\"}";
+    }
+    out << "],\"selectedPersonalityId\":\"" << json_escape(selected_personality_id) << "\""
+        << ",\"sessionId\":\"" << json_escape(state.selected_session_id) << "\""
+        << ",\"sessionTitle\":\"" << json_escape(session ? session->title : std::string()) << "\""
+        << ",\"sessions\":[";
+    for (std::size_t index = 0; index < sessions.size(); ++index) {
+        if (index > 0) {
+            out << ',';
+        }
+        out << "{\"id\":\"" << json_escape(sessions[index].id) << "\""
+            << ",\"title\":\"" << json_escape(sessions[index].title) << "\""
+            << ",\"createdAt\":\"" << json_escape(sessions[index].created_at) << "\""
+            << ",\"updatedAt\":\"" << json_escape(sessions[index].updated_at) << "\""
+            << ",\"messageCount\":" << sessions[index].message_count << "}";
+    }
+    out << "],\"messages\":[";
+    const auto& messages = session ? session->messages : std::vector<platform::chat::Message>{};
+    for (std::size_t index = 0; index < messages.size(); ++index) {
+        if (index > 0) {
+            out << ',';
+        }
+        out << "{\"role\":\"" << json_escape(messages[index].role) << "\""
+            << ",\"content\":\"" << json_escape(messages[index].content) << "\""
+            << ",\"createdAt\":\"" << json_escape(messages[index].created_at) << "\"}";
+    }
+    out << "]}";
+    return out.str();
+}
+
+std::string ImageViewerServer::build_chatbot_page() const {
+    return R"HTML(<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chatbot - DaliCam</title>
+<style>
+:root{color-scheme:dark;}
+*{box-sizing:border-box;}
+body{margin:0;font-family:system-ui,-apple-system,BlinkMacSystemFont,Segoe UI,sans-serif;background:#101010;color:#eee;}
+a{color:#9fd3ff;text-decoration:none;}
+header{display:flex;flex-wrap:wrap;gap:12px;justify-content:space-between;align-items:center;padding:14px 18px;background:#181818;border-bottom:1px solid #333;}
+header h1{margin:0;font-size:1.35rem;}
+header .sub{color:#bbb;font-size:.9rem;margin-top:3px;}
+main{padding:14px;max-width:1180px;margin:0 auto;}
+.layout{display:grid;grid-template-columns:330px minmax(0,1fr);gap:14px;align-items:start;}
+@media(max-width:860px){.layout{grid-template-columns:1fr;}}
+.card{background:#151515;border:1px solid #2f2f2f;border-radius:10px;padding:14px;min-width:0;}
+.section-title{display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin-bottom:10px;}
+.field{margin-top:10px;}
+label{display:block;font-weight:600;margin-bottom:5px;font-size:.92rem;}
+input,select,textarea{width:100%;background:#0d0d0d;color:#eee;border:1px solid #444;border-radius:8px;padding:9px;font:inherit;}
+textarea{resize:vertical;}
+button,a.button{border:none;border-radius:8px;padding:9px 13px;font:inherit;cursor:pointer;display:inline-block;text-decoration:none;}
+button{background:#2d7dff;color:#fff;}
+button.secondary,a.button{background:#2a2a2a;color:#fff;}
+button.danger{background:#b83b3b;color:#fff;}
+button:disabled{opacity:.55;cursor:not-allowed;}
+.actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:10px;}
+.small{color:#b8b8b8;font-size:.9rem;}
+.status{min-height:1.2em;font-size:.9rem;color:#9fd3ff;margin-top:8px;}
+.status.error{color:#ff8a8a;}
+.editor{margin-top:10px;border-top:1px solid #2b2b2b;padding-top:10px;}
+.divider{border-top:1px solid #2b2b2b;margin:14px 0;}
+.messages{height:45vh;min-height:240px;max-height:540px;overflow-y:auto;background:#0b0b0b;border:1px solid #2b2b2b;border-radius:8px;padding:12px;display:flex;flex-direction:column;gap:10px;}
+.msg{max-width:88%;padding:9px 11px;border-radius:10px;}
+.msg.user{align-self:flex-end;background:#1d3b66;border:1px solid #2f5a94;}
+.msg.assistant{align-self:flex-start;background:#1d2b22;border:1px solid #34533f;}
+.msg .who{font-size:.75rem;color:#bbb;margin-bottom:4px;font-weight:700;}
+.msg .bubble{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.45;}
+.empty{color:#999;text-align:center;padding:24px 8px;}
+</style></head><body>
+<header><div><h1>Chatbot</h1><div class="sub">Text-only chat with your selected provider, model, and personality.</div></div>
+<div class="actions" style="margin-top:0"><a class="button" href="/">Back to DaliCam Home</a></div></header>
+<main>
+<div class="layout">
+<section class="card">
+  <div class="section-title"><strong>Chat settings</strong><span id="providerNote" class="small"></span></div>
+  <div class="field"><label for="chatModelSelect">Chat model</label><select id="chatModelSelect"></select></div>
+  <div class="field"><label for="personalitySelect">Personality</label><select id="personalitySelect"></select></div>
+  <div class="actions">
+    <button id="newPersonalityBtn" class="secondary" type="button">New</button>
+    <button id="editPersonalityBtn" class="secondary" type="button">Edit</button>
+    <button id="deletePersonalityBtn" class="danger" type="button">Delete</button>
+  </div>
+  <div id="personalityEditor" class="editor" hidden>
+    <div class="field"><label for="personalityName">Name</label><input id="personalityName" type="text" placeholder="e.g. Curious Guide" autocomplete="off"></div>
+    <div class="field"><label for="personalityPrompt">System prompt</label><textarea id="personalityPrompt" rows="7" placeholder="Describe how this chatbot should behave."></textarea></div>
+    <div class="actions">
+      <button id="savePersonalityBtn" type="button">Save Personality</button>
+      <button id="cancelPersonalityBtn" class="secondary" type="button">Cancel</button>
+    </div>
+  </div>
+  <div id="personalityStatus" class="status"></div>
+  <div class="divider"></div>
+  <div class="section-title"><strong>Conversations</strong><span class="small">Up to 10 saved chats</span></div>
+  <div class="field"><label for="sessionSelect">Saved chats</label><select id="sessionSelect"></select></div>
+  <div class="actions">
+    <button id="newChatBtn" type="button">New Chat</button>
+    <button id="deleteChatBtn" class="danger" type="button">Delete Chat</button>
+  </div>
+  <div id="sessionStatus" class="status"></div>
+</section>
+<section class="card">
+  <div class="section-title"><strong id="chatTitle">New Chat</strong><span id="chatMeta" class="small"></span></div>
+  <div id="messages" class="messages"><div class="empty">Start a conversation below.</div></div>
+  <div class="field"><label for="chatInput">Message</label><textarea id="chatInput" rows="3" placeholder="Ask anything..."></textarea></div>
+  <div class="actions">
+    <button id="sendBtn" type="button">Send</button>
+    <button id="clearInputBtn" class="secondary" type="button">Clear</button>
+    <span id="chatStatus" class="status"></span>
+  </div>
+  <div class="small">Press Ctrl+Enter to send. Chat history stays local on DaliCam and shares space with the device chat.</div>
+</section>
+</div>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+let state = null;
+let busy = false;
+let editingExisting = false;
+let editingId = '';
+function esc(value) { return String(value == null ? '' : value).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+function setStatus(id, message, isError) { const el = $(id); if (!el) return; el.textContent = message || ''; el.classList.toggle('error', !!isError); }
+async function api(url, options) {
+  const response = await fetch(url, options);
+  let payload = {};
+  try { payload = await response.json(); } catch (_error) {}
+  if (!response.ok || payload.ok === false) throw new Error(payload.error || ('Request failed (' + response.status + ').'));
+  return payload;
+}
+async function postForm(url, fields) {
+  const body = new URLSearchParams();
+  for (const [key, value] of Object.entries(fields)) body.set(key, value == null ? '' : String(value));
+  return api(url, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body });
+}
+function selectedPersonality() {
+  if (!state || !Array.isArray(state.personalities)) return null;
+  return state.personalities.find(p => p.id === state.selectedPersonalityId) || state.personalities[0] || null;
+}
+function renderModels() {
+  const select = $('chatModelSelect');
+  const list = Array.isArray(state.chatModels) ? state.chatModels : [];
+  select.innerHTML = '';
+  for (const item of list) {
+    const opt = document.createElement('option');
+    opt.value = item.id;
+    opt.textContent = item.label || item.id;
+    select.appendChild(opt);
+  }
+  if (state.model) select.value = state.model;
+  select.disabled = busy || !list.length;
+}
+function renderPersonalities() {
+  const select = $('personalitySelect');
+  const list = Array.isArray(state.personalities) ? state.personalities : [];
+  select.innerHTML = '';
+  for (const p of list) {
+    const opt = document.createElement('option');
+    opt.value = p.id;
+    opt.textContent = p.name;
+    select.appendChild(opt);
+  }
+  if (state.selectedPersonalityId) select.value = state.selectedPersonalityId;
+  select.disabled = busy || !list.length;
+  $('deletePersonalityBtn').disabled = list.length <= 1;
+  $('editPersonalityBtn').disabled = !list.length;
+}
+function renderSessions() {
+  const select = $('sessionSelect');
+  const list = Array.isArray(state.sessions) ? state.sessions : [];
+  select.innerHTML = '';
+  if (!list.length) {
+    const opt = document.createElement('option');
+    opt.value = '';
+    opt.textContent = 'No saved chats';
+    select.appendChild(opt);
+    select.disabled = true;
+  } else {
+    select.disabled = busy;
+    for (const session of list) {
+      const opt = document.createElement('option');
+      opt.value = session.id;
+      opt.textContent = (session.title || 'Chat') + ' • ' + (session.messageCount || 0) + ' msgs';
+      select.appendChild(opt);
+    }
+    if (state.sessionId) select.value = state.sessionId;
+  }
+  $('deleteChatBtn').disabled = !state.sessionId;
+  $('newChatBtn').disabled = busy;
+}
+function renderMessages() {
+  const box = $('messages');
+  const messages = Array.isArray(state.messages) ? state.messages : [];
+  if (!messages.length) {
+    box.innerHTML = '<div class="empty">Start a conversation below.</div>';
+    return;
+  }
+  box.innerHTML = messages.map(message => {
+    const role = message.role === 'assistant' ? 'assistant' : 'user';
+    const who = role === 'assistant' ? 'DaliCam' : 'You';
+    return `<div class="msg ${role}"><div class="who">${who}</div><div class="bubble">${esc(message.content)}</div></div>`;
+  }).join('');
+  box.scrollTop = box.scrollHeight;
+}
+function applyState(next) {
+  state = next || state || { provider: '', model: '', apiKeyConfigured: false, chatModels: [], personalities: [], sessions: [], messages: [] };
+  $('providerNote').textContent = (state.provider || 'AI') + ' • ' + (state.model || '') + (state.apiKeyConfigured ? ' • key ready' : ' • key missing');
+  renderModels();
+  renderPersonalities();
+  renderSessions();
+  $('chatTitle').textContent = state.sessionTitle || 'New Chat';
+  const count = Array.isArray(state.messages) ? state.messages.length : 0;
+  $('chatMeta').textContent = count + ' message' + (count === 1 ? '' : 's');
+  renderMessages();
+  $('sendBtn').disabled = busy || !state.apiKeyConfigured;
+  $('chatInput').disabled = busy;
+  const statusEl = $('chatStatus');
+  if (!state.apiKeyConfigured) setStatus('chatStatus', 'Set the ' + (state.provider || 'AI') + ' API key in DaliCam Settings before chatting.', true);
+  else if (statusEl && statusEl.textContent.startsWith('Set the ')) setStatus('chatStatus', '');
+}
+function renderPersonalityEditor(personality, isNew) {
+  editingExisting = !isNew;
+  editingId = isNew ? '' : (personality?.id || '');
+  $('personalityName').value = personality?.name || '';
+  $('personalityPrompt').value = personality?.prompt || '';
+  $('personalityEditor').hidden = false;
+  $('personalityName').focus();
+}
+async function loadState() {
+  try {
+    const payload = await api('/api/chat/state', { cache: 'no-store' });
+    applyState(payload);
+  } catch (error) {
+    setStatus('chatStatus', error instanceof Error ? error.message : 'Failed to load chat state.', true);
+  }
+}
+async function sendMessage() {
+  if (busy || !state) return;
+  const input = $('chatInput');
+  const text = (input.value || '').trim();
+  if (!text) { setStatus('chatStatus', 'Type a message first.', true); return; }
+  busy = true;
+  $('sendBtn').disabled = true;
+  $('sendBtn').textContent = 'Sending…';
+  setStatus('chatStatus', 'Waiting for reply…');
+  try {
+    const payload = await postForm('/api/chat/send', { message: text });
+    applyState(payload);
+    input.value = '';
+    setStatus('chatStatus', 'Reply received.');
+  } catch (error) {
+    setStatus('chatStatus', error instanceof Error ? error.message : 'Chat request failed.', true);
+  } finally {
+    busy = false;
+    $('sendBtn').textContent = 'Send';
+    $('sendBtn').disabled = !state?.apiKeyConfigured;
+    $('chatInput').disabled = false;
+    input.focus();
+  }
+}
+$('chatModelSelect')?.addEventListener('change', async () => {
+  try {
+    const payload = await postForm('/api/chat/model', { model: $('chatModelSelect').value });
+    applyState(payload);
+    setStatus('personalityStatus', 'Chat model saved.');
+  } catch (error) { setStatus('personalityStatus', error instanceof Error ? error.message : 'Failed to save chat model.', true); }
+});
+$('personalitySelect')?.addEventListener('change', async () => {
+  try {
+    const payload = await postForm('/api/chat/personalities', { action: 'select', id: $('personalitySelect').value });
+    applyState(payload);
+    setStatus('personalityStatus', 'Personality selected.');
+  } catch (error) { setStatus('personalityStatus', error instanceof Error ? error.message : 'Failed to select personality.', true); }
+});
+$('newPersonalityBtn')?.addEventListener('click', () => renderPersonalityEditor({ name: '', prompt: '' }, true));
+$('editPersonalityBtn')?.addEventListener('click', () => { const p = selectedPersonality(); if (p) renderPersonalityEditor(p, false); });
+$('cancelPersonalityBtn')?.addEventListener('click', () => { $('personalityEditor').hidden = true; });
+$('savePersonalityBtn')?.addEventListener('click', async () => {
+  const name = $('personalityName').value.trim();
+  const prompt = $('personalityPrompt').value.trim();
+  if (!name || !prompt) { setStatus('personalityStatus', 'Name and prompt are required.', true); return; }
+  setStatus('personalityStatus', 'Saving personality…');
+  try {
+    const payload = await postForm('/api/chat/personalities', editingExisting ? { action: 'update', id: editingId, name, prompt } : { action: 'create', name, prompt });
+    applyState(payload);
+    $('personalityEditor').hidden = true;
+    setStatus('personalityStatus', 'Saved "' + name + '".');
+  } catch (error) { setStatus('personalityStatus', error instanceof Error ? error.message : 'Failed to save personality.', true); }
+});
+$('deletePersonalityBtn')?.addEventListener('click', async () => {
+  const personality = selectedPersonality();
+  if (!personality) return;
+  if (state.personalities.length <= 1) { setStatus('personalityStatus', 'Keep at least one chat personality.', true); return; }
+  if (!confirm('Delete personality "' + personality.name + '"?')) return;
+  try {
+    const payload = await postForm('/api/chat/personalities', { action: 'delete', id: personality.id });
+    applyState(payload);
+    $('personalityEditor').hidden = true;
+    setStatus('personalityStatus', 'Deleted "' + personality.name + '".');
+  } catch (error) { setStatus('personalityStatus', error instanceof Error ? error.message : 'Failed to delete personality.', true); }
+});
+$('sessionSelect')?.addEventListener('change', async () => {
+  const id = $('sessionSelect').value;
+  if (!id) return;
+  try {
+    const payload = await postForm('/api/chat/sessions', { action: 'select', id });
+    applyState(payload);
+    setStatus('sessionStatus', 'Conversation restored.');
+  } catch (error) { setStatus('sessionStatus', error instanceof Error ? error.message : 'Failed to restore conversation.', true); }
+});
+$('newChatBtn')?.addEventListener('click', async () => {
+  try {
+    const payload = await postForm('/api/chat/sessions', { action: 'new' });
+    applyState(payload);
+    setStatus('sessionStatus', 'Started a new chat.');
+    $('chatInput').focus();
+  } catch (error) { setStatus('sessionStatus', error instanceof Error ? error.message : 'Failed to start a new chat.', true); }
+});
+$('deleteChatBtn')?.addEventListener('click', async () => {
+  if (!state?.sessionId) return;
+  if (!confirm('Delete this saved conversation?')) return;
+  try {
+    const payload = await postForm('/api/chat/sessions', { action: 'delete', id: state.sessionId });
+    applyState(payload);
+    setStatus('sessionStatus', 'Conversation deleted.');
+  } catch (error) { setStatus('sessionStatus', error instanceof Error ? error.message : 'Failed to delete conversation.', true); }
+});
+$('sendBtn')?.addEventListener('click', sendMessage);
+$('clearInputBtn')?.addEventListener('click', () => { $('chatInput').value = ''; $('chatInput').focus(); });
+$('chatInput')?.addEventListener('keydown', event => {
+  if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
+    event.preventDefault();
+    sendMessage();
+  }
+});
+loadState();
+</script>
+</body></html>)HTML";
+}
+
 std::string ImageViewerServer::build_listings_state_json() const {
     std::string error;
     auto personalities = platform::listings::load_personalities(listings_dir_, error);
@@ -2493,7 +3228,7 @@ std::string ImageViewerServer::build_settings_page(const app::Settings& settings
          << ".section-title{display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin-bottom:10px;}"
          << "</style></head><body>"
          << "<header><div><h1>DaliCam Home</h1><div class=\"small\">Latest photo, uploads, and settings for the main app.</div></div>"
-         << "<div class=\"actions\" style=\"margin-top:0\"><a class=\"button\" href=\"/videos\">Video Editor</a><a class=\"button\" href=\"/video-gallery\">Video Gallery</a><a class=\"button\" href=\"/listings\">Online Listings</a></div></header>"
+         << "<div class=\"actions\" style=\"margin-top:0\"><a class=\"button\" href=\"/chatbot\">Chatbot</a><a class=\"button\" href=\"/videos\">Video Editor</a><a class=\"button\" href=\"/video-gallery\">Video Gallery</a><a class=\"button\" href=\"/listings\">Online Listings</a></div></header>"
          << "<main>";
 
     if (message) {

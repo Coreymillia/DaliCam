@@ -11,6 +11,7 @@ namespace model {
 enum class AppPage {
     Apple  = 0,
     Butter = 1,
+    Chat   = 2,
 };
 
 class BaseModel {

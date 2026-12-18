@@ -41,6 +41,7 @@ public:
     void set_camera_capture_active(bool active);
     void show_apple_page();
     void show_butter_page();
+    void show_chat_page();
     void toggle_page();
     void increment_counter();
     void decrement_counter();

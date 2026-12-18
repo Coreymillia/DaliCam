@@ -24,6 +24,9 @@ public:
     std::string openai_model = std::string(kDefaultOpenAIModel);
     std::string meta_api_key;
     std::string meta_model = std::string(kDefaultMetaModel);
+    std::string gemini_chat_model = std::string(kDefaultGeminiChatModel);
+    std::string openai_chat_model = std::string(kDefaultOpenAIChatModel);
+    std::string meta_chat_model = std::string(kDefaultMetaChatModel);
     std::string default_personality = "dali-dream";
     std::string custom_personality_prompt;
     std::uint32_t preview_refresh_interval_ms = 2000;
@@ -37,6 +40,9 @@ public:
     static bool is_supported_gemini_model(std::string_view model);
     static bool is_supported_openai_model(std::string_view model);
     static bool is_supported_meta_model(std::string_view model);
+    static bool is_supported_gemini_chat_model(std::string_view model);
+    static bool is_supported_openai_chat_model(std::string_view model);
+    static bool is_supported_meta_chat_model(std::string_view model);
     static GenerationProvider provider_from_setting(std::string_view provider);
     static std::string_view provider_to_setting(GenerationProvider provider);
     static bool is_custom_personality(std::string_view personality);

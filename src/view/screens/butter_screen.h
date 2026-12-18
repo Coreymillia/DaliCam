@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace app {
 class Paths;
@@ -35,7 +36,9 @@ private:
         Provider,
         ApiKey,
         Model,
+        ChatModel,
         Personality,
+        ChatPersonality,
         CameraFilter,
         Screensaver,
         ScreensaverTimeout,
@@ -47,7 +50,9 @@ private:
     void refresh_provider_display();
     void refresh_active_api_key_display();
     void refresh_active_model_display();
+    void refresh_active_chat_model_display();
     void refresh_personality_display();
+    void refresh_chat_personality_display();
     void refresh_camera_filter_display();
     void refresh_screensaver_mode_display();
     void refresh_screensaver_timeout_display();
@@ -65,6 +70,12 @@ private:
     void select_previous_model();
     void select_next_model();
     void select_model_by_index(std::size_t index);
+    void select_previous_chat_model();
+    void select_next_chat_model();
+    void select_chat_model_by_index(std::size_t index);
+    void select_previous_chat_personality();
+    void select_next_chat_personality();
+    void select_chat_personality_by_index(std::size_t index);
     void select_previous_personality();
     void select_next_personality();
     void select_personality_by_index(std::size_t index);
@@ -87,15 +98,23 @@ private:
     static std::size_t gemini_model_index_for(std::string_view model);
     static std::size_t openai_model_index_for(std::string_view model);
     static std::size_t meta_model_index_for(std::string_view model);
+    static std::size_t gemini_chat_model_index_for(std::string_view model);
+    static std::size_t openai_chat_model_index_for(std::string_view model);
+    static std::size_t meta_chat_model_index_for(std::string_view model);
     static std::size_t personality_index_for(std::string_view personality_id);
     std::string_view selected_gemini_model() const;
     std::string_view selected_openai_model() const;
     std::string_view selected_meta_model() const;
+    std::string_view selected_gemini_chat_model() const;
+    std::string_view selected_openai_chat_model() const;
+    std::string_view selected_meta_chat_model() const;
     std::string_view selected_personality_id() const;
     app::GenerationProvider selected_provider() const;
     static void provider_dropdown_changed_cb(lv_event_t* event);
     static void model_dropdown_changed_cb(lv_event_t* event);
+    static void chat_model_dropdown_changed_cb(lv_event_t* event);
     static void personality_dropdown_changed_cb(lv_event_t* event);
+    static void chat_personality_dropdown_changed_cb(lv_event_t* event);
     static void camera_filter_dropdown_changed_cb(lv_event_t* event);
     static void screensaver_mode_dropdown_changed_cb(lv_event_t* event);
     static void screensaver_timeout_dropdown_changed_cb(lv_event_t* event);
@@ -111,7 +130,14 @@ private:
     std::size_t selected_gemini_model_index_{0};
     std::size_t selected_openai_model_index_{0};
     std::size_t selected_meta_model_index_{0};
+    std::size_t selected_gemini_chat_model_index_{0};
+    std::size_t selected_openai_chat_model_index_{0};
+    std::size_t selected_meta_chat_model_index_{0};
     std::size_t selected_personality_index_{0};
+    std::size_t selected_chat_personality_index_{0};
+    std::string selected_chat_personality_id_;
+    std::vector<std::string> chat_personality_ids_;
+    std::vector<std::string> chat_personality_names_;
     std::size_t selected_camera_filter_index_{0};
     std::size_t selected_screensaver_mode_index_{0};
     std::size_t selected_screensaver_timeout_index_{1};
@@ -124,7 +150,9 @@ private:
     lv_obj_t* provider_row_{nullptr};
     lv_obj_t* api_key_row_{nullptr};
     lv_obj_t* model_row_{nullptr};
+    lv_obj_t* chat_model_row_{nullptr};
     lv_obj_t* personality_row_{nullptr};
+    lv_obj_t* chat_personality_row_{nullptr};
     lv_obj_t* camera_filter_row_{nullptr};
     lv_obj_t* screensaver_row_{nullptr};
     lv_obj_t* screensaver_timeout_row_{nullptr};
@@ -134,7 +162,9 @@ private:
     lv_obj_t* provider_dropdown_{nullptr};
     lv_obj_t* api_key_textarea_{nullptr};
     lv_obj_t* model_dropdown_{nullptr};
+    lv_obj_t* chat_model_dropdown_{nullptr};
     lv_obj_t* personality_dropdown_{nullptr};
+    lv_obj_t* chat_personality_dropdown_{nullptr};
     lv_obj_t* camera_filter_dropdown_{nullptr};
     lv_obj_t* screensaver_mode_dropdown_{nullptr};
     lv_obj_t* screensaver_timeout_dropdown_{nullptr};
