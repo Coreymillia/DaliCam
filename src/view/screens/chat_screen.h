@@ -41,8 +41,10 @@ private:
     enum class FocusControl {
         Input,
         Image,
-        Talk,
-        Mute,
+        NewChat,
+        ClearChat,
+        History,
+        VoiceToggle,
     };
 
     void build_content(lv_obj_t* content) override;
@@ -58,15 +60,30 @@ private:
     void stop_recording_and_transcribe();
     void start_speaking(const std::string& reply);
     void cancel_speaking();
-    void toggle_mute();
+    void toggle_voice_mode();
+    void new_chat();
+    void clear_chat();
+    void open_history();
+    void close_history();
+    void refresh_history_popup();
+    void select_history_index(int delta);
+    void load_selected_history();
+    void show_clear_confirm();
+    void hide_clear_confirm();
+    bool create_new_session(std::string& error);
+    void save_selected_session_state(std::string_view session_id);
+    bool conversation_actions_locked() const;
     void set_status(std::string status);
     bool voice_ready() const;
     void activate_focused_control();
     static bool is_printable_key(uint32_t key);
     static void worker_timer_cb(lv_timer_t* timer);
     static void back_button_cb(lv_event_t* event);
-    static void talk_button_cb(lv_event_t* event);
-    static void mute_button_cb(lv_event_t* event);
+    static void new_chat_button_cb(lv_event_t* event);
+    static void clear_chat_button_cb(lv_event_t* event);
+    static void history_button_cb(lv_event_t* event);
+    static void voice_button_cb(lv_event_t* event);
+    static void history_row_clicked_cb(lv_event_t* event);
     static void send_button_cb(lv_event_t* event);
 
     app::Settings& settings_;
@@ -94,15 +111,25 @@ private:
     std::string pending_session_id_;
     std::string pending_audio_path_;
     lv_obj_t* back_button_{nullptr};
-    lv_obj_t* talk_button_{nullptr};
-    lv_obj_t* talk_label_{nullptr};
-    lv_obj_t* mute_button_{nullptr};
-    lv_obj_t* mute_label_{nullptr};
+    lv_obj_t* new_chat_button_{nullptr};
+    lv_obj_t* clear_chat_button_{nullptr};
+    lv_obj_t* history_button_{nullptr};
+    lv_obj_t* voice_button_{nullptr};
+    lv_obj_t* voice_label_{nullptr};
     lv_obj_t* header_label_{nullptr};
     lv_obj_t* messages_panel_{nullptr};
+    lv_obj_t* history_popup_{nullptr};
+    lv_obj_t* history_title_label_{nullptr};
+    lv_obj_t* history_list_{nullptr};
+    lv_obj_t* clear_confirm_overlay_{nullptr};
     lv_obj_t* input_textarea_{nullptr};
     lv_obj_t* send_button_{nullptr};
     lv_obj_t* send_label_{nullptr};
+    std::vector<platform::chat::SessionSummary> history_sessions_;
+    std::vector<lv_obj_t*> history_rows_;
+    std::size_t history_selected_index_{0};
+    bool history_open_{false};
+    bool clear_confirm_open_{false};
     lv_timer_t* worker_timer_{nullptr};
     std::shared_ptr<WorkerState> worker_state_;
     std::shared_ptr<TranscribeState> transcribe_state_;

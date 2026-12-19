@@ -33,6 +33,12 @@ constexpr const char* ICON_BAT_MEDIUM         = "\uE7C0";
 constexpr const char* ICON_BAT_LOW            = "\uE7BE";
 constexpr const char* ICON_BAT_EMPTY          = "\uE7C6";
 constexpr const char* ICON_BAT_CHARGING       = "\uE0BC";
+constexpr const char* ICON_IMAGE              = "\uE2CA";
+constexpr const char* ICON_PLUS_CIRCLE        = "\uE3D6";
+constexpr const char* ICON_TRASH              = "\uE4A6";
+constexpr const char* ICON_HISTORY            = "\uE1A0";
+constexpr const char* ICON_MICROPHONE         = "\uE326";
+constexpr const char* ICON_MICROPHONE_SLASH   = "\uE328";
 
 namespace color {
 

@@ -13,15 +13,19 @@
 #include "paths.h"
 #include "settings.h"
 #include "theme.h"
+#include "ui_const.h"
 #include "voice_client.h"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <chrono>
 #include <condition_variable>
+#include <cstdint>
 #include <deque>
 #include <filesystem>
 #include <mutex>
+#include <optional>
 #include <thread>
 
 namespace screen {
@@ -105,40 +109,40 @@ void ChatScreen::build_content(lv_obj_t* content) {
 
     const auto colors = view::palette(view_model().is_dark_mode());
 
-    const auto make_top_button = [&](const char* text, int x, lv_obj_t** label_out) {
+    const lv_font_t* icon_font = assets().load_font("Phosphor-Fill.ttf", 14);
+    if (!icon_font) {
+        icon_font = &lv_font_montserrat_12;
+    }
+    const auto make_icon_button = [&](const char* icon, int x, lv_event_cb_t callback) {
         auto* button = lv_button_create(panel);
         lv_obj_remove_style_all(button);
-        lv_obj_set_size(button, 44, 18);
+        lv_obj_set_size(button, 22, 18);
         lv_obj_align(button, LV_ALIGN_TOP_LEFT, x, 2);
-        lv_obj_set_style_radius(button, 9, 0);
+        lv_obj_set_style_radius(button, 6, 0);
         lv_obj_set_style_bg_color(button, colors.button, 0);
         lv_obj_set_style_bg_opa(button, LV_OPA_COVER, 0);
         lv_obj_set_style_border_width(button, 1, 0);
         lv_obj_set_style_border_color(button, colors.border, 0);
-        lv_obj_set_style_pad_hor(button, 2, 0);
-        lv_obj_set_style_pad_ver(button, 1, 0);
+        lv_obj_set_style_pad_all(button, 0, 0);
+        lv_obj_add_event_cb(button, callback, LV_EVENT_CLICKED, this);
         auto* label = lv_label_create(button);
-        lv_label_set_text(label, text);
-        auto* font = assets().load_standard_font(9, app::StandardFontWeight::Bold);
-        lv_obj_set_style_text_font(label, font ? font : &lv_font_montserrat_10, 0);
+        lv_label_set_text(label, icon);
+        lv_obj_set_style_text_font(label, icon_font, 0);
         lv_obj_set_style_text_color(label, colors.text, 0);
         lv_obj_center(label);
-        if (label_out) {
-            *label_out = label;
-        }
         return button;
     };
 
-    back_button_ = make_top_button("Image", 4, nullptr);
-    lv_obj_add_event_cb(back_button_, back_button_cb, LV_EVENT_CLICKED, this);
-    talk_button_ = make_top_button("Talk", 50, &talk_label_);
-    lv_obj_add_event_cb(talk_button_, talk_button_cb, LV_EVENT_CLICKED, this);
-    mute_button_ = make_top_button("Mute", 96, &mute_label_);
-    lv_obj_add_event_cb(mute_button_, mute_button_cb, LV_EVENT_CLICKED, this);
+    back_button_ = make_icon_button(view::ICON_IMAGE, 4, back_button_cb);
+    new_chat_button_ = make_icon_button(view::ICON_PLUS_CIRCLE, 28, new_chat_button_cb);
+    clear_chat_button_ = make_icon_button(view::ICON_TRASH, 52, clear_chat_button_cb);
+    history_button_ = make_icon_button(view::ICON_HISTORY, 76, history_button_cb);
+    voice_button_ = make_icon_button(view::ICON_MICROPHONE_SLASH, 100, voice_button_cb);
+    voice_label_ = lv_obj_get_child(voice_button_, 0);
 
     header_label_ = lv_label_create(panel);
     lv_label_set_text(header_label_, "Chat");
-    lv_obj_set_size(header_label_, 172, 18);
+    lv_obj_set_size(header_label_, 190, 18);
     lv_label_set_long_mode(header_label_, LV_LABEL_LONG_DOT);
     lv_obj_set_style_text_align(header_label_, LV_TEXT_ALIGN_RIGHT, 0);
     lv_obj_align(header_label_, LV_ALIGN_TOP_RIGHT, -4, 2);
@@ -200,6 +204,89 @@ void ChatScreen::build_content(lv_obj_t* content) {
     lv_obj_set_style_text_font(send_label_, send_font ? send_font : &lv_font_montserrat_10, 0);
     lv_obj_set_style_text_color(send_label_, colors.background, 0);
     lv_obj_center(send_label_);
+
+    history_popup_ = lv_obj_create(panel);
+    lv_obj_remove_style_all(history_popup_);
+    lv_obj_set_size(history_popup_, 312, 112);
+    lv_obj_align(history_popup_, LV_ALIGN_TOP_MID, 0, 22);
+    lv_obj_set_style_radius(history_popup_, 6, 0);
+    lv_obj_set_style_bg_color(history_popup_, colors.surface, 0);
+    lv_obj_set_style_bg_opa(history_popup_, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(history_popup_, 1, 0);
+    lv_obj_set_style_border_color(history_popup_, colors.border, 0);
+    lv_obj_set_style_shadow_width(history_popup_, 10, 0);
+    lv_obj_set_style_shadow_opa(history_popup_, LV_OPA_20, 0);
+    lv_obj_set_style_shadow_color(history_popup_, lv_color_black(), 0);
+    lv_obj_set_style_pad_all(history_popup_, 4, 0);
+    lv_obj_clear_flag(history_popup_, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(history_popup_, LV_OBJ_FLAG_HIDDEN);
+
+    history_title_label_ = lv_label_create(history_popup_);
+    lv_label_set_text(history_title_label_, "Previous chats");
+    lv_obj_set_width(history_title_label_, LV_PCT(100));
+    lv_label_set_long_mode(history_title_label_, LV_LABEL_LONG_DOT);
+    auto* history_title_font = assets().load_standard_font(9, app::StandardFontWeight::Bold);
+    lv_obj_set_style_text_font(history_title_label_,
+                               history_title_font ? history_title_font : &lv_font_montserrat_10,
+                               0);
+    lv_obj_set_style_text_color(history_title_label_, colors.text, 0);
+    lv_obj_align(history_title_label_, LV_ALIGN_TOP_LEFT, 0, 0);
+
+    history_list_ = lv_obj_create(history_popup_);
+    lv_obj_remove_style_all(history_list_);
+    lv_obj_set_width(history_list_, LV_PCT(100));
+    lv_obj_set_height(history_list_, 84);
+    lv_obj_align(history_list_, LV_ALIGN_TOP_MID, 0, 16);
+    lv_obj_set_style_pad_row(history_list_, 2, 0);
+    lv_obj_clear_flag(history_list_, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(history_list_, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_scroll_dir(history_list_, LV_DIR_VER);
+    lv_obj_set_scrollbar_mode(history_list_, LV_SCROLLBAR_MODE_AUTO);
+    lv_obj_set_flex_flow(history_list_, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_flex_align(history_list_, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
+
+    clear_confirm_overlay_ = lv_obj_create(panel);
+    lv_obj_remove_style_all(clear_confirm_overlay_);
+    lv_obj_set_size(clear_confirm_overlay_, LV_PCT(100), LV_PCT(100));
+    lv_obj_align(clear_confirm_overlay_, LV_ALIGN_TOP_LEFT, 0, 0);
+    lv_obj_set_style_bg_color(clear_confirm_overlay_, lv_color_black(), 0);
+    lv_obj_set_style_bg_opa(clear_confirm_overlay_, LV_OPA_50, 0);
+    lv_obj_clear_flag(clear_confirm_overlay_, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(clear_confirm_overlay_, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_flag(clear_confirm_overlay_, LV_OBJ_FLAG_HIDDEN);
+
+    auto* confirm_panel = lv_obj_create(clear_confirm_overlay_);
+    lv_obj_remove_style_all(confirm_panel);
+    lv_obj_set_size(confirm_panel, 220, 52);
+    lv_obj_center(confirm_panel);
+    lv_obj_set_style_radius(confirm_panel, 6, 0);
+    lv_obj_set_style_bg_color(confirm_panel, colors.surface, 0);
+    lv_obj_set_style_bg_opa(confirm_panel, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(confirm_panel, 1, 0);
+    lv_obj_set_style_border_color(confirm_panel, colors.border, 0);
+    lv_obj_clear_flag(confirm_panel, LV_OBJ_FLAG_SCROLLABLE);
+
+    auto* confirm_title = lv_label_create(confirm_panel);
+    lv_label_set_text(confirm_title, "Clear this chat?");
+    lv_obj_set_width(confirm_title, LV_PCT(100));
+    lv_obj_set_style_text_align(confirm_title, LV_TEXT_ALIGN_CENTER, 0);
+    auto* confirm_title_font = assets().load_standard_font(10, app::StandardFontWeight::Bold);
+    lv_obj_set_style_text_font(confirm_title,
+                               confirm_title_font ? confirm_title_font : &lv_font_montserrat_10,
+                               0);
+    lv_obj_set_style_text_color(confirm_title, colors.text, 0);
+    lv_obj_align(confirm_title, LV_ALIGN_TOP_MID, 0, 7);
+
+    auto* confirm_hint = lv_label_create(confirm_panel);
+    lv_label_set_text(confirm_hint, "Enter = clear   Esc = cancel");
+    lv_obj_set_width(confirm_hint, LV_PCT(100));
+    lv_obj_set_style_text_align(confirm_hint, LV_TEXT_ALIGN_CENTER, 0);
+    auto* confirm_hint_font = assets().load_standard_font(8, app::StandardFontWeight::Regular);
+    lv_obj_set_style_text_font(confirm_hint,
+                               confirm_hint_font ? confirm_hint_font : &lv_font_montserrat_10,
+                               0);
+    lv_obj_set_style_text_color(confirm_hint, colors.text_disabled, 0);
+    lv_obj_align(confirm_hint, LV_ALIGN_BOTTOM_MID, 0, -8);
 }
 
 void ChatScreen::load_chat_context() {
@@ -224,6 +311,7 @@ void ChatScreen::load_chat_context() {
     has_api_key_ = !api_key.empty();
     has_gemini_key_ = !settings_.gemini_api_key.empty();
     voice_enabled_ = settings_.voice_mode_enabled;
+    muted_->store(!voice_enabled_);
 
     const auto chat_root = platform::chat::root_from_settings_path(paths_.settings_file());
     std::string store_error;
@@ -370,28 +458,44 @@ void ChatScreen::refresh_buttons() {
     if (send_label_) {
         lv_label_set_text(send_label_, busy_ ? "..." : "Send");
     }
-    if (talk_label_) {
-        lv_label_set_text(talk_label_, recording_ ? "Stop" : "Talk");
-        lv_obj_set_style_text_color(talk_label_,
-                                    voice_ready() ? colors.text : colors.text_disabled,
-                                    0);
-    }
-    if (mute_label_) {
-        lv_label_set_text(mute_label_, muted_->load() ? "Unmute" : "Mute");
-        lv_obj_set_style_text_color(mute_label_,
-                                    voice_ready() ? colors.text : colors.text_disabled,
-                                    0);
-    }
-    const auto style_button = [&](lv_obj_t* button, bool focused) {
+    const bool locked = conversation_actions_locked();
+    const auto style_button = [&](lv_obj_t* button,
+                                  bool focused,
+                                  bool enabled,
+                                  std::optional<lv_color_t> icon_color = std::nullopt) {
         if (!button) {
             return;
         }
         lv_obj_set_style_border_width(button, focused ? 2 : 1, 0);
         lv_obj_set_style_border_color(button, focused ? colors.primary : colors.border, 0);
+        auto* label = lv_obj_get_child(button, 0);
+        if (label) {
+            lv_obj_set_style_text_color(
+                label,
+                icon_color.has_value()
+                    ? *icon_color
+                    : (enabled ? colors.text : colors.text_disabled),
+                0);
+        }
     };
-    style_button(back_button_, focus_control_ == FocusControl::Image);
-    style_button(talk_button_, focus_control_ == FocusControl::Talk);
-    style_button(mute_button_, focus_control_ == FocusControl::Mute);
+    style_button(back_button_, focus_control_ == FocusControl::Image, true);
+    style_button(new_chat_button_, focus_control_ == FocusControl::NewChat, !locked);
+    style_button(clear_chat_button_, focus_control_ == FocusControl::ClearChat, !locked);
+    style_button(history_button_, focus_control_ == FocusControl::History, !locked);
+    const bool voice_available = has_gemini_key_;
+    const bool voice_on = voice_enabled_ && voice_available;
+    if (voice_label_) {
+        lv_label_set_text(voice_label_, voice_on ? view::ICON_MICROPHONE
+                                                : view::ICON_MICROPHONE_SLASH);
+    }
+    style_button(voice_button_,
+                 focus_control_ == FocusControl::VoiceToggle,
+                 voice_available,
+                 voice_on ? colors.primary : colors.text_disabled);
+}
+
+bool ChatScreen::conversation_actions_locked() const {
+    return busy_ || recording_ || transcribing_;
 }
 
 bool ChatScreen::voice_ready() const {
@@ -419,6 +523,48 @@ bool ChatScreen::handle_key(uint32_t key, bool long_pressed) {
     if (long_pressed) {
         return false;
     }
+
+    if (history_open_) {
+        if (key == LV_KEY_ESC) {
+            close_history();
+            return true;
+        }
+        if (key == LV_KEY_UP) {
+            select_history_index(-1);
+            return true;
+        }
+        if (key == LV_KEY_DOWN) {
+            select_history_index(1);
+            return true;
+        }
+        if (key == platform::kKeyPageUp) {
+            select_history_index(-4);
+            return true;
+        }
+        if (key == platform::kKeyPageDown) {
+            select_history_index(4);
+            return true;
+        }
+        if (key == LV_KEY_ENTER || key == '\r' || key == '\n' || key == ' ') {
+            load_selected_history();
+            return true;
+        }
+        return true;
+    }
+
+    if (clear_confirm_open_) {
+        if (key == LV_KEY_ESC || key == 'n' || key == 'N') {
+            hide_clear_confirm();
+            return true;
+        }
+        if (key == LV_KEY_ENTER || key == '\r' || key == '\n' || key == 'y' || key == 'Y') {
+            hide_clear_confirm();
+            clear_chat();
+            return true;
+        }
+        return true;
+    }
+
     if (key == LV_KEY_ESC) {
         if (recording_) {
             std::string stop_error;
@@ -464,25 +610,55 @@ bool ChatScreen::handle_key(uint32_t key, bool long_pressed) {
             activate_focused_control();
             return true;
         }
-        if (key == '\t') {
-            switch (focus_control_) {
-                case FocusControl::Image: focus_control_ = FocusControl::Talk; break;
-                case FocusControl::Talk: focus_control_ = FocusControl::Mute; break;
-                case FocusControl::Mute: focus_control_ = FocusControl::Input; break;
-                default: focus_control_ = FocusControl::Input; break;
+        if (key == '\t' ||
+            key == LV_KEY_LEFT ||
+            key == LV_KEY_RIGHT) {
+            static constexpr std::array<FocusControl, 5> kControls = {
+                FocusControl::Image,
+                FocusControl::NewChat,
+                FocusControl::ClearChat,
+                FocusControl::History,
+                FocusControl::VoiceToggle,
+            };
+            const auto current = std::find(kControls.begin(), kControls.end(), focus_control_);
+            std::size_t index = current == kControls.end()
+                                    ? 0
+                                    : static_cast<std::size_t>(std::distance(kControls.begin(), current));
+            if (key == '\t' || key == LV_KEY_RIGHT) {
+                index = (index + 1) % kControls.size();
             }
+            else {
+                index = (index + kControls.size() - 1) % kControls.size();
+            }
+            focus_control_ = kControls[index];
             refresh_focus();
             return true;
         }
-        if (key == LV_KEY_DOWN || key == LV_KEY_RIGHT || key == LV_KEY_LEFT) {
+        if (key == LV_KEY_UP || key == LV_KEY_DOWN) {
             focus_control_ = FocusControl::Input;
             refresh_focus();
             return true;
+        }
+        if (is_printable_key(key)) {
+            focus_control_ = FocusControl::Input;
+            refresh_focus();
+            return handle_key(key, false);
         }
         return true;
     }
 
     if (key == '\t') {
+        focus_control_ = FocusControl::Image;
+        refresh_focus();
+        return true;
+    }
+
+    if (key == LV_KEY_LEFT) {
+        focus_control_ = FocusControl::VoiceToggle;
+        refresh_focus();
+        return true;
+    }
+    if (key == LV_KEY_RIGHT) {
         focus_control_ = FocusControl::Image;
         refresh_focus();
         return true;
@@ -537,18 +713,20 @@ bool ChatScreen::handle_key(uint32_t key, bool long_pressed) {
 void ChatScreen::activate_focused_control() {
     switch (focus_control_) {
         case FocusControl::Image:
+            cancel_speaking();
             view_model().show_apple_page();
             break;
-        case FocusControl::Talk:
-            if (recording_) {
-                stop_recording_and_transcribe();
-            }
-            else {
-                begin_recording();
-            }
+        case FocusControl::NewChat:
+            new_chat();
             break;
-        case FocusControl::Mute:
-            toggle_mute();
+        case FocusControl::ClearChat:
+            show_clear_confirm();
+            break;
+        case FocusControl::History:
+            open_history();
+            break;
+        case FocusControl::VoiceToggle:
+            toggle_voice_mode();
             break;
         case FocusControl::Input:
             break;
@@ -560,7 +738,7 @@ void ChatScreen::begin_recording() {
         return;
     }
     if (!voice_enabled_) {
-        set_status("Enable Voice mode in Settings");
+        set_status("Voice chat is off");
         return;
     }
     if (!has_gemini_key_) {
@@ -602,7 +780,8 @@ void ChatScreen::stop_recording_and_transcribe() {
         return;
     }
     if (!voice_ready()) {
-        status_text_ = "Set Gemini API key in Settings";
+        status_text_ = voice_enabled_ ? "Set Gemini API key in Settings"
+                                      : "Voice chat is off";
         refresh_header();
         refresh_buttons();
         return;
@@ -781,14 +960,291 @@ void ChatScreen::start_speaking(const std::string& reply) {
     }).detach();
 }
 
-void ChatScreen::toggle_mute() {
-    const bool next = !muted_->load();
-    muted_->store(next);
-    if (next) {
+void ChatScreen::toggle_voice_mode() {
+    const bool next = !voice_enabled_;
+    if (next && !has_gemini_key_) {
+        set_status("Set Gemini API key in Settings");
+        return;
+    }
+    if (!next) {
+        if (recording_) {
+            std::string stop_error;
+            app::stop_voice_recording(stop_error);
+            recording_ = false;
+            std::error_code remove_error;
+            std::filesystem::remove(pending_audio_path_, remove_error);
+        }
         cancel_speaking();
+    }
+    voice_enabled_ = next;
+    muted_->store(!next);
+    settings_.voice_mode_enabled = next;
+    status_text_.clear();
+    std::string save_error;
+    if (!settings_.save(paths_.settings_file(), save_error)) {
+        status_text_ = "Could not save voice setting";
     }
     refresh_buttons();
     refresh_header();
+}
+
+void ChatScreen::save_selected_session_state(std::string_view session_id) {
+    const auto chat_root = platform::chat::root_from_settings_path(paths_.settings_file());
+    std::string store_error;
+    auto state = platform::chat::load_state(chat_root, store_error);
+    state.selected_session_id = std::string(session_id);
+    (void) platform::chat::save_state(chat_root, state, store_error);
+}
+
+bool ChatScreen::create_new_session(std::string& error) {
+    error.clear();
+    const auto chat_root = platform::chat::root_from_settings_path(paths_.settings_file());
+    if (!platform::chat::ensure_directories(chat_root, error)) {
+        return false;
+    }
+    platform::chat::Session session;
+    session.id = platform::chat::make_session_id();
+    session.title = "New Chat";
+    session.created_at = platform::chat::make_message_timestamp();
+    session.updated_at = session.created_at;
+    if (!platform::chat::save_session(
+            chat_root,
+            session,
+            error,
+            platform::chat::history_limit_bytes(settings_.chat_history_limit_mb))) {
+        return false;
+    }
+    session_id_ = session.id;
+    session_title_ = session.title;
+    messages_.clear();
+    save_selected_session_state(session_id_);
+    return true;
+}
+
+void ChatScreen::new_chat() {
+    if (conversation_actions_locked()) {
+        return;
+    }
+    cancel_speaking();
+    close_history();
+    hide_clear_confirm();
+    std::string error;
+    if (!create_new_session(error)) {
+        set_status(error.empty() ? "Could not start a new chat" : "New chat failed: " + error);
+        return;
+    }
+    input_buffer_.clear();
+    status_text_.clear();
+    focus_control_ = FocusControl::Input;
+    refresh_header();
+    refresh_messages();
+    refresh_input();
+    refresh_buttons();
+    refresh_focus();
+}
+
+void ChatScreen::clear_chat() {
+    if (conversation_actions_locked()) {
+        return;
+    }
+    cancel_speaking();
+    close_history();
+    hide_clear_confirm();
+    const auto chat_root = platform::chat::root_from_settings_path(paths_.settings_file());
+    if (!session_id_.empty()) {
+        std::error_code exists_error;
+        const auto path = platform::chat::sessions_dir(chat_root) / (session_id_ + ".ini");
+        if (std::filesystem::exists(path, exists_error) && !exists_error) {
+            std::string delete_error;
+            if (!platform::chat::delete_session(chat_root, session_id_, delete_error)) {
+                set_status("Clear failed: " + delete_error);
+                return;
+            }
+        }
+    }
+    std::string error;
+    const bool created = create_new_session(error);
+    if (!created) {
+        session_id_.clear();
+        session_title_ = "New Chat";
+        messages_.clear();
+        save_selected_session_state({});
+    }
+    input_buffer_.clear();
+    status_text_ = created ? std::string("Chat cleared")
+                           : (error.empty() ? std::string("Chat cleared")
+                                            : "Chat cleared, but new session failed: " + error);
+    focus_control_ = FocusControl::Input;
+    refresh_header();
+    refresh_messages();
+    refresh_input();
+    refresh_buttons();
+    refresh_focus();
+}
+
+void ChatScreen::open_history() {
+    if (conversation_actions_locked() || !history_popup_) {
+        return;
+    }
+    const auto chat_root = platform::chat::root_from_settings_path(paths_.settings_file());
+    std::string error;
+    history_sessions_ = platform::chat::list_sessions(chat_root, error);
+    history_selected_index_ = 0;
+    if (!session_id_.empty()) {
+        for (std::size_t index = 0; index < history_sessions_.size(); ++index) {
+            if (history_sessions_[index].id == session_id_) {
+                history_selected_index_ = index;
+                break;
+            }
+        }
+    }
+    history_open_ = true;
+    refresh_history_popup();
+    lv_obj_move_foreground(history_popup_);
+    lv_obj_remove_flag(history_popup_, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_move_foreground(history_popup_);
+}
+
+void ChatScreen::close_history() {
+    history_open_ = false;
+    if (history_popup_ && lv_obj_is_valid(history_popup_)) {
+        lv_obj_add_flag(history_popup_, LV_OBJ_FLAG_HIDDEN);
+    }
+    focus_control_ = FocusControl::Input;
+    refresh_focus();
+}
+
+void ChatScreen::refresh_history_popup() {
+    if (!history_list_ || !history_title_label_) {
+        return;
+    }
+    const auto colors = view::palette(view_model().is_dark_mode());
+    lv_obj_clean(history_list_);
+    history_rows_.clear();
+    if (history_sessions_.empty()) {
+        lv_label_set_text(history_title_label_, "Previous chats");
+        auto* empty = lv_label_create(history_list_);
+        lv_label_set_text(empty, "No saved chats");
+        lv_obj_set_width(empty, LV_PCT(100));
+        lv_obj_set_style_text_align(empty, LV_TEXT_ALIGN_CENTER, 0);
+        auto* font = assets().load_standard_font(10, app::StandardFontWeight::Regular);
+        lv_obj_set_style_text_font(empty, font ? font : &lv_font_montserrat_10, 0);
+        lv_obj_set_style_text_color(empty, colors.text_disabled, 0);
+        lv_obj_set_style_pad_top(empty, 26, 0);
+        return;
+    }
+
+    const std::string history_title =
+        "Previous chats (" + std::to_string(history_sessions_.size()) + ")";
+    lv_label_set_text(history_title_label_, history_title.c_str());
+    auto* title_font = assets().load_standard_font(9, app::StandardFontWeight::Bold);
+    auto* meta_font = assets().load_standard_font(8, app::StandardFontWeight::Regular);
+    for (std::size_t index = 0; index < history_sessions_.size(); ++index) {
+        const auto& session = history_sessions_[index];
+        const bool selected = index == history_selected_index_;
+        auto* row = lv_obj_create(history_list_);
+        lv_obj_remove_style_all(row);
+        lv_obj_set_width(row, LV_PCT(100));
+        lv_obj_set_height(row, 19);
+        lv_obj_set_style_radius(row, 4, 0);
+        lv_obj_set_style_bg_color(row, selected ? colors.primary : colors.button, 0);
+        lv_obj_set_style_bg_opa(row, selected ? LV_OPA_30 : LV_OPA_COVER, 0);
+        lv_obj_set_style_border_width(row, selected ? 1 : 0, 0);
+        lv_obj_set_style_border_color(row, colors.primary, 0);
+        lv_obj_set_style_pad_left(row, 4, 0);
+        lv_obj_set_style_pad_right(row, 4, 0);
+        lv_obj_set_style_pad_top(row, 0, 0);
+        lv_obj_set_style_pad_bottom(row, 0, 0);
+        lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
+        lv_obj_set_flex_align(row, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+        lv_obj_clear_flag(row, LV_OBJ_FLAG_SCROLLABLE);
+        lv_obj_add_flag(row, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_add_event_cb(row, history_row_clicked_cb, LV_EVENT_CLICKED, this);
+        lv_obj_set_user_data(row, reinterpret_cast<void*>(static_cast<std::uintptr_t>(index + 1)));
+
+        auto* title = lv_label_create(row);
+        lv_label_set_text(title, session.title.empty() ? "New Chat" : session.title.c_str());
+        lv_obj_set_width(title, 210);
+        lv_label_set_long_mode(title, LV_LABEL_LONG_DOT);
+        lv_obj_set_style_text_font(title, title_font ? title_font : &lv_font_montserrat_10, 0);
+        lv_obj_set_style_text_color(title, colors.text, 0);
+
+        std::string timestamp = session.updated_at.empty() ? session.created_at : session.updated_at;
+        if (timestamp.size() >= 16 && timestamp[10] == 'T') {
+            timestamp = timestamp.substr(5, 5) + " " + timestamp.substr(11, 5);
+        }
+        auto* meta = lv_label_create(row);
+        lv_label_set_text(meta, timestamp.c_str());
+        lv_obj_set_width(meta, 72);
+        lv_label_set_long_mode(meta, LV_LABEL_LONG_DOT);
+        lv_obj_set_style_text_align(meta, LV_TEXT_ALIGN_RIGHT, 0);
+        lv_obj_set_style_text_font(meta, meta_font ? meta_font : &lv_font_montserrat_10, 0);
+        lv_obj_set_style_text_color(meta, colors.text_disabled, 0);
+        history_rows_.push_back(row);
+    }
+    if (history_selected_index_ < history_rows_.size()) {
+        lv_obj_scroll_to_view_recursive(history_rows_[history_selected_index_], LV_ANIM_OFF);
+    }
+}
+
+void ChatScreen::select_history_index(int delta) {
+    if (history_sessions_.empty()) {
+        return;
+    }
+    const int count = static_cast<int>(history_sessions_.size());
+    int index = static_cast<int>(history_selected_index_) + delta;
+    index %= count;
+    if (index < 0) {
+        index += count;
+    }
+    history_selected_index_ = static_cast<std::size_t>(index);
+    refresh_history_popup();
+}
+
+void ChatScreen::load_selected_history() {
+    if (history_selected_index_ >= history_sessions_.size()) {
+        close_history();
+        return;
+    }
+    const auto id = history_sessions_[history_selected_index_].id;
+    const auto chat_root = platform::chat::root_from_settings_path(paths_.settings_file());
+    std::string error;
+    auto session = platform::chat::load_session(chat_root, id, error);
+    if (!session) {
+        close_history();
+        set_status(error.empty() ? "Could not load chat" : "Load failed: " + error);
+        return;
+    }
+    cancel_speaking();
+    session_id_ = session->id;
+    session_title_ = session->title;
+    messages_ = session->messages;
+    input_buffer_.clear();
+    status_text_.clear();
+    save_selected_session_state(session_id_);
+    close_history();
+    focus_control_ = FocusControl::Input;
+    refresh_header();
+    refresh_messages();
+    refresh_input();
+    refresh_buttons();
+    refresh_focus();
+}
+
+void ChatScreen::show_clear_confirm() {
+    if (conversation_actions_locked() || !clear_confirm_overlay_) {
+        return;
+    }
+    clear_confirm_open_ = true;
+    lv_obj_move_foreground(clear_confirm_overlay_);
+    lv_obj_remove_flag(clear_confirm_overlay_, LV_OBJ_FLAG_HIDDEN);
+}
+
+void ChatScreen::hide_clear_confirm() {
+    clear_confirm_open_ = false;
+    if (clear_confirm_overlay_ && lv_obj_is_valid(clear_confirm_overlay_)) {
+        lv_obj_add_flag(clear_confirm_overlay_, LV_OBJ_FLAG_HIDDEN);
+    }
 }
 
 void ChatScreen::begin_send() {
@@ -963,11 +1419,19 @@ void ChatScreen::worker_timer_cb(lv_timer_t* timer) {
             }
             else {
                 screen->input_buffer_ = transcription.text;
-                screen->status_text_.clear();
-                screen->refresh_input();
-                screen->refresh_header();
-                if (!screen->busy_) {
-                    screen->begin_send();
+                if (!screen->voice_enabled_) {
+                    screen->status_text_ = "Voice chat is off";
+                    screen->refresh_input();
+                    screen->refresh_header();
+                    screen->refresh_buttons();
+                }
+                else {
+                    screen->status_text_.clear();
+                    screen->refresh_input();
+                    screen->refresh_header();
+                    if (!screen->busy_) {
+                        screen->begin_send();
+                    }
                 }
             }
         }
@@ -1023,24 +1487,49 @@ void ChatScreen::back_button_cb(lv_event_t* event) {
     }
 }
 
-void ChatScreen::talk_button_cb(lv_event_t* event) {
+void ChatScreen::new_chat_button_cb(lv_event_t* event) {
+    auto* screen = static_cast<ChatScreen*>(lv_event_get_user_data(event));
+    if (screen) {
+        screen->new_chat();
+    }
+}
+
+void ChatScreen::clear_chat_button_cb(lv_event_t* event) {
+    auto* screen = static_cast<ChatScreen*>(lv_event_get_user_data(event));
+    if (screen) {
+        screen->show_clear_confirm();
+    }
+}
+
+void ChatScreen::history_button_cb(lv_event_t* event) {
+    auto* screen = static_cast<ChatScreen*>(lv_event_get_user_data(event));
+    if (screen) {
+        screen->open_history();
+    }
+}
+
+void ChatScreen::voice_button_cb(lv_event_t* event) {
+    auto* screen = static_cast<ChatScreen*>(lv_event_get_user_data(event));
+    if (screen) {
+        screen->toggle_voice_mode();
+    }
+}
+
+void ChatScreen::history_row_clicked_cb(lv_event_t* event) {
     auto* screen = static_cast<ChatScreen*>(lv_event_get_user_data(event));
     if (!screen) {
         return;
     }
-    if (screen->recording_) {
-        screen->stop_recording_and_transcribe();
+    auto* target = static_cast<lv_obj_t*>(lv_event_get_target(event));
+    if (!target) {
+        return;
     }
-    else {
-        screen->begin_recording();
+    const auto encoded = reinterpret_cast<std::uintptr_t>(lv_obj_get_user_data(target));
+    if (encoded == 0) {
+        return;
     }
-}
-
-void ChatScreen::mute_button_cb(lv_event_t* event) {
-    auto* screen = static_cast<ChatScreen*>(lv_event_get_user_data(event));
-    if (screen) {
-        screen->toggle_mute();
-    }
+    screen->history_selected_index_ = static_cast<std::size_t>(encoded - 1);
+    screen->load_selected_history();
 }
 
 void ChatScreen::send_button_cb(lv_event_t* event) {

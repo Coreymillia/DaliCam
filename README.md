@@ -23,7 +23,7 @@ DaliCam currently provides:
 - auto-hiding gallery overlays that stay out of the way while browsing
 - compact scrollable settings with provider-aware API key and model controls
 - **Chatbot** for text chat on the device and in the WebUI with separate chat-provider selection (Gemini, OpenAI, Meta, or DeepSeek), curated **Chat Personas**, custom persona editing, saved conversations, and DeepSeek thinking-mode control
-- optional on-device **voice chatbot** using Gemini transcription and Gemini TTS with 30 voices, chat-persona-linked voice defaults, Talk/Stop, Mute/Unmute, and physical volume-key support — **voice mode requires a Gemini API key**
+- optional on-device **voice chatbot** using Gemini transcription and Gemini TTS with 30 voices, chat-persona-linked voice defaults, a single Voice on/off toggle, Fn+P push-to-talk, and physical volume-key support — **voice mode requires a Gemini API key**
 - 5-button device toolbar (**AI**, **Photos**, **Settings**, **Capture**, **Chat**) for switching between image and chat workflows
 - QR code overlay in device settings for WebUI access, the eBay store, YouTube channel, and GitHub repository
 - idle screensaver with selectable timeout, AI Gallery slideshow, live Camera preview, Mixed (Camera + AI) mode, and procedural Scope, Rain, Orbit, Pulse, and CRT animations
@@ -173,7 +173,7 @@ The settings screen uses a compact scrollable row layout with collapsible sectio
 - **WebUI QR** — shows the WebUI URL and password status; opens the QR overlay with the WebUI QR code
 - **QR Codes** — opens a full-screen overlay with QR codes for the WebUI, eBay store, YouTube channel, and GitHub repository, plus the WebUI password hint
 
-Up/Down moves between rows (skipping collapsed sections), Enter/Right opens a section or opens QR codes, Left collapses a section, Left/Right changes values, typing edits the active API or DeepSeek key, Backspace deletes characters, Enter saves on normal rows, and Esc returns. Global device hotkeys: **Fn+B** opens Chatbot, **Fn+E** opens Settings, **Fn+A** opens the AI Gallery, **Fn+W** opens the Photo/Capture Gallery, **Fn+O** opens camera capture, **Fn+Q** opens the WebUI QR popup, **Fn+H** toggles context-sensitive shortcut help, **Fn+P** toggles voice recording, **Fn+J** takes a screenshot, **Fn+S/Fn+D** adjust volume, and **Fn+K** remains the Home key. Select **QR Codes** and press Enter/Right (or click it) to open the QR overlay; press Esc/Back or click the backdrop to close it. Use **Chat** on the main toolbar to toggle into the on-device Chatbot screen; the Chatbot screen has an **Image** button (or Esc) to return to the image workflow. On the Chatbot screen you can type and send text messages, or use **Talk/Stop** for voice input and **Mute/Unmute** for spoken replies when Voice mode is enabled and a Gemini API key is configured. **Fn+P** starts and stops microphone recording directly from any natural-language text window (the image prompt box or Chat text input); when recording in Chat, stopping automatically transcribes, sends the message, and speaks the reply.
+Up/Down moves between rows (skipping collapsed sections), Enter/Right opens a section or opens QR codes, Left collapses a section, Left/Right changes values, typing edits the active API or DeepSeek key, Backspace deletes characters, Enter saves on normal rows, and Esc returns. Global device hotkeys: **Fn+B** opens Chatbot, **Fn+E** opens Settings, **Fn+A** opens the AI Gallery, **Fn+W** opens the Photo/Capture Gallery, **Fn+O** opens camera capture, **Fn+Q** opens the WebUI QR popup, **Fn+H** toggles context-sensitive shortcut help, **Fn+P** toggles voice recording, **Fn+J** takes a screenshot, **Fn+S/Fn+D** adjust volume, and **Fn+K** remains the Home key. Select **QR Codes** and press Enter/Right (or click it) to open the QR overlay; press Esc/Back or click the backdrop to close it. Use **Chat** on the main toolbar to toggle into the on-device Chatbot screen; the Chatbot screen has a compact top icon row and the **Image** icon (or Esc) returns to the image workflow. Use **Fn+Z / Fn+C** (Fn+Left / Fn+Right) to focus and cycle the top icons, **Enter** to activate one, **Fn+F / Fn+X** to scroll messages, and **Fn+P** to toggle microphone recording when Voice mode is on. **Fn+P** starts and stops microphone recording directly from any natural-language text window (the image prompt box or Chat text input); when recording in Chat, stopping automatically transcribes, sends the message, and speaks the reply.
 
 ### Screensaver
 
@@ -347,9 +347,9 @@ When enabled, the on-device Chatbot uses:
 
 The transcript becomes the normal user message and the assistant reply stays in the same shared text chat history. Spoken replies are synthesized in sentence-sized chunks: the first chunk starts playing as soon as it is ready while later chunks are prepared in the background.
 
-The Chat screen adds **Talk/Stop** and **Mute/Unmute** controls. Talk records a short clip with the device microphone, stops, transcribes, sends the text message, and speaks the reply when Voice mode is on. Mute stops current speech and suppresses playback while keeping text and voice input working.
+The Chat screen uses a single **Voice** toggle instead of separate Talk/Mute controls. When Voice is on, **Fn+P** records a short clip with the device microphone, stops, transcribes, sends the text message, and speaks the reply. Toggling Voice off persists the global Voice mode setting to **Off**, stops current recording/playback, and prevents Gemini transcription and TTS calls for replies. There is no separate mute control; use **Fn+S / Fn+D** volume keys if you want to silence output while leaving Voice mode enabled.
 
-**Microphone shortcut:** press **Fn+P** to start recording and **Fn+P** again to stop. This works from the image prompt box or the Chat text input, without tabbing to the Talk button. In Chat, stopping transcribes the clip, sends it as the next message, and speaks the reply when voice mode is enabled; in the image prompt box, the transcript is appended to the prompt. On the Chat screen you can also press **Tab** to move focus to **Talk**, then **Enter** or **Space** to start/stop recording.
+**Microphone shortcut:** press **Fn+P** to start recording and **Fn+P** again to stop. This works from the image prompt box or the Chat text input without focusing the top icons. In Chat, stopping transcribes the clip, sends it as the next message, and speaks the reply when voice mode is enabled; in the image prompt box, the transcript is appended to the prompt. On the Chat screen you can also focus the **Voice** icon with **Fn+Z/Fn+C** or **Tab** and press **Enter** or **Space** to toggle Voice mode.
 
 Physical volume keys adjust the system output volume through `wpctl`; on the CardputerZero keyboard these are **Fn+S** (volume down) and **Fn+D** (volume up), and they also work while the screensaver is showing. While a volume key is pressed, a temporary volume-level overlay appears on the device above all screens and hides shortly after the key is released. The **Sym** key types symbols such as `?`, `!`, `@`, and brackets in the Chat input. Use Up/Down or PageUp/PageDown (Fn+F/Fn+X, Fn+L/Fn+M on the device keyboard) or Home/End to scroll the chat history; Tab moves focus to the top controls.
 
@@ -375,9 +375,9 @@ Chatbot features:
 
 - text chat on the device and in the WebUI with Gemini, OpenAI, Meta, or DeepSeek chat providers
 - multi-turn conversation history sent to the selected provider
-- optional device-only voice conversations: Talk/Stop recording, Gemini transcription, a reply from the selected text Chat provider, and Gemini TTS playback with sentence-chunked synthesis for faster first audio
+- optional device-only voice conversations: Fn+P push-to-talk recording, Gemini transcription, a reply from the selected text Chat provider, and Gemini TTS playback with sentence-chunked synthesis for faster first audio
 - 30 Gemini TTS voices with chat-persona-linked Auto defaults and WebUI/device voice selection
-- Mute/Unmute, physical volume-key control, and voice settings persisted in `settings.ini` (**Gemini API key required for voice**)
+- single Voice on/off toggle that persists global Voice mode, stops current speech/recording, and makes no Gemini voice calls while off; volume keys provide output silence without disabling voice
 - **Fn+P** microphone shortcut from the image prompt or Chat text input (start/stop recording; requires Voice mode and a Gemini API key)
 - device Chat keyboard support for Sym symbols, history scrolling with Up/Down, PageUp/PageDown, Home/End, and Tab focus navigation
 - 11 curated chat personas: Neutral, Friendly, Tutor, Detective, Philosopher, Zen, Mythic Oracle, Roast Bot, Word Game Bot, Occam's Razor, and Quanta (a deep quantum-physics persona)
@@ -387,6 +387,18 @@ Chatbot features:
 - one shared conversation history between the device and WebUI
 
 **Chat history limits:** DaliCam keeps up to **10 saved chat sessions** and a configurable chat-history size limit (default **1 GB / 1024 MB**, set in WebUI **Settings → Storage & limits**; set 0 for no size cap). When either limit is exceeded, the oldest chat history/session is automatically removed so chat storage stays bounded. **Generated and captured images are never auto-deleted**; generated images have a configurable warning threshold instead (default 1024 MB).
+
+### Device Chat screen controls
+
+The on-device Chat screen keeps the persona/model header on the right and uses small icon buttons on the left:
+
+- **Image** — return to the image workflow
+- **New Chat** — start a fresh saved conversation while keeping previous chats in history
+- **Clear Chat** — asks for confirmation, deletes the current saved conversation, and starts a blank chat
+- **Previous Chats** — opens a collapsible dropdown list of saved conversations (shared with the WebUI); Up/Down selects, Enter loads, Esc closes. Loading cancels any current speech playback first.
+- **Voice** — toggles global Voice mode on/off and persists the setting; when off, Gemini transcription and TTS are not called for chat, and current recording/playback stops
+
+Keyboard controls: **Fn+Z / Fn+C** (Fn+Left / Fn+Right) focus and cycle the top icons, **Enter** activates the focused icon, **Fn+F / Fn+X** scroll message history, **Tab** also cycles focus, and **Esc** closes the history list or returns to Images. **New Chat, Clear Chat, and Previous Chats are disabled while a DeepSeek reply is in progress or while recording/transcribing.**
 
 ### Remote capture
 
@@ -602,7 +614,7 @@ These are the next ideas being considered for later work:
 - Online Listings is browser-only; it uses the uploaded item image and the AI provider selected in DaliCam settings (Meta uses `muse-spark-1.3` for listing text).
 - Video generation is WebUI-only and uses the provider selected in DaliCam settings: Meta `muse-video-2.0` or Gemini `gemini-omni-1.2-flash`; it does not add controls to the device UI. OpenAI video generation is not available yet.
 - Chatbot text chat is available on both the device and WebUI. It uses the selected Chat provider (Gemini, OpenAI, Meta, or DeepSeek), matching API key, and chat model, shares bounded conversation history, and automatically prunes the oldest chat history after 10 saved sessions or the configurable chat-history size limit (default 1 GB). DeepSeek is chat-only and does not appear in the image provider selector.
-- Device voice mode adds Gemini Transcribe 1 and Gemini 3.8 Flash-Lite TTS to the Chatbot, persists Voice mode/voice selection in `settings.ini`, supports 30 Gemini voices with chat-persona defaults and a global override, includes Talk/Stop and runtime Mute, and routes physical volume keys through `wpctl`. **Voice mode only works with a Gemini API key**, even when the text Chat provider is OpenAI, Meta, or DeepSeek.
+- Device voice mode adds Gemini Transcribe 1 and Gemini 3.8 Flash-Lite TTS to the Chatbot, persists Voice mode/voice selection in `settings.ini`, supports 30 Gemini voices with chat-persona defaults and a global override, includes a single persisted Voice on/off toggle and Fn+P push-to-talk, and routes physical volume keys through `wpctl`. **Voice mode only works with a Gemini API key**, even when the text Chat provider is OpenAI, Meta, or DeepSeek.
 - Device Settings can edit Gemini, OpenAI, and Meta provider API keys directly, plus the separate DeepSeek chat key. The WebUI remains easier for pasting long keys.
 - Device builds enforce a single DaliCam instance with a per-user lock file so duplicate launches cannot process chat or voice requests twice.
 - The device UI shows a progress overlay while generating images, and the WebUI keeps a clear generation status message with a disabled button until the request finishes.

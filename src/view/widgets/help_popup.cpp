@@ -50,8 +50,8 @@ constexpr std::array<HelpRow, 8> kChatRows = {{
     {"Fn+O / Fn+P", "Capture / Voice mic"},
     {"Fn+Q / Fn+J", "WebUI QR / Screenshot"},
     {"Fn+S / Fn+D", "Volume down / up"},
-    {"Tab / Enter", "Controls / Send"},
-    {"Up/Down/Esc", "Scroll / Images"},
+    {"Fn+Z/C · Enter", "Top icons / Send"},
+    {"Fn+F/X · Esc", "Scroll / Images"},
 }};
 
 } // namespace
