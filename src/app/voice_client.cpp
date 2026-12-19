@@ -16,6 +16,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <initializer_list>
 #include <iterator>
 #include <optional>
 #include <sstream>
@@ -38,7 +39,6 @@ constexpr std::string_view kInteractionsEndpoint =
     "https://generativelanguage.googleapis.com/v1beta/interactions?key=";
 constexpr std::string_view kTranscribeModel = "gemini-transcribe-1";
 constexpr std::string_view kTtsModel = "gemini-3.8-flash-lite-tts";
-constexpr int kTtsLeadingSilenceMs = 350;
 
 std::atomic<pid_t> recording_pid{-1};
 std::atomic<pid_t> playback_pid{-1};
@@ -127,6 +127,18 @@ bool write_text_file(const std::filesystem::path& path,
     }
     return true;
 }
+
+struct ScopedFileRemover {
+    explicit ScopedFileRemover(std::initializer_list<std::filesystem::path> files)
+        : paths(files) {}
+    ~ScopedFileRemover() {
+        for (const auto& path : paths) {
+            std::error_code remove_error;
+            std::filesystem::remove(path, remove_error);
+        }
+    }
+    std::vector<std::filesystem::path> paths;
+};
 
 bool write_binary_file(const std::filesystem::path& path,
                        const std::vector<std::uint8_t>& data,
@@ -879,11 +891,119 @@ VoiceTranscriptionResult transcribe_voice_audio(std::string_view api_key,
     return result;
 }
 
+std::vector<std::string> split_voice_reply_chunks(std::string_view text,
+                                                  std::size_t first_max_chars,
+                                                  std::size_t max_chars) {
+    std::string normalized;
+    normalized.reserve(text.size());
+    bool pending_space = false;
+    for (const char raw_ch : text) {
+        const auto ch = static_cast<unsigned char>(raw_ch);
+        if (std::isspace(ch)) {
+            pending_space = !normalized.empty();
+            continue;
+        }
+        if (pending_space) {
+            normalized.push_back(' ');
+            pending_space = false;
+        }
+        normalized.push_back(raw_ch);
+    }
+
+    std::vector<std::string> chunks;
+    if (normalized.empty()) {
+        return chunks;
+    }
+    first_max_chars = std::max<std::size_t>(1u, first_max_chars);
+    max_chars = std::max<std::size_t>(1u, max_chars);
+
+    std::size_t position = 0;
+    bool first_chunk = true;
+    while (position < normalized.size()) {
+        while (position < normalized.size() &&
+               std::isspace(static_cast<unsigned char>(normalized[position]))) {
+            ++position;
+        }
+        if (position >= normalized.size()) {
+            break;
+        }
+
+        const std::size_t remaining = normalized.size() - position;
+        const std::size_t limit = first_chunk ? first_max_chars : max_chars;
+        std::size_t take = std::min(limit, remaining);
+
+        if (take < remaining) {
+            std::size_t best_sentence = 0;
+            std::size_t best_clause = 0;
+            std::size_t best_space = 0;
+            const std::size_t min_boundary = std::max<std::size_t>(1u, (limit * 3u) / 5u);
+            const std::size_t window_end = position + take;
+            for (std::size_t index = position; index < window_end; ++index) {
+                const char ch = normalized[index];
+                const std::size_t length = index - position + 1;
+                if (ch == '.' || ch == '!' || ch == '?') {
+                    std::size_t after = index + 1;
+                    while (after < normalized.size() &&
+                           (normalized[after] == '"' || normalized[after] == '\'' ||
+                            normalized[after] == ')' || normalized[after] == ']')) {
+                        ++after;
+                    }
+                    if (after <= position + limit &&
+                        (after >= normalized.size() ||
+                         std::isspace(static_cast<unsigned char>(normalized[after])))) {
+                        best_sentence = after - position;
+                    }
+                }
+                else if (ch == ',' || ch == ';' || ch == ':' || ch == '-') {
+                    if (length >= min_boundary) {
+                        best_clause = length;
+                    }
+                }
+                else if (std::isspace(static_cast<unsigned char>(ch))) {
+                    if (length >= min_boundary) {
+                        best_space = length;
+                    }
+                }
+            }
+
+            if (best_sentence > 0) {
+                take = best_sentence;
+            }
+            else if (best_clause > 0) {
+                take = best_clause;
+            }
+            else if (best_space > 0) {
+                take = best_space;
+            }
+            else {
+                while (take > 1 &&
+                       position + take < normalized.size() &&
+                       (static_cast<unsigned char>(normalized[position + take]) & 0xC0) == 0x80) {
+                    --take;
+                }
+            }
+        }
+
+        std::size_t chunk_end = position + take;
+        while (chunk_end > position &&
+               std::isspace(static_cast<unsigned char>(normalized[chunk_end - 1]))) {
+            --chunk_end;
+        }
+        if (chunk_end > position) {
+            chunks.emplace_back(normalized.substr(position, chunk_end - position));
+        }
+        position += take;
+        first_chunk = false;
+    }
+    return chunks;
+}
+
 VoiceSynthesisResult synthesize_voice_speech(std::string_view api_key,
                                              std::string_view text,
                                              std::string_view voice_name,
                                              const std::filesystem::path& output_path,
-                                             const std::filesystem::path& temp_dir) {
+                                             const std::filesystem::path& temp_dir,
+                                             int leading_silence_ms) {
     VoiceSynthesisResult result;
     result.audio_path = output_path;
     if (api_key.empty()) {
@@ -900,10 +1020,15 @@ VoiceSynthesisResult synthesize_voice_speech(std::string_view api_key,
         result.message = "could not create temp directory: " + filesystem_error.message();
         return result;
     }
-    const auto request_path = temp_dir / "voice-tts-request.json";
-    const auto response_path = temp_dir / "voice-tts-response.json";
-    const auto error_path = temp_dir / "voice-tts-error.txt";
-    const auto http_code_path = temp_dir / "voice-tts-http.txt";
+    std::string temp_tag = output_path.stem().string();
+    if (temp_tag.empty()) {
+        temp_tag = "reply";
+    }
+    const auto request_path = temp_dir / ("voice-tts-" + temp_tag + "-request.json");
+    const auto response_path = temp_dir / ("voice-tts-" + temp_tag + "-response.json");
+    const auto error_path = temp_dir / ("voice-tts-" + temp_tag + "-error.txt");
+    const auto http_code_path = temp_dir / ("voice-tts-" + temp_tag + "-http.txt");
+    ScopedFileRemover temp_files{{request_path, response_path, error_path, http_code_path}};
 
     std::string body;
     body.append("{\n");
@@ -962,9 +1087,11 @@ VoiceSynthesisResult synthesize_voice_speech(std::string_view api_key,
         return result;
     }
     // The ES8389/PipeWire playback path takes a moment to wake up. Gemini TTS
-    // starts speaking within a few milliseconds, so pad the WAV with a short
-    // lead-in to keep the first word from being clipped.
-    (void) prepend_wav_silence(audio_bytes, kTtsLeadingSilenceMs);
+    // starts speaking within a few milliseconds, so pad the first WAV chunk with
+    // a short lead-in to keep the first word from being clipped.
+    if (leading_silence_ms > 0) {
+        (void) prepend_wav_silence(audio_bytes, leading_silence_ms);
+    }
     if (!write_binary_file(output_path, audio_bytes, write_error)) {
         result.message = write_error;
         return result;

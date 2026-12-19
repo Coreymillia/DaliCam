@@ -345,7 +345,7 @@ When enabled, the on-device Chatbot uses:
 2. The normal selected text Chat provider/model and Chat Persona
 3. **Text to speech:** `gemini-3.8-flash-lite-tts` with the selected Gemini voice
 
-The transcript becomes the normal user message and the assistant reply stays in the same shared text chat history.
+The transcript becomes the normal user message and the assistant reply stays in the same shared text chat history. Spoken replies are synthesized in sentence-sized chunks: the first chunk starts playing as soon as it is ready while later chunks are prepared in the background.
 
 The Chat screen adds **Talk/Stop** and **Mute/Unmute** controls. Talk records a short clip with the device microphone, stops, transcribes, sends the text message, and speaks the reply when Voice mode is on. Mute stops current speech and suppresses playback while keeping text and voice input working.
 
@@ -374,7 +374,7 @@ Chatbot features:
 
 - text chat on the device and in the WebUI with Gemini, OpenAI, Meta, or DeepSeek chat providers
 - multi-turn conversation history sent to the selected provider
-- optional device-only voice conversations: Talk/Stop recording, Gemini transcription, a reply from the selected text Chat provider, and Gemini TTS playback
+- optional device-only voice conversations: Talk/Stop recording, Gemini transcription, a reply from the selected text Chat provider, and Gemini TTS playback with sentence-chunked synthesis for faster first audio
 - 30 Gemini TTS voices with chat-persona-linked Auto defaults and WebUI/device voice selection
 - Mute/Unmute, physical volume-key control, and voice settings persisted in `settings.ini` (**Gemini API key required for voice**)
 - **Fn+P** microphone shortcut from the image prompt or Chat text input (start/stop recording; requires Voice mode and a Gemini API key)

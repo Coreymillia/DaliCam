@@ -57,6 +57,7 @@ private:
     void begin_recording();
     void stop_recording_and_transcribe();
     void start_speaking(const std::string& reply);
+    void cancel_speaking();
     void toggle_mute();
     void set_status(std::string status);
     bool voice_ready() const;
@@ -92,7 +93,6 @@ private:
     std::string pending_message_;
     std::string pending_session_id_;
     std::string pending_audio_path_;
-    std::string pending_tts_path_;
     lv_obj_t* back_button_{nullptr};
     lv_obj_t* talk_button_{nullptr};
     lv_obj_t* talk_label_{nullptr};

@@ -18,6 +18,9 @@
 #include <algorithm>
 #include <cctype>
 #include <chrono>
+#include <condition_variable>
+#include <deque>
+#include <filesystem>
 #include <mutex>
 #include <thread>
 
@@ -26,6 +29,7 @@ namespace {
 
 constexpr std::size_t kMaxInputLength = 1024;
 constexpr std::size_t kDisplayMessageLimit = 20;
+std::atomic<std::uint64_t> next_speak_generation{0};
 
 std::string trim(std::string value) {
     const auto not_space = [](unsigned char ch) {
@@ -52,8 +56,14 @@ struct ChatScreen::TranscribeState {
 
 struct ChatScreen::SpeakState {
     std::mutex mutex;
+    std::condition_variable cv;
+    std::deque<std::string> ready_paths;
+    bool synthesis_finished{false};
+    bool synthesis_failed{false};
+    std::string error;
     bool done{false};
     app::VoiceSynthesisResult result;
+    std::atomic_bool cancelled{false};
 };
 
 ChatScreen::ChatScreen(viewmodel::BaseViewModel& view_model,
@@ -74,6 +84,7 @@ ChatScreen::ChatScreen(viewmodel::BaseViewModel& view_model,
 }
 
 ChatScreen::~ChatScreen() {
+    cancel_speaking();
     if (recording_) {
         std::string stop_error;
         app::stop_voice_recording(stop_error);
@@ -416,7 +427,7 @@ bool ChatScreen::handle_key(uint32_t key, bool long_pressed) {
             refresh_buttons();
             refresh_header();
         }
-        app::stop_voice_playback();
+        cancel_speaking();
         view_model().show_apple_page();
         return true;
     }
@@ -556,7 +567,7 @@ void ChatScreen::begin_recording() {
         set_status("Set Gemini API key in Settings");
         return;
     }
-    app::stop_voice_playback();
+    cancel_speaking();
     pending_audio_path_ = (paths_.temp_dir() / "chat-voice-input.wav").string();
     std::string error;
     if (!app::start_voice_recording(pending_audio_path_, error)) {
@@ -615,33 +626,158 @@ void ChatScreen::stop_recording_and_transcribe() {
     }).detach();
 }
 
+void ChatScreen::cancel_speaking() {
+    if (speak_state_) {
+        speak_state_->cancelled.store(true);
+        speak_state_->cv.notify_all();
+        speak_state_.reset();
+    }
+    speaking_ = false;
+    app::stop_voice_playback();
+}
+
 void ChatScreen::start_speaking(const std::string& reply) {
+    cancel_speaking();
     if (!voice_ready() || muted_->load() || reply.empty()) {
         return;
     }
-    app::stop_voice_playback();
-    pending_tts_path_ = (paths_.temp_dir() / "chat-voice-reply.wav").string();
+    auto chunks = app::split_voice_reply_chunks(reply);
+    if (chunks.empty()) {
+        return;
+    }
+
     const auto voice = std::string(app::effective_voice_name(settings_.voice_name, personality_id_));
     auto state = std::make_shared<SpeakState>();
     speak_state_ = state;
     const auto api_key = settings_.gemini_api_key;
-    const auto output_path = pending_tts_path_;
     const auto temp_dir = paths_.temp_dir();
     const auto muted = muted_;
+    const auto generation = ++next_speak_generation;
     speaking_ = true;
     refresh_header();
-    std::thread([state, api_key, reply, voice, output_path, temp_dir, muted]() {
-        auto result = app::synthesize_voice_speech(api_key, reply, voice, output_path, temp_dir);
-        if (result.ok && !muted->load()) {
-            std::string play_error;
-            if (!app::play_voice_audio(result.audio_path, play_error)) {
-                result.ok = false;
-                result.message = play_error;
+
+    std::thread([state,
+                 api_key,
+                 chunks = std::move(chunks),
+                 voice,
+                 temp_dir,
+                 muted,
+                 generation]() {
+        for (std::size_t index = 0; index < chunks.size(); ++index) {
+            if (state->cancelled.load() || muted->load()) {
+                break;
             }
+            const auto output_path = temp_dir /
+                ("chat-voice-reply-" + std::to_string(generation) + "-" +
+                 std::to_string(index) + ".wav");
+            auto result = app::synthesize_voice_speech(
+                api_key,
+                chunks[index],
+                voice,
+                output_path,
+                temp_dir,
+                index == 0 ? app::kTtsLeadingSilenceMs : 0);
+            if (!result.ok) {
+                if (!state->cancelled.load() && !muted->load()) {
+                    std::lock_guard<std::mutex> lock(state->mutex);
+                    state->synthesis_failed = true;
+                    state->error = result.message.empty() ? "Voice synthesis failed." : result.message;
+                }
+                break;
+            }
+            if (state->cancelled.load() || muted->load()) {
+                std::error_code remove_error;
+                std::filesystem::remove(output_path, remove_error);
+                break;
+            }
+            {
+                std::lock_guard<std::mutex> lock(state->mutex);
+                state->ready_paths.push_back(output_path.string());
+            }
+            state->cv.notify_one();
         }
-        std::lock_guard<std::mutex> lock(state->mutex);
-        state->result = std::move(result);
-        state->done = true;
+        {
+            std::lock_guard<std::mutex> lock(state->mutex);
+            state->synthesis_finished = true;
+        }
+        state->cv.notify_all();
+    }).detach();
+
+    std::thread([state, muted]() {
+        bool playback_failed = false;
+        std::string playback_error;
+        while (true) {
+            std::string path;
+            {
+                std::unique_lock<std::mutex> lock(state->mutex);
+                state->cv.wait(lock, [&]() {
+                    return state->cancelled.load() ||
+                           !state->ready_paths.empty() ||
+                           state->synthesis_finished;
+                });
+                if (state->cancelled.load() || muted->load()) {
+                    break;
+                }
+                if (state->ready_paths.empty()) {
+                    if (state->synthesis_finished) {
+                        break;
+                    }
+                    continue;
+                }
+                path = std::move(state->ready_paths.front());
+                state->ready_paths.pop_front();
+            }
+            if (state->cancelled.load() || muted->load()) {
+                std::error_code remove_error;
+                std::filesystem::remove(path, remove_error);
+                break;
+            }
+            std::string play_error;
+            if (!app::play_voice_audio(path, play_error)) {
+                playback_failed = true;
+                playback_error = play_error.empty() ? "Voice playback failed." : play_error;
+                state->cancelled.store(true);
+                std::error_code remove_error;
+                std::filesystem::remove(path, remove_error);
+                break;
+            }
+            std::error_code remove_error;
+            std::filesystem::remove(path, remove_error);
+        }
+
+        {
+            std::lock_guard<std::mutex> lock(state->mutex);
+            for (const auto& leftover : state->ready_paths) {
+                std::error_code remove_error;
+                std::filesystem::remove(leftover, remove_error);
+            }
+            state->ready_paths.clear();
+            app::VoiceSynthesisResult result;
+            if (playback_failed) {
+                result.ok = false;
+                result.message = playback_error;
+                state->synthesis_failed = true;
+                if (state->error.empty()) {
+                    state->error = playback_error;
+                }
+            }
+            else if (state->synthesis_failed) {
+                result.ok = false;
+                result.message = state->error.empty()
+                                     ? std::string("Voice synthesis failed.")
+                                     : state->error;
+            }
+            else if (state->cancelled.load()) {
+                result.ok = false;
+                result.message = "Speech stopped.";
+            }
+            else {
+                result.ok = true;
+                result.message = "Speech saved.";
+            }
+            state->result = std::move(result);
+            state->done = true;
+        }
     }).detach();
 }
 
@@ -649,7 +785,7 @@ void ChatScreen::toggle_mute() {
     const bool next = !muted_->load();
     muted_->store(next);
     if (next) {
-        app::stop_voice_playback();
+        cancel_speaking();
     }
     refresh_buttons();
     refresh_header();
@@ -668,7 +804,7 @@ void ChatScreen::begin_send() {
     if (busy_) {
         return;
     }
-    app::stop_voice_playback();
+    cancel_speaking();
 
     const auto chat_root = platform::chat::root_from_settings_path(paths_.settings_file());
     std::string store_error;
@@ -882,6 +1018,7 @@ void ChatScreen::worker_timer_cb(lv_timer_t* timer) {
 void ChatScreen::back_button_cb(lv_event_t* event) {
     auto* screen = static_cast<ChatScreen*>(lv_event_get_user_data(event));
     if (screen) {
+        screen->cancel_speaking();
         screen->view_model().show_apple_page();
     }
 }

@@ -9,6 +9,7 @@
 #include <filesystem>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace app {
 
@@ -36,10 +37,17 @@ VoiceTranscriptionResult transcribe_voice_audio(std::string_view api_key,
                                                 const std::filesystem::path& audio_path,
                                                 const std::filesystem::path& temp_dir);
 
+inline constexpr int kTtsLeadingSilenceMs = 350;
+
+std::vector<std::string> split_voice_reply_chunks(std::string_view text,
+                                                  std::size_t first_max_chars = 110,
+                                                  std::size_t max_chars = 220);
+
 VoiceSynthesisResult synthesize_voice_speech(std::string_view api_key,
                                              std::string_view text,
                                              std::string_view voice_name,
                                              const std::filesystem::path& output_path,
-                                             const std::filesystem::path& temp_dir);
+                                             const std::filesystem::path& temp_dir,
+                                             int leading_silence_ms = kTtsLeadingSilenceMs);
 
 } // namespace app
