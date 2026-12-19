@@ -848,6 +848,20 @@ std::string current_utc_timestamp() {
     return buffer.data();
 }
 
+std::string current_local_date() {
+    const auto now = std::chrono::system_clock::now();
+    const auto now_time = std::chrono::system_clock::to_time_t(now);
+    std::tm local_time{};
+#if defined(_WIN32)
+    localtime_s(&local_time, &now_time);
+#else
+    localtime_r(&now_time, &local_time);
+#endif
+    std::array<char, 16> buffer{};
+    std::strftime(buffer.data(), buffer.size(), "%Y-%m-%d", &local_time);
+    return buffer.data();
+}
+
 std::string build_online_listing_prompt(std::string_view seller_notes,
                                         std::string_view personality_prompt,
                                         std::string_view custom_instructions) {
@@ -1936,6 +1950,12 @@ bool ImageViewerServer::handle_client(int client_fd) {
                                            ? (extension == ".png" ? "image/png" : "image/jpeg")
                                            : content_type;
         state.active_image_created_at = current_utc_timestamp();
+        const auto today = current_local_date();
+        if (state.daily_upload_date != today) {
+            state.daily_upload_date = today;
+            state.daily_upload_count = 0;
+        }
+        ++state.daily_upload_count;
         if (!platform::listings::save_state(listings_dir_, state, store_error)) {
             return send_text(client_fd, 500, "Internal Server Error", "application/json", json_error_body(store_error));
         }
@@ -2052,6 +2072,35 @@ bool ImageViewerServer::handle_client(int client_fd) {
         return send_text(client_fd, 200, "OK", "application/json", build_listings_state_json());
     }
 
+    if (request.method == "POST" && path == "/api/listings/deepseek-settings") {
+        const auto fields = parse_urlencoded_form(request.body);
+        const auto field = [&](std::string_view name) -> std::string {
+            const auto it = fields.find(std::string(name));
+            return it == fields.end() ? std::string() : it->second;
+        };
+        std::string store_error;
+        auto state = platform::listings::load_state(listings_dir_, store_error);
+        const auto enabled_it = fields.find("enabled");
+        if (enabled_it != fields.end()) {
+            const auto enabled = lowercase(trim(enabled_it->second));
+            state.deepseek_enabled = enabled == "yes" || enabled == "true" ||
+                                     enabled == "1" || enabled == "on";
+        }
+        const auto thinking_it = fields.find("reasoning");
+        if (thinking_it != fields.end()) {
+            const auto thinking = lowercase(trim(thinking_it->second));
+            if (!app::Settings::is_supported_deepseek_thinking(thinking)) {
+                return send_text(client_fd, 400, "Bad Request", "application/json",
+                                 json_error_body("Unsupported DeepSeek reasoning setting."));
+            }
+            state.deepseek_thinking = thinking;
+        }
+        if (!platform::listings::save_state(listings_dir_, state, store_error)) {
+            return send_text(client_fd, 500, "Internal Server Error", "application/json", json_error_body(store_error));
+        }
+        return send_text(client_fd, 200, "OK", "application/json", build_listings_state_json());
+    }
+
     if (request.method == "POST" && path == "/api/listings/custom-instructions") {
         const auto fields = parse_urlencoded_form(request.body);
         std::string store_error;
@@ -2104,21 +2153,7 @@ bool ImageViewerServer::handle_client(int client_fd) {
                                              ? field("custom_instructions")
                                              : state.custom_instructions;
         const auto settings = load_settings_snapshot();
-        const auto provider = app::Settings::provider_from_setting(settings.generation_provider);
-        const auto provider_name = std::string(app::provider_label(provider));
-        const auto& api_key = provider == app::GenerationProvider::OpenAI
-                                  ? settings.openai_api_key
-                                  : (provider == app::GenerationProvider::Meta ? settings.meta_api_key
-                                                                               : settings.gemini_api_key);
-        const auto& model = provider == app::GenerationProvider::OpenAI
-                                ? settings.openai_model
-                                : (provider == app::GenerationProvider::Meta ? settings.meta_model
-                                                                             : settings.gemini_model);
-        if (api_key.empty()) {
-            return send_text(client_fd, 400, "Bad Request", "application/json",
-                             json_error_body("Set the " + provider_name + " API key in DaliCam settings first."));
-        }
-
+        app::ListingGenerationResult result;
         const auto prompt = build_online_listing_prompt(seller_notes, personality_it->prompt, custom_instructions);
         const auto temp_dir = std::filesystem::temp_directory_path() / "dalicam-webui";
         std::filesystem::create_directories(temp_dir, filesystem_error);
@@ -2126,13 +2161,43 @@ bool ImageViewerServer::handle_client(int client_fd) {
             return send_text(client_fd, 500, "Internal Server Error", "application/json",
                              json_error_body("Unable to create temporary directory."));
         }
-
-        const auto result = app::generate_listing_request(provider,
-                                                          api_key,
-                                                          model,
-                                                          prompt,
-                                                          image_path,
-                                                          temp_dir);
+        if (state.deepseek_enabled) {
+            if (settings.deepseek_api_key.empty()) {
+                return send_text(client_fd, 400, "Bad Request", "application/json",
+                                 json_error_body("Set the DeepSeek API key in the Chatbot page first."));
+            }
+            const auto model = settings.deepseek_chat_model.empty()
+                                   ? std::string(app::kDefaultDeepSeekChatModel)
+                                   : settings.deepseek_chat_model;
+            result = app::generate_deepseek_listing_request(settings.deepseek_api_key,
+                                                            model,
+                                                            prompt,
+                                                            image_path,
+                                                            temp_dir,
+                                                            state.deepseek_thinking);
+        }
+        else {
+            const auto provider = app::Settings::provider_from_setting(settings.generation_provider);
+            const auto provider_name = std::string(app::provider_label(provider));
+            const auto& api_key = provider == app::GenerationProvider::OpenAI
+                                      ? settings.openai_api_key
+                                      : (provider == app::GenerationProvider::Meta ? settings.meta_api_key
+                                                                                   : settings.gemini_api_key);
+            const auto& model = provider == app::GenerationProvider::OpenAI
+                                    ? settings.openai_model
+                                    : (provider == app::GenerationProvider::Meta ? settings.meta_model
+                                                                                 : settings.gemini_model);
+            if (api_key.empty()) {
+                return send_text(client_fd, 400, "Bad Request", "application/json",
+                                 json_error_body("Set the " + provider_name + " API key in DaliCam settings first."));
+            }
+            result = app::generate_listing_request(provider,
+                                                   api_key,
+                                                   model,
+                                                   prompt,
+                                                   image_path,
+                                                   temp_dir);
+        }
         if (!result.ok) {
             return send_text(client_fd,
                              502,
@@ -4414,13 +4479,23 @@ std::string ImageViewerServer::build_listings_state_json() const {
     const auto state = platform::listings::load_state(listings_dir_, error);
     const auto settings = load_settings_snapshot();
     const auto provider = app::Settings::provider_from_setting(settings.generation_provider);
-    const auto provider_value = std::string(app::provider_to_string(provider));
-    const auto provider_name = std::string(app::provider_label(provider));
-    const auto model = provider == app::GenerationProvider::OpenAI
-                           ? settings.openai_model
-                           : (provider == app::GenerationProvider::Meta
-                                  ? std::string(app::kMetaListingModel)
-                                  : settings.gemini_model);
+    const auto provider_value = state.deepseek_enabled
+                                    ? std::string("deepseek")
+                                    : std::string(app::provider_to_string(provider));
+    const auto provider_name = state.deepseek_enabled
+                                   ? std::string("DeepSeek")
+                                   : std::string(app::provider_label(provider));
+    const auto model = state.deepseek_enabled
+                           ? settings.deepseek_chat_model
+                           : (provider == app::GenerationProvider::OpenAI
+                                  ? settings.openai_model
+                                  : (provider == app::GenerationProvider::Meta
+                                         ? std::string(app::kMetaListingModel)
+                                         : settings.gemini_model));
+    const auto today = current_local_date();
+    const auto uploads_today = state.daily_upload_date == today
+                                   ? state.daily_upload_count
+                                   : 0ull;
 
     std::string selected_id = state.selected_personality_id;
     const auto has_selected = [&](const std::string& id) {
@@ -4448,6 +4523,12 @@ std::string ImageViewerServer::build_listings_state_json() const {
         << ",\"provider\":\"" << json_escape(provider_name) << "\""
         << ",\"provider_id\":\"" << json_escape(provider_value) << "\""
         << ",\"model\":\"" << json_escape(model) << "\""
+        << ",\"deepseekEnabled\":" << (state.deepseek_enabled ? "true" : "false")
+        << ",\"deepseekThinking\":\"" << json_escape(state.deepseek_thinking) << "\""
+        << ",\"deepseekKeyConfigured\":" << (settings.deepseek_api_key.empty() ? "false" : "true")
+        << ",\"deepseekModel\":\"" << json_escape(settings.deepseek_chat_model) << "\""
+        << ",\"uploadsToday\":" << uploads_today
+        << ",\"uploadDate\":\"" << json_escape(today) << "\""
         << ",\"selectedPersonalityId\":\"" << json_escape(selected_id) << "\""
         << ",\"customInstructions\":\"" << json_escape(state.custom_instructions) << "\""
         << ",\"personalities\":[";
@@ -4908,11 +4989,13 @@ details summary{cursor:pointer;font-weight:600;color:#ddd;}
 .output{white-space:pre-wrap;background:#0b0b0b;border:1px solid #2b2b2b;border-radius:8px;padding:12px;min-height:120px;line-height:1.45;margin:10px 0 0;overflow-wrap:anywhere;}
 #requestBox{min-height:96px;}
 .link-button{background:#2a2a2a;color:#fff;border-radius:8px;padding:9px 13px;display:inline-block;}
+input[type=checkbox]{width:auto;}
+.badge{display:inline-block;background:#1d2b22;border:1px solid #34533f;border-radius:999px;padding:6px 10px;font-size:.85rem;color:#cfe8d6;white-space:nowrap;}
 </style></head>
 <body>
 <header>
-  <div><h1>Online Listings</h1><div class="sub">Upload an item image and let DaliCam write a ready-to-post listing with your selected AI provider and model.</div></div>
-  <div class="actions" style="margin-top:0"><a class="button" href="/">Back to DaliCam Home</a></div>
+  <div><h1>Online Listings</h1><div class="sub">Upload an item image and let DaliCam write a ready-to-post listing with your selected AI provider and model. DeepSeek can be enabled below for listings only.</div></div>
+  <div class="actions" style="margin-top:0"><span id="dailyUploadCounter" class="badge">Today: 0 uploads</span><a class="button" href="/">Back to DaliCam Home</a></div>
 </header>
 <main>
   <div class="top-grid">
@@ -4964,6 +5047,24 @@ details summary{cursor:pointer;font-weight:600;color:#ddd;}
           <button id="loadInstructionsTemplateBtn" class="secondary" type="button">Load Starter Template</button>
         </div>
         <div id="instructionsStatus" class="status"></div>
+      </details>
+
+      <details id="deepseekListingPanel" class="custom-panel">
+        <summary>DeepSeek listing mode <span id="listingDeepseekKeyState" class="small"></span></summary>
+        <div class="small" style="margin-top:8px">Override the main provider for Online Listings only. Uses your DeepSeek API key and chat model; configure them on the Chatbot page.</div>
+        <label style="display:flex;align-items:center;gap:8px;margin-top:10px;font-weight:600"><input id="listingDeepseekEnabled" type="checkbox"> Enable DeepSeek for Online Listings</label>
+        <div class="field"><label for="listingDeepseekThinking">Reasoning</label>
+          <select id="listingDeepseekThinking">
+            <option value="off">Off (fast)</option>
+            <option value="low">Low</option>
+            <option value="high">High</option>
+            <option value="max">Max</option>
+          </select>
+        </div>
+        <div class="actions">
+          <button id="saveListingDeepseekBtn" type="button">Save Settings</button>
+          <span id="listingDeepseekStatus" class="status"></span>
+        </div>
       </details>
     </section>
   </div>
@@ -5092,6 +5193,17 @@ function applyState(next) {
   state = next || {};
   const pn = $('providerNote');
   if (pn) pn.textContent = state.provider ? ('Using ' + state.provider + ' • ' + (state.model || 'model from settings')) : '';
+  const counter = $('dailyUploadCounter');
+  if (counter) {
+    const count = Number(state.uploadsToday || 0);
+    counter.textContent = 'Today: ' + count + ' upload' + (count === 1 ? '' : 's');
+  }
+  const dsEnabled = $('listingDeepseekEnabled');
+  if (dsEnabled) dsEnabled.checked = !!state.deepseekEnabled;
+  const dsThinking = $('listingDeepseekThinking');
+  if (dsThinking) dsThinking.value = state.deepseekThinking || 'off';
+  const dsKeyState = $('listingDeepseekKeyState');
+  if (dsKeyState) dsKeyState.textContent = state.deepseekKeyConfigured ? 'key ready' : 'key missing';
   const wasEditingInstructions = document.activeElement === $('customInstructions');
   const custom = $('customInstructions');
   if (custom && !wasEditingInstructions) {
@@ -5280,6 +5392,19 @@ $('clearInstructionsBtn')?.addEventListener('click', () => {
 $('loadInstructionsTemplateBtn')?.addEventListener('click', () => {
   $('customInstructions').value = CUSTOM_INSTRUCTIONS_TEMPLATE;
   setStatus('instructionsStatus', 'Starter template loaded. Edit it, then save when ready.');
+});
+$('saveListingDeepseekBtn')?.addEventListener('click', async () => {
+  setStatus('listingDeepseekStatus', 'Saving DeepSeek settings…');
+  try {
+    const payload = await postForm('/api/listings/deepseek-settings', {
+      enabled: $('listingDeepseekEnabled').checked ? 'yes' : 'no',
+      reasoning: $('listingDeepseekThinking').value || 'off',
+    });
+    applyState(payload);
+    setStatus('listingDeepseekStatus', 'DeepSeek listing settings saved.');
+  } catch (error) {
+    setStatus('listingDeepseekStatus', error instanceof Error ? error.message : 'Failed to save DeepSeek settings.', true);
+  }
 });
 $('runRequestBtn')?.addEventListener('click', runRequest);
 $('clearRequestBtn')?.addEventListener('click', () => {

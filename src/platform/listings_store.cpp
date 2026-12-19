@@ -99,6 +99,13 @@ Style:
 - conversational
 - easy to post to eBay)PROMPT";
 
+std::string lower_copy(std::string value) {
+    std::transform(value.begin(), value.end(), value.begin(), [](unsigned char ch) {
+        return static_cast<char>(std::tolower(ch));
+    });
+    return value;
+}
+
 std::string trim(std::string value) {
     const auto not_space = [](unsigned char ch) {
         return !std::isspace(ch);
@@ -341,6 +348,29 @@ State load_state(const std::filesystem::path& root, std::string& error) {
         else if (key == "last_draft_seller_notes") {
             state.last_draft_seller_notes = value;
         }
+        else if (key == "deepseek_enabled") {
+            const auto lowered = lower_copy(value);
+            state.deepseek_enabled = lowered == "yes" || lowered == "true" || lowered == "1" || lowered == "on";
+        }
+        else if (key == "deepseek_thinking") {
+            state.deepseek_thinking = lower_copy(value);
+        }
+        else if (key == "daily_upload_date") {
+            state.daily_upload_date = value;
+        }
+        else if (key == "daily_upload_count") {
+            try {
+                const auto parsed = std::stoull(value);
+                state.daily_upload_count = static_cast<std::uint64_t>(parsed);
+            }
+            catch (...) {
+                state.daily_upload_count = 0;
+            }
+        }
+    }
+    if (state.deepseek_thinking != "low" && state.deepseek_thinking != "high" &&
+        state.deepseek_thinking != "max") {
+        state.deepseek_thinking = "off";
     }
     return state;
 }
@@ -365,6 +395,10 @@ bool save_state(const std::filesystem::path& root, const State& state, std::stri
     output << "last_draft_at=" << escape_value(state.last_draft_at) << '\n';
     output << "last_draft_personality_id=" << escape_value(state.last_draft_personality_id) << '\n';
     output << "last_draft_seller_notes=" << escape_value(state.last_draft_seller_notes) << '\n';
+    output << "deepseek_enabled=" << (state.deepseek_enabled ? "yes" : "no") << '\n';
+    output << "deepseek_thinking=" << escape_value(state.deepseek_thinking.empty() ? std::string("off") : state.deepseek_thinking) << '\n';
+    output << "daily_upload_date=" << escape_value(state.daily_upload_date) << '\n';
+    output << "daily_upload_count=" << state.daily_upload_count << '\n';
     if (!output) {
         error = "failed while writing listings state file";
         return false;

@@ -28,6 +28,8 @@ constexpr std::string_view kGeminiEndpointPrefix =
 constexpr std::string_view kGeminiEndpointSuffix = ":generateContent?key=";
 constexpr std::string_view kOpenAIResponsesEndpoint = "https://api.openai.com/v1/responses";
 constexpr std::string_view kMetaChatCompletionsEndpoint = "https://api.meta.ai/v1/chat/completions";
+constexpr std::string_view kDeepSeekChatCompletionsEndpoint = "https://api.deepseek.com/chat/completions";
+constexpr int kDeepSeekMaxTokens = 8192;
 
 std::string shell_quote(std::string_view value) {
     std::string quoted;
@@ -507,6 +509,56 @@ std::string build_meta_request_body(std::string_view model,
     return body;
 }
 
+std::string build_deepseek_listing_request_body(std::string_view model,
+                                                std::string_view prompt,
+                                                std::string_view image_base64,
+                                                std::string_view image_mime_type,
+                                                std::string_view thinking) {
+    std::string body;
+    body.reserve(2048 + image_base64.size());
+    body.append("{\n");
+    body.append("  \"model\": \"");
+    body.append(escape_json(model));
+    body.append("\",\n");
+    body.append("  \"messages\": [\n");
+    body.append("    {\n");
+    body.append("      \"role\": \"user\",\n");
+    body.append("      \"content\": [\n");
+    body.append("        {\n");
+    body.append("          \"type\": \"text\",\n");
+    body.append("          \"text\": \"");
+    body.append(escape_json(prompt));
+    body.append("\"\n");
+    body.append("        },\n");
+    body.append("        {\n");
+    body.append("          \"type\": \"image_url\",\n");
+    body.append("          \"image_url\": {\n");
+    body.append("            \"url\": \"data:");
+    body.append(escape_json(image_mime_type.empty() ? "image/jpeg" : image_mime_type));
+    body.append(";base64,");
+    body.append(escape_json(image_base64));
+    body.append("\"\n");
+    body.append("          }\n");
+    body.append("        }\n");
+    body.append("      ]\n");
+    body.append("    }\n");
+    body.append("  ],\n");
+    body.append("  \"max_tokens\": ");
+    body.append(std::to_string(kDeepSeekMaxTokens));
+    if (thinking.empty() || thinking == "off" || thinking == "disabled") {
+        body.append(",\n  \"thinking\": {\"type\": \"disabled\"}");
+    }
+    else {
+        body.append(",\n  \"thinking\": {\"type\": \"enabled\"}");
+        const auto effort = thinking == "max" ? "max" : (thinking == "high" ? "high" : "low");
+        body.append(",\n  \"reasoning_effort\": \"");
+        body.append(effort);
+        body.append("\"");
+    }
+    body.append("\n}\n");
+    return body;
+}
+
 std::string build_openai_request_body(std::string_view model,
                                       std::string_view prompt,
                                       std::string_view image_base64,
@@ -640,6 +692,73 @@ ListingGenerationResult generate_listing_request(GenerationProvider provider,
                                 response_path,
                                 error_path,
                                 provider == GenerationProvider::Meta);
+}
+
+ListingGenerationResult generate_deepseek_listing_request(
+    std::string_view api_key,
+    std::string_view model,
+    std::string_view prompt,
+    const std::filesystem::path& source_image_path,
+    const std::filesystem::path& temp_dir,
+    std::string_view thinking) {
+    ListingGenerationResult result;
+    constexpr std::string_view provider_name = "DeepSeek";
+
+    if (api_key.empty()) {
+        result.message = "DeepSeek API key is empty.";
+        return result;
+    }
+    if (model.empty()) {
+        result.message = "DeepSeek chat model is empty.";
+        return result;
+    }
+    if (prompt.empty()) {
+        result.message = "Listing prompt is empty.";
+        return result;
+    }
+
+    std::error_code filesystem_error;
+    std::filesystem::create_directories(temp_dir, filesystem_error);
+    if (filesystem_error) {
+        result.message = "could not create temp directory: " + filesystem_error.message();
+        return result;
+    }
+
+    const auto image_bytes = read_binary_file(source_image_path);
+    if (image_bytes.empty()) {
+        result.message = "could not read the uploaded item image.";
+        return result;
+    }
+    const auto image_base64 = encode_base64(image_bytes);
+    const auto image_mime_type = infer_mime_type(source_image_path);
+
+    const auto request_path = temp_dir / "listing-request.json";
+    const auto response_path = temp_dir / "listing-response.json";
+    const auto error_path = temp_dir / "listing-error.txt";
+    result.response_path = response_path;
+    result.error_path = error_path;
+
+    std::error_code remove_error;
+    std::filesystem::remove(response_path, remove_error);
+    std::filesystem::remove(error_path, remove_error);
+
+    const auto request_body = build_deepseek_listing_request_body(
+        model, prompt, image_base64, image_mime_type, thinking);
+    std::string command = "curl --silent --show-error --fail --max-time 180 ";
+    command += "--header " + shell_quote(std::string("Authorization: Bearer ") + std::string(api_key));
+    command += " --header " + shell_quote("Content-Type: application/json");
+    command += " --data-binary @" + shell_quote(request_path.string());
+    command += " --output " + shell_quote(response_path.string());
+    command += " " + shell_quote(std::string(kDeepSeekChatCompletionsEndpoint));
+    command += " 2> " + shell_quote(error_path.string());
+
+    std::string write_error;
+    if (!write_text_file(request_path, request_body, write_error)) {
+        result.message = write_error;
+        return result;
+    }
+
+    return execute_curl_request(provider_name, command, response_path, error_path, true);
 }
 
 } // namespace app

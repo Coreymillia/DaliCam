@@ -6,6 +6,7 @@
 
 #pragma once
 
+#include <cstdint>
 #include <filesystem>
 #include <string>
 #include <vector>
@@ -29,6 +30,10 @@ struct State {
     std::string last_draft_at;
     std::string last_draft_personality_id;
     std::string last_draft_seller_notes;
+    bool deepseek_enabled{false};
+    std::string deepseek_thinking{"off"};
+    std::string daily_upload_date;
+    std::uint64_t daily_upload_count{0};
 };
 
 std::filesystem::path root_from_settings_path(const std::filesystem::path& settings_path);

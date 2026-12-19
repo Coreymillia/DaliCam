@@ -274,9 +274,13 @@ Open it from the **Online Listings** button on the DaliCam home page, or go dire
 2. **Choose a listing style** — use a saved listing style, or create, edit, and delete your own listing styles. Built-in styles include **eBay Listing - Standard** and **Hand Engraved Coins - Storyteller**.
 3. **Optional: edit custom listing instructions** — reusable extra rules that are appended to every listing request.
 4. **Tell me what you want** — add any seller notes or specific guidance, such as the item details, condition, or tone you want.
-5. **Click Run Request** — DaliCam sends the uploaded item image to the AI provider and model currently selected in DaliCam settings, along with the assembled prompt.
+5. **Click Run Request** — DaliCam sends the uploaded item image to the selected listing AI provider and model, along with the assembled prompt.
 
-**The AI views the uploaded image automatically.** The image is sent directly to the same provider selected in DaliCam settings (Meta listings automatically use `muse-spark-1.3` for vision/listing text); there is no separate listing model selector and no handoff to an image-description step. The **Tell me what you want** field is optional supporting context, not a description the AI requires. If you leave it blank, the AI still analyzes the image and uses the selected listing style and custom instructions.
+**DeepSeek listing mode:** The **DeepSeek listing mode** collapsible section lets you enable DeepSeek for Online Listings only. It uses your existing DeepSeek API key and chat model from the Chatbot settings and supports the same reasoning choices (**Off / Low / High / Max**). Enabling it overrides the main provider **only for Online Listings** and does not change image generation, Chat, or Video generation. DeepSeek accepts the uploaded image as input and returns text for the listing.
+
+**The AI views the uploaded image automatically.** When DeepSeek listing mode is disabled, the image goes to the provider selected in DaliCam settings (Meta listings automatically use `muse-spark-1.3`); when enabled, it goes to DeepSeek. There is no separate listing model selector and no handoff to an image-description step. The **Tell me what you want** field is optional supporting context, not a description the AI requires. If you leave it blank, the AI still analyzes the image and uses the selected listing style and custom instructions.
+
+**Daily upload counter:** The Online Listings header shows **Today: N uploads**. It increments only when a new item image is uploaded — re-running the request or re-prompting the same active image does not increase it. The counter resets automatically when the local calendar day changes; clearing the active image does not decrease it.
 
 Run Request **always generates a listing**, never an image. It removes the old intent-routing confusion where listing prompts could accidentally trigger image generation. The result is a copy-ready draft with sections for:
 
@@ -611,7 +615,7 @@ These are the next ideas being considered for later work:
 - The latest selected, captured, uploaded, or generated image remains available as the active thumbnail.
 - Generation may take up to about a minute depending on the selected model and provider.
 - The WebUI is meant for testing, administration, and image management while still keeping the device usable on its own.
-- Online Listings is browser-only; it uses the uploaded item image and the AI provider selected in DaliCam settings (Meta uses `muse-spark-1.3` for listing text).
+- Online Listings is browser-only; it uses the uploaded item image and the AI provider selected in DaliCam settings (Meta uses `muse-spark-1.3` for listing text). Optional DeepSeek listing mode overrides the provider for Online Listings only, using the DeepSeek API key/model and reasoning setting from its collapsible section.
 - Video generation is WebUI-only and uses the provider selected in DaliCam settings: Meta `muse-video-2.0` or Gemini `gemini-omni-1.2-flash`; it does not add controls to the device UI. OpenAI video generation is not available yet.
 - Chatbot text chat is available on both the device and WebUI. It uses the selected Chat provider (Gemini, OpenAI, Meta, or DeepSeek), matching API key, and chat model, shares bounded conversation history, and automatically prunes the oldest chat history after 10 saved sessions or the configurable chat-history size limit (default 1 GB). DeepSeek is chat-only and does not appear in the image provider selector.
 - Device voice mode adds Gemini Transcribe 1 and Gemini 3.8 Flash-Lite TTS to the Chatbot, persists Voice mode/voice selection in `settings.ini`, supports 30 Gemini voices with chat-persona defaults and a global override, includes a single persisted Voice on/off toggle and Fn+P push-to-talk, and routes physical volume keys through `wpctl`. **Voice mode only works with a Gemini API key**, even when the text Chat provider is OpenAI, Meta, or DeepSeek.
