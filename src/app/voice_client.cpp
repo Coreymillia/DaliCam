@@ -12,6 +12,7 @@
 #include <cctype>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
@@ -810,6 +811,48 @@ bool adjust_system_volume(int direction) {
     const char* suffix = direction >= 0 ? "5%+" : "5%-";
     const std::string command = std::string("wpctl set-volume -l 1.0 @DEFAULT_AUDIO_SINK@ ") + suffix;
     return std::system(command.c_str()) == 0;
+#endif
+}
+
+bool get_system_volume(int& percent, bool& muted) {
+    percent = 0;
+    muted = false;
+#if defined(_WIN32)
+    return false;
+#else
+    FILE* pipe = ::popen("wpctl get-volume @DEFAULT_AUDIO_SINK@ 2>/dev/null", "r");
+    if (!pipe) {
+        return false;
+    }
+    std::string output;
+    char buffer[256]{};
+    while (std::fgets(buffer, sizeof(buffer), pipe)) {
+        output += buffer;
+    }
+    const int status = ::pclose(pipe);
+    if (status != 0) {
+        return false;
+    }
+    const auto position = output.find("Volume:");
+    if (position == std::string::npos) {
+        return false;
+    }
+    try {
+        const double volume = std::stod(output.substr(position + 7));
+        long value = static_cast<long>(volume * 100.0 + (volume >= 0.0 ? 0.5 : -0.5));
+        if (value < 0) {
+            value = 0;
+        }
+        else if (value > 100) {
+            value = 100;
+        }
+        percent = static_cast<int>(value);
+    }
+    catch (...) {
+        return false;
+    }
+    muted = output.find("[MUTED]") != std::string::npos;
+    return true;
 #endif
 }
 

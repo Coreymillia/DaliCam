@@ -260,6 +260,9 @@ inline constexpr std::string_view default_voice_for_personality(std::string_view
     if (personality_id == "occams-razor") {
         return "Iapetus";
     }
+    if (personality_id == "quanta") {
+        return "Sadaltager";
+    }
     return "Kore";
 }
 

@@ -68,6 +68,14 @@ uint32_t map_control_key(SDL_Keycode key) {
             return platform::kKeyWebUiQr;
         case SDLK_F11:
             return platform::kKeyCapture;
+        case SDLK_INSERT:
+            return platform::kKeyChatbot;
+        case SDLK_AUDIONEXT:
+            return platform::kKeySettings;
+        case SDLK_MUTE:
+            return platform::kKeyAiGallery;
+        case SDLK_AUDIOPREV:
+            return platform::kKeyCaptureGallery;
         case SDLK_4:
         case SDLK_KP_4:
             return '4';

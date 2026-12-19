@@ -173,7 +173,7 @@ The settings screen uses a compact scrollable row layout with collapsible sectio
 - **WebUI QR** — shows the WebUI URL and password status; opens the QR overlay with the WebUI QR code
 - **QR Codes** — opens a full-screen overlay with QR codes for the WebUI, eBay store, YouTube channel, and GitHub repository, plus the WebUI password hint
 
-Up/Down moves between rows (skipping collapsed sections), Enter/Right opens a section or opens QR codes, Left collapses a section, Left/Right changes values, typing edits the active API or DeepSeek key, Backspace deletes characters, Enter saves on normal rows, and Esc returns. Press **Fn+Q** from any screen to open the WebUI QR popup with the URL and password hint; press **Fn+H** for the updated context-sensitive shortcut help. Select **QR Codes** and press Enter/Right (or click it) to open the QR overlay; press Esc/Back or click the backdrop to close it. Use **Chat** on the main toolbar to toggle into the on-device Chatbot screen; the Chatbot screen has an **Image** button (or Esc) to return to the image workflow. On the Chatbot screen you can type and send text messages, or use **Talk/Stop** for voice input and **Mute/Unmute** for spoken replies when Voice mode is enabled and a Gemini API key is configured. **Fn+P** starts and stops microphone recording directly from any natural-language text window (the image prompt box or Chat text input); when recording in Chat, stopping automatically transcribes, sends the message, and speaks the reply.
+Up/Down moves between rows (skipping collapsed sections), Enter/Right opens a section or opens QR codes, Left collapses a section, Left/Right changes values, typing edits the active API or DeepSeek key, Backspace deletes characters, Enter saves on normal rows, and Esc returns. Global device hotkeys: **Fn+B** opens Chatbot, **Fn+E** opens Settings, **Fn+A** opens the AI Gallery, **Fn+W** opens the Photo/Capture Gallery, **Fn+O** opens camera capture, **Fn+Q** opens the WebUI QR popup, **Fn+H** toggles context-sensitive shortcut help, **Fn+P** toggles voice recording, **Fn+J** takes a screenshot, **Fn+S/Fn+D** adjust volume, and **Fn+K** remains the Home key. Select **QR Codes** and press Enter/Right (or click it) to open the QR overlay; press Esc/Back or click the backdrop to close it. Use **Chat** on the main toolbar to toggle into the on-device Chatbot screen; the Chatbot screen has an **Image** button (or Esc) to return to the image workflow. On the Chatbot screen you can type and send text messages, or use **Talk/Stop** for voice input and **Mute/Unmute** for spoken replies when Voice mode is enabled and a Gemini API key is configured. **Fn+P** starts and stops microphone recording directly from any natural-language text window (the image prompt box or Chat text input); when recording in Chat, stopping automatically transcribes, sends the message, and speaks the reply.
 
 ### Screensaver
 
@@ -351,9 +351,9 @@ The Chat screen adds **Talk/Stop** and **Mute/Unmute** controls. Talk records a 
 
 **Microphone shortcut:** press **Fn+P** to start recording and **Fn+P** again to stop. This works from the image prompt box or the Chat text input, without tabbing to the Talk button. In Chat, stopping transcribes the clip, sends it as the next message, and speaks the reply when voice mode is enabled; in the image prompt box, the transcript is appended to the prompt. On the Chat screen you can also press **Tab** to move focus to **Talk**, then **Enter** or **Space** to start/stop recording.
 
-Physical volume keys adjust the system output volume through `wpctl`; on the CardputerZero keyboard these are **Fn+S** (volume down) and **Fn+D** (volume up), and they also work while the screensaver is showing. The **Sym** key types symbols such as `?`, `!`, `@`, and brackets in the Chat input. Use Up/Down or PageUp/PageDown (Fn+F/Fn+X, Fn+L/Fn+M on the device keyboard) or Home/End to scroll the chat history; Tab moves focus to the top controls.
+Physical volume keys adjust the system output volume through `wpctl`; on the CardputerZero keyboard these are **Fn+S** (volume down) and **Fn+D** (volume up), and they also work while the screensaver is showing. While a volume key is pressed, a temporary volume-level overlay appears on the device above all screens and hides shortly after the key is released. The **Sym** key types symbols such as `?`, `!`, `@`, and brackets in the Chat input. Use Up/Down or PageUp/PageDown (Fn+F/Fn+X, Fn+L/Fn+M on the device keyboard) or Home/End to scroll the chat history; Tab moves focus to the top controls.
 
-Voice selection supports all 30 Gemini TTS voices. The WebUI shows each voice with its tone descriptor (for example `Kore — Firm`); the device lists the voice names only. **Auto** uses the selected chat persona's default voice:
+Voice selection supports all 30 Gemini TTS voices. Both the WebUI and the device show each voice with its tone/ID tag (for example `Kore — Firm`). **Auto** uses the selected chat persona's default voice:
 
 | Chat Persona | Default voice | Tone |
 | --- | --- | --- |
@@ -367,6 +367,7 @@ Voice selection supports all 30 Gemini TTS voices. The WebUI shows each voice wi
 | Roast Bot | Fenrir | Excitable |
 | Word Game Bot | Sadachbia | Lively |
 | Occam's Razor | Iapetus | Clear |
+| Quanta | Sadaltager | Knowledgeable |
 
 Custom chat personas fall back to `Kore` in Auto mode. Selecting a specific voice overrides the persona default until set back to Auto.
 
@@ -379,7 +380,7 @@ Chatbot features:
 - Mute/Unmute, physical volume-key control, and voice settings persisted in `settings.ini` (**Gemini API key required for voice**)
 - **Fn+P** microphone shortcut from the image prompt or Chat text input (start/stop recording; requires Voice mode and a Gemini API key)
 - device Chat keyboard support for Sym symbols, history scrolling with Up/Down, PageUp/PageDown, Home/End, and Tab focus navigation
-- 10 curated chat personas: Neutral, Friendly, Tutor, Detective, Philosopher, Zen, Mythic Oracle, Roast Bot, Word Game Bot, and Occam's Razor
+- 11 curated chat personas: Neutral, Friendly, Tutor, Detective, Philosopher, Zen, Mythic Oracle, Roast Bot, Word Game Bot, Occam's Razor, and Quanta (a deep quantum-physics persona)
 - create, edit, delete, and select chat personas from the WebUI
 - select the active Chat Persona from the device Settings screen
 - start a new conversation, restore a previous conversation, continue a saved conversation, or delete a saved conversation
@@ -459,6 +460,9 @@ Voice mode requires a Gemini API key; text chat can still use any supported Chat
 - Roast Bot
 - Word Game Bot
 - Occam's Razor
+- Quanta
+
+Quanta is a quantum-physics persona that speaks in quantum-mechanical terms—state vectors, superposition, operators, entanglement, decoherence, quantum fields, and interpretations—while keeping answers rigorous and clearly separating established theory from open questions.
 
 ### Included image styles
 

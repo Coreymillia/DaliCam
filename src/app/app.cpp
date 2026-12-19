@@ -23,6 +23,7 @@
 #include "theme.h"
 #include "toast.h"
 #include "voice_client.h"
+#include "volume_osd.h"
 #include "webui_qr_popup.h"
 
 #include <cstdlib>
@@ -167,10 +168,12 @@ public:
           toast_(std::make_unique<view::widgets::Toast>(lv_layer_top(), view_model, assets)),
           help_popup_(std::make_unique<view::widgets::HelpPopup>(lv_layer_top(), view_model, assets)),
           webui_qr_popup_(std::make_unique<view::widgets::WebUiQrPopup>(
-              lv_layer_top(), view_model, assets, settings_file)) {
+              lv_layer_top(), view_model, assets, settings_file)),
+          volume_osd_(std::make_unique<view::widgets::VolumeOsd>(lv_layer_top(), assets)) {
         toast_->build();
         help_popup_->build();
         webui_qr_popup_->build();
+        volume_osd_->build();
         platform::set_global_key_listener(global_key_listener, this);
         platform::set_key_release_listener(key_release_listener, this);
     }
@@ -183,9 +186,13 @@ public:
 private:
     bool handle_key(uint32_t key, bool long_pressed) {
         if (key == platform::kKeyVolumeUp || key == platform::kKeyVolumeDown) {
-            screensaver_.wake();
             if (!long_pressed) {
                 (void) adjust_system_volume(key == platform::kKeyVolumeUp ? 1 : -1);
+                int percent = 0;
+                bool muted = false;
+                if (get_system_volume(percent, muted)) {
+                    volume_osd_->show(percent, muted, 3000);
+                }
             }
             return true;
         }
@@ -195,6 +202,30 @@ private:
             return true;
         }
         screensaver_.notify_activity();
+
+        if (key == platform::kKeyChatbot || key == platform::kKeySettings ||
+            key == platform::kKeyAiGallery || key == platform::kKeyCaptureGallery) {
+            if (!long_pressed) {
+                toast_->hide();
+                if (help_popup_->visible()) {
+                    help_popup_->hide();
+                }
+                if (webui_qr_popup_->visible()) {
+                    webui_qr_popup_->hide();
+                }
+                if (key == platform::kKeyChatbot) {
+                    view_model_.show_chat_page();
+                }
+                else if (key == platform::kKeySettings) {
+                    view_model_.show_butter_page();
+                }
+                else {
+                    view_model_.show_apple_page();
+                    screen_manager_.request_gallery(key == platform::kKeyAiGallery);
+                }
+            }
+            return true;
+        }
 
         if (key == platform::kKeyWebUiQr) {
             if (!long_pressed) {
@@ -308,6 +339,12 @@ private:
     }
 
     void handle_release(uint32_t key) {
+        if (key == platform::kKeyVolumeUp || key == platform::kKeyVolumeDown) {
+            if (volume_osd_) {
+                volume_osd_->schedule_hide(500);
+            }
+            return;
+        }
         if (key != exit_key_pressed_) {
             return;
         }
@@ -343,6 +380,7 @@ private:
     std::unique_ptr<view::widgets::Toast> toast_;
     std::unique_ptr<view::widgets::HelpPopup> help_popup_;
     std::unique_ptr<view::widgets::WebUiQrPopup> webui_qr_popup_;
+    std::unique_ptr<view::widgets::VolumeOsd> volume_osd_;
     uint32_t exit_key_pressed_{0};
     bool exit_armed_{false};
 };

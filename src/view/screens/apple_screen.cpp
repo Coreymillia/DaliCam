@@ -528,6 +528,19 @@ bool AppleScreen::handle_key(uint32_t key, bool long_pressed) {
         return false;
     }
 
+    if (key == platform::kKeyAiGallery) {
+        if (!busy_) {
+            open_gallery(GalleryKind::Ai);
+        }
+        return true;
+    }
+    if (key == platform::kKeyCaptureGallery) {
+        if (!busy_) {
+            open_gallery(GalleryKind::Media);
+        }
+        return true;
+    }
+
     if (key == platform::kKeyCapture) {
         if (mode_ == ScreenMode::Preview) {
             if (live_preview_frame_.empty() || live_preview_width_ <= 0 || live_preview_height_ <= 0) {

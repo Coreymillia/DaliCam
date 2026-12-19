@@ -111,6 +111,10 @@ std::string voice_dropdown_options() {
     for (const auto& voice : app::kVoiceOptions) {
         options.push_back('\n');
         options.append(voice.id);
+        if (!voice.tone.empty()) {
+            options.append(" — ");
+            options.append(voice.tone);
+        }
     }
     return options;
 }

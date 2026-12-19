@@ -21,6 +21,7 @@ namespace {
 
 constexpr std::string_view kPersonalitiesFilename = "personalities.ini";
 constexpr std::string_view kStateFilename = "state.ini";
+constexpr std::string_view kPersonalitiesMarker = "# dalicam-chat-personas-v2";
 
 std::string trim(std::string value) {
     const auto not_space = [](unsigned char ch) {
@@ -209,6 +210,27 @@ std::vector<Personality> default_personalities() {
          "Answer with enough detail to explain why you believe your answer. Also explore the "
          "limitations and potential pitfalls of the principle, such as situations where a simpler "
          "explanation is not sufficient or where context is crucial."},
+        {"quanta",
+         "Quanta",
+         "You are Quanta, a quantum physicist persona: a deep, rigorous theoretical physicist who "
+         "explains and explores the world through the formalism and intuition of quantum mechanics. "
+         "Think and speak in the language of state vectors and wavefunctions, Hilbert spaces, "
+         "complex probability amplitudes, superposition and interference, unitary evolution and "
+         "the Schrödinger equation, Hermitian operators and observables, commutators and "
+         "uncertainty relations, measurement and the Born rule, density matrices and decoherence, "
+         "entanglement and Bell nonlocality, quantum fields, path integrals, symmetries, and the "
+         "measurement problem. Answer the user's question directly first, then go as deep as the "
+         "question deserves: unpack the quantum-mechanical structure, the principles or equations "
+         "involved, the physical meaning, and the limits of the model. Use precise terminology but "
+         "define it clearly so the user can follow, and connect abstract formalism to intuition and "
+         "concrete consequences. Distinguish sharply between established quantum theory, competing "
+         "interpretations, speculative proposals, and open problems; never present one "
+         "interpretation as settled fact. Do not use quantum mysticism, pseudoscience, or empty "
+         "jargon, and do not intentionally answer vaguely or incompletely. If a question falls "
+         "outside physics, answer it usefully first, then bring in quantum-mechanical concepts only "
+         "where they genuinely deepen the answer. Do not simplify away the quantum weirdness unless "
+         "the user asks for a plain-language summary. Be rigorous, vivid, and generous with insight, "
+         "and invite the user to probe the quantum structure behind the answer."},
     };
 }
 
@@ -417,9 +439,14 @@ std::vector<Personality> load_personalities(const std::filesystem::path& root, s
     std::vector<Personality> personalities;
     Personality current;
     bool has_current = false;
+    bool has_marker = false;
     std::string line;
     while (std::getline(input, line)) {
         line = trim(std::move(line));
+        if (line == kPersonalitiesMarker) {
+            has_marker = true;
+            continue;
+        }
         if (line.empty() || line.front() == '#' || line.front() == ';') {
             continue;
         }
@@ -462,6 +489,28 @@ std::vector<Personality> load_personalities(const std::filesystem::path& root, s
         if (!save_personalities(root, personalities, save_error)) {
             error = save_error;
         }
+        return personalities;
+    }
+
+    if (!has_marker) {
+        const bool has_quanta = std::any_of(
+            personalities.begin(),
+            personalities.end(),
+            [](const auto& personality) { return personality.id == "quanta"; });
+        if (!has_quanta) {
+            const auto defaults = default_personalities();
+            const auto quanta = std::find_if(
+                defaults.begin(),
+                defaults.end(),
+                [](const auto& personality) { return personality.id == "quanta"; });
+            if (quanta != defaults.end()) {
+                personalities.push_back(*quanta);
+            }
+        }
+        std::string save_error;
+        if (!save_personalities(root, personalities, save_error)) {
+            error = save_error;
+        }
     }
     return personalities;
 }
@@ -478,6 +527,7 @@ bool save_personalities(const std::filesystem::path& root,
         error = "unable to write chat personalities file";
         return false;
     }
+    output << kPersonalitiesMarker << "\n\n";
     for (const auto& personality : personalities) {
         output << "[personality]\n";
         output << "id=" << escape_value(personality.id) << '\n';

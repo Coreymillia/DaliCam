@@ -172,9 +172,9 @@ uint32_t fn_key_for(char key) {
         case 'q':
             return platform::kKeyWebUiQr;
         case 'w':
-            return SDLK_AUDIOPREV;
+            return platform::kKeyCaptureGallery;
         case 'e':
-            return SDLK_AUDIONEXT;
+            return platform::kKeySettings;
         case 'u':
             return SDLK_BRIGHTNESSDOWN;
         case 'i':
@@ -184,7 +184,7 @@ uint32_t fn_key_for(char key) {
         case 'p':
             return platform::kKeyMic;
         case 'a':
-            return SDLK_MUTE;
+            return platform::kKeyAiGallery;
         case 's':
             return SDLK_VOLUMEDOWN;
         case 'd':
@@ -206,7 +206,7 @@ uint32_t fn_key_for(char key) {
         case 'c':
             return LV_KEY_RIGHT;
         case 'b':
-            return SDLK_INSERT;
+            return platform::kKeyChatbot;
         case 'n':
             return LV_KEY_END;
         case 'm':
@@ -274,6 +274,14 @@ std::string output_key_name(uint32_t key) {
             return "webui-qr";
         case platform::kKeyCapture:
             return "capture";
+        case platform::kKeyChatbot:
+            return "chatbot";
+        case platform::kKeySettings:
+            return "settings";
+        case platform::kKeyAiGallery:
+            return "ai-gallery";
+        case platform::kKeyCaptureGallery:
+            return "capture-gallery";
         case SDLK_AUDIOPLAY:
             return "media-play-pause";
         case SDLK_AUDIOPREV:

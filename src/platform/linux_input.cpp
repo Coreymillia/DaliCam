@@ -373,6 +373,14 @@ uint32_t map_evdev_key(uint16_t code, bool shift_active) {
             return kKeyWebUiQr;
         case KEY_F11:
             return kKeyCapture;
+        case KEY_INSERT:
+            return kKeyChatbot;
+        case KEY_NEXTSONG:
+            return kKeySettings;
+        case KEY_MUTE:
+            return kKeyAiGallery;
+        case KEY_PREVIOUSSONG:
+            return kKeyCaptureGallery;
         case KEY_VOLUMEDOWN:
             return kKeyVolumeDown;
         case KEY_VOLUMEUP:
@@ -634,6 +642,14 @@ const char* describe_key(uint32_t key) {
             return "WebUIQR";
         case kKeyCapture:
             return "Capture";
+        case kKeyChatbot:
+            return "Chatbot";
+        case kKeySettings:
+            return "Settings";
+        case kKeyAiGallery:
+            return "AIGallery";
+        case kKeyCaptureGallery:
+            return "CaptureGallery";
         case '\t':
             return "Tab";
         default:

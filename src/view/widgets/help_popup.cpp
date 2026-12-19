@@ -21,34 +21,37 @@ struct HelpRow {
     const char* action;
 };
 
-constexpr std::array<HelpRow, 7> kAppleRows = {{
+constexpr std::array<HelpRow, 8> kAppleRows = {{
     {"Fn+H", "Toggle help"},
-    {"Fn+Q / Fn+O", "WebUI QR / Capture"},
-    {"Fn+P", "Voice mic"},
+    {"Fn+B / Fn+E", "Chatbot / Settings"},
+    {"Fn+A / Fn+W", "AI / Photos gallery"},
+    {"Fn+O / Fn+P", "Capture / Voice mic"},
+    {"Fn+Q / Fn+J", "WebUI QR / Screenshot"},
     {"Fn+S / Fn+D", "Volume down / up"},
-    {"Fn+J", "Screenshot"},
     {"F/X · Z/C · R", "Gallery move / day / remix"},
     {"Hold Esc / 4", "Exit app"},
 }};
 
-constexpr std::array<HelpRow, 7> kButterRows = {{
+constexpr std::array<HelpRow, 8> kButterRows = {{
     {"Fn+H", "Toggle help"},
-    {"Fn+Q / Fn+O", "QR / Capture"},
+    {"Fn+B / Fn+E", "Chatbot / Settings"},
+    {"Fn+A / Fn+W", "AI / Photos gallery"},
+    {"Fn+O / Fn+P", "Capture / Voice mic"},
+    {"Fn+Q / Fn+J", "WebUI QR / Screenshot"},
     {"Up / Down", "Move selection"},
     {"Left / Right", "Change value"},
-    {"Enter", "Save / open"},
-    {"Esc", "Back to home"},
-    {"Backspace", "Delete character"},
+    {"Enter / Esc", "Save / open / Back"},
 }};
 
-constexpr std::array<HelpRow, 7> kChatRows = {{
+constexpr std::array<HelpRow, 8> kChatRows = {{
     {"Fn+H", "Toggle help"},
-    {"Fn+Q / Fn+O", "QR / Capture"},
-    {"Fn+P", "Talk / stop mic"},
-    {"Enter", "Send / stop"},
-    {"Tab", "Buttons / input"},
-    {"Up / Down", "Scroll history"},
-    {"Esc", "Back to Images"},
+    {"Fn+B / Fn+E", "Chatbot / Settings"},
+    {"Fn+A / Fn+W", "AI / Photos gallery"},
+    {"Fn+O / Fn+P", "Capture / Voice mic"},
+    {"Fn+Q / Fn+J", "WebUI QR / Screenshot"},
+    {"Fn+S / Fn+D", "Volume down / up"},
+    {"Tab / Enter", "Controls / Send"},
+    {"Up/Down/Esc", "Scroll / Images"},
 }};
 
 } // namespace
@@ -105,15 +108,15 @@ void HelpPopup::build() {
     lv_obj_align(rows, LV_ALIGN_TOP_MID, 0, 29);
     lv_obj_set_flex_flow(rows, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(rows, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
-    lv_obj_set_style_pad_row(rows, 1, 0);
+    lv_obj_set_style_pad_row(rows, 0, 0);
     lv_obj_clear_flag(rows, LV_OBJ_FLAG_SCROLLABLE);
 
-    auto* key_font = assets_.load_standard_font(10, app::StandardFontWeight::Bold);
-    auto* action_font = assets_.load_standard_font(10, app::StandardFontWeight::Regular);
+    auto* key_font = assets_.load_standard_font(9, app::StandardFontWeight::Bold);
+    auto* action_font = assets_.load_standard_font(9, app::StandardFontWeight::Regular);
     for (auto& widgets : rows_) {
         widgets.row = lv_obj_create(rows);
         lv_obj_remove_style_all(widgets.row);
-        lv_obj_set_size(widgets.row, LV_PCT(100), 13);
+        lv_obj_set_size(widgets.row, LV_PCT(100), 12);
         lv_obj_clear_flag(widgets.row, LV_OBJ_FLAG_SCROLLABLE);
 
         widgets.key = lv_label_create(widgets.row);

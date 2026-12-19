@@ -88,9 +88,25 @@ void ScreenManager::request_page(model::AppPage page) {
 
 void ScreenManager::request_capture() {
     pending_capture_ = true;
+    pending_gallery_ = false;
     if (has_loaded_page_ && loaded_page_ == model::AppPage::Apple && current_screen_) {
         pending_capture_ = false;
         current_screen_->handle_key(platform::kKeyCapture, false);
+        return;
+    }
+    view_model_.show_apple_page();
+    request_page(model::AppPage::Apple);
+}
+
+void ScreenManager::request_gallery(bool ai_gallery) {
+    pending_gallery_ = true;
+    pending_gallery_ai_ = ai_gallery;
+    pending_capture_ = false;
+    if (has_loaded_page_ && loaded_page_ == model::AppPage::Apple && current_screen_) {
+        pending_gallery_ = false;
+        current_screen_->handle_key(ai_gallery ? platform::kKeyAiGallery
+                                               : platform::kKeyCaptureGallery,
+                                    false);
         return;
     }
     view_model_.show_apple_page();
@@ -101,9 +117,17 @@ void ScreenManager::flush_requested_page() {
     page_switch_scheduled_ = false;
 
     if (has_loaded_page_ && requested_page_ == loaded_page_) {
-        if (pending_capture_ && loaded_page_ == model::AppPage::Apple && current_screen_) {
-            pending_capture_ = false;
-            current_screen_->handle_key(platform::kKeyCapture, false);
+        if (loaded_page_ == model::AppPage::Apple && current_screen_) {
+            if (pending_gallery_) {
+                pending_gallery_ = false;
+                current_screen_->handle_key(pending_gallery_ai_ ? platform::kKeyAiGallery
+                                                                : platform::kKeyCaptureGallery,
+                                            false);
+            }
+            else if (pending_capture_) {
+                pending_capture_ = false;
+                current_screen_->handle_key(platform::kKeyCapture, false);
+            }
         }
         return;
     }
@@ -111,16 +135,25 @@ void ScreenManager::flush_requested_page() {
     if (requested_page_ == model::AppPage::Butter) {
         show_butter_screen();
         pending_capture_ = false;
+        pending_gallery_ = false;
         return;
     }
     if (requested_page_ == model::AppPage::Chat) {
         show_chat_screen();
         pending_capture_ = false;
+        pending_gallery_ = false;
         return;
     }
 
     show_apple_screen();
-    if (pending_capture_ && current_screen_) {
+    if (pending_gallery_ && current_screen_) {
+        const bool ai_gallery = pending_gallery_ai_;
+        pending_gallery_ = false;
+        current_screen_->handle_key(ai_gallery ? platform::kKeyAiGallery
+                                               : platform::kKeyCaptureGallery,
+                                    false);
+    }
+    else if (pending_capture_ && current_screen_) {
         pending_capture_ = false;
         current_screen_->handle_key(platform::kKeyCapture, false);
     }

@@ -32,6 +32,7 @@ bool voice_is_recording();
 bool play_voice_audio(const std::filesystem::path& audio_path, std::string& error);
 void stop_voice_playback();
 bool adjust_system_volume(int direction);
+bool get_system_volume(int& percent, bool& muted);
 
 VoiceTranscriptionResult transcribe_voice_audio(std::string_view api_key,
                                                 const std::filesystem::path& audio_path,
