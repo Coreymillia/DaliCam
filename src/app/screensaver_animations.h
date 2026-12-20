@@ -12,6 +12,8 @@
 
 namespace app {
 
+struct AudioSpectrum;
+
 enum class ScreensaverAnimation {
     None,
     Scope,
@@ -31,6 +33,8 @@ bool is_procedural_screensaver_mode(std::string_view mode);
 ScreensaverAnimation screensaver_animation_from_mode(std::string_view mode);
 void render_screensaver_animation(ScreensaverAnimation animation,
                                   std::vector<std::uint16_t>& pixels,
-                                  float seconds);
+                                  float seconds,
+                                  const AudioSpectrum* audio = nullptr,
+                                  bool chat_scope_eyes = false);
 
 } // namespace app

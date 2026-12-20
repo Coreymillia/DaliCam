@@ -7,6 +7,7 @@
 #pragma once
 
 #include "lvgl.h"
+#include "audio_reactor.h"
 #include "fractal_screensaver.h"
 #include "screensaver_animations.h"
 #include "tetriminos_screensaver.h"
@@ -49,6 +50,9 @@ public:
 private:
     void build_overlay();
     void activate();
+    bool chatbot_screen_active() const;
+    std::string effective_mode() const;
+    std::uint32_t effective_timeout_ms() const;
     void collect_slides();
     bool show_slide_at(std::size_t start_index);
     void show_placeholder(const std::string& mode, bool no_images);
@@ -89,6 +93,9 @@ private:
     ScreensaverAnimation animation_{ScreensaverAnimation::None};
     TetriminosScreensaver tetriminos_;
     FractalScreensaver fractal_;
+    AudioReactor audio_reactor_;
+    bool audio_reactor_warned_{false};
+    bool active_chat_scope_{false};
     std::uint32_t last_activity_ms_{0};
     bool active_{false};
     bool mixed_showing_camera_{false};
