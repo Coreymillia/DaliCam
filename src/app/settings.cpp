@@ -6,6 +6,8 @@
 
 #include "settings.h"
 
+#include "word_games.h"
+
 #include "image_filters.h"
 #include "prompt_presets.h"
 
@@ -462,6 +464,9 @@ bool Settings::load(const std::filesystem::path& path, std::string& error) {
             else if (key == "tetris_hold") {
                 tetris_key_hold = normalize_game_key(value);
             }
+            else if (key == "word_game_preset") {
+                word_game_preset = trim(value);
+            }
         }
         else if (section == "storage") {
             if (key == "save_source_images") {
@@ -563,6 +568,7 @@ bool Settings::load(const std::filesystem::path& path, std::string& error) {
     normalize_key_value(tetris_key_rotate_cw, "w");
     normalize_key_value(tetris_key_rotate_ccw, "q");
     normalize_key_value(tetris_key_hold, "c");
+    word_game_preset = normalize_word_game_preset_id(word_game_preset);
 
     return true;
 }
@@ -663,7 +669,8 @@ bool Settings::save(const std::filesystem::path& path, std::string& error) const
     output << "tetris_hard_drop=" << normalize_game_key(tetris_key_hard_drop) << '\n';
     output << "tetris_rotate_cw=" << normalize_game_key(tetris_key_rotate_cw) << '\n';
     output << "tetris_rotate_ccw=" << normalize_game_key(tetris_key_rotate_ccw) << '\n';
-    output << "tetris_hold=" << normalize_game_key(tetris_key_hold) << "\n\n";
+    output << "tetris_hold=" << normalize_game_key(tetris_key_hold) << '\n';
+    output << "word_game_preset=" << normalize_word_game_preset_id(word_game_preset) << "\n\n";
 
     output << "[storage]\n";
     output << "save_source_images=" << (save_source_images ? "yes" : "no") << '\n';

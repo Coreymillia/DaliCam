@@ -16,6 +16,7 @@
 #include "../app/openai_client.h"
 #include "../app/prompt_presets.h"
 #include "../app/settings.h"
+#include "../app/word_games.h"
 #include "../app/sync_state.h"
 #include "chat_store.h"
 #include "listings_store.h"
@@ -2585,6 +2586,75 @@ bool ImageViewerServer::handle_client(int client_fd) {
         return send_text(client_fd, 200, "OK", "application/json", build_chat_state_json());
     }
 
+    if (request.method == "POST" && path == "/api/word-games/start") {
+        const auto fields = parse_urlencoded_form(request.body);
+        const auto field = [&](std::string_view name) -> std::string {
+            const auto it = fields.find(std::string(name));
+            return it == fields.end() ? std::string() : it->second;
+        };
+        const auto preset_id = trim(field("preset_id"));
+        const auto* preset = app::find_word_game_preset(preset_id);
+        if (!preset) {
+            return send_text(client_fd, 400, "Bad Request", "application/json",
+                             json_error_body("Unknown word game preset."));
+        }
+
+        auto settings = load_settings_snapshot();
+        const auto provider = app::effective_chat_provider(
+            settings.chat_provider,
+            app::Settings::provider_from_setting(settings.generation_provider));
+        const auto& api_key = provider == app::ChatProvider::OpenAI
+                                  ? settings.openai_api_key
+                                  : (provider == app::ChatProvider::Meta
+                                         ? settings.meta_api_key
+                                         : (provider == app::ChatProvider::DeepSeek
+                                                ? settings.deepseek_api_key
+                                                : settings.gemini_api_key));
+        if (api_key.empty()) {
+            return send_text(client_fd, 400, "Bad Request", "application/json",
+                             json_error_body("Set the " + std::string(app::chat_provider_label(provider)) +
+                                             " API key in DaliCam settings first."));
+        }
+
+        settings.word_game_preset = preset->id;
+        std::string save_error;
+        if (!settings.save(settings_path_, save_error)) {
+            return send_text(client_fd, 500, "Internal Server Error", "application/json",
+                             json_error_body(save_error));
+        }
+
+        std::string store_error;
+        if (!platform::chat::ensure_directories(chat_dir_, store_error)) {
+            return send_text(client_fd, 500, "Internal Server Error", "application/json",
+                             json_error_body(store_error));
+        }
+        auto state = platform::chat::load_state(chat_dir_, store_error);
+        platform::chat::Session session;
+        session.id = platform::chat::make_session_id();
+        session.title = preset->name;
+        session.preset_id = preset->id;
+        session.created_at = platform::chat::make_message_timestamp();
+        session.updated_at = session.created_at;
+        if (!platform::chat::save_session(
+                chat_dir_,
+                session,
+                store_error,
+                platform::chat::history_limit_bytes(settings.chat_history_limit_mb))) {
+            return send_text(client_fd, 500, "Internal Server Error", "application/json",
+                             json_error_body(store_error));
+        }
+        state.selected_session_id = session.id;
+        if (!platform::chat::save_state(chat_dir_, state, store_error)) {
+            return send_text(client_fd, 500, "Internal Server Error", "application/json",
+                             json_error_body(store_error));
+        }
+        std::ostringstream body;
+        body << "{\"ok\":true,\"presetId\":\"" << json_escape(preset->id) << "\""
+             << ",\"sessionId\":\"" << json_escape(session.id) << "\""
+             << ",\"starter\":\"" << json_escape(preset->starter_prompt) << "\"}";
+        return send_text(client_fd, 200, "OK", "application/json", body.str());
+    }
+
     if (request.method == "POST" && path == "/api/chat/send") {
         const auto fields = parse_urlencoded_form(request.body);
         const auto field = [&](std::string_view name) -> std::string {
@@ -2667,11 +2737,15 @@ bool ImageViewerServer::handle_client(int client_fd) {
         std::reverse(history.begin(), history.end());
         history.push_back(app::ChatTurn{"user", message_text});
 
+        std::string system_prompt = personality_it->prompt;
+        if (const auto* preset = app::find_word_game_preset(session->preset_id)) {
+            system_prompt = preset->system_prompt;
+        }
         const auto temp_dir = std::filesystem::temp_directory_path() / "dalicam-webui";
         const auto completion = app::send_chat_request(provider,
                                                        api_key,
                                                        model,
-                                                       personality_it->prompt,
+                                                       system_prompt,
                                                        history,
                                                        temp_dir,
                                                        settings.deepseek_thinking);
@@ -4133,9 +4207,13 @@ std::string ImageViewerServer::build_chat_state_json() const {
             << ",\"name\":\"" << json_escape(personalities[index].name) << "\""
             << ",\"prompt\":\"" << json_escape(personalities[index].prompt) << "\"}";
     }
+    const auto* selected_word_preset =
+        session ? app::find_word_game_preset(session->preset_id) : nullptr;
     out << "],\"selectedPersonalityId\":\"" << json_escape(selected_personality_id) << "\""
         << ",\"sessionId\":\"" << json_escape(state.selected_session_id) << "\""
         << ",\"sessionTitle\":\"" << json_escape(session ? session->title : std::string()) << "\""
+        << ",\"wordGamePresetId\":\"" << json_escape(selected_word_preset ? selected_word_preset->id : "") << "\""
+        << ",\"wordGamePresetName\":\"" << json_escape(selected_word_preset ? selected_word_preset->name : "") << "\""
         << ",\"sessions\":[";
     for (std::size_t index = 0; index < sessions.size(); ++index) {
         if (index > 0) {
@@ -4143,6 +4221,7 @@ std::string ImageViewerServer::build_chat_state_json() const {
         }
         out << "{\"id\":\"" << json_escape(sessions[index].id) << "\""
             << ",\"title\":\"" << json_escape(sessions[index].title) << "\""
+            << ",\"presetId\":\"" << json_escape(sessions[index].preset_id) << "\""
             << ",\"createdAt\":\"" << json_escape(sessions[index].created_at) << "\""
             << ",\"updatedAt\":\"" << json_escape(sessions[index].updated_at) << "\""
             << ",\"messageCount\":" << sessions[index].message_count << "}";
@@ -4354,7 +4433,7 @@ function renderSessions() {
     for (const session of list) {
       const opt = document.createElement('option');
       opt.value = session.id;
-      opt.textContent = (session.title || 'Chat') + ' • ' + (session.messageCount || 0) + ' msgs';
+      opt.textContent = (session.title || 'Chat') + (session.presetId ? ' • Story' : '') + ' • ' + (session.messageCount || 0) + ' msgs';
       select.appendChild(opt);
     }
     if (state.sessionId) select.value = state.sessionId;
@@ -4410,7 +4489,7 @@ function applyState(next) {
   renderSessions();
   $('chatTitle').textContent = state.sessionTitle || 'New Chat';
   const count = Array.isArray(state.messages) ? state.messages.length : 0;
-  $('chatMeta').textContent = count + ' message' + (count === 1 ? '' : 's');
+  $('chatMeta').textContent = (state.wordGamePresetName ? state.wordGamePresetName + ' • ' : '') + count + ' message' + (count === 1 ? '' : 's');
   renderMessages();
   $('sendBtn').disabled = busy || !state.apiKeyConfigured;
   $('chatInput').disabled = busy;
@@ -5094,6 +5173,13 @@ std::string ImageViewerServer::build_games_page(std::optional<std::string> messa
          << "details[open] summary{margin-bottom:10px;}"
          << ".settings-group{margin-top:12px;border:1px solid #2a2a2a;border-radius:8px;padding:10px;background:#101010;}"
          << "code{background:#222;padding:2px 6px;border-radius:4px;}"
+         << ".preset-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px;margin-top:10px;}"
+         << ".preset-card{border:1px solid #2a2a2a;border-radius:8px;padding:10px;background:#101010;display:flex;flex-direction:column;gap:8px;}"
+         << ".preset-card h3{margin:0;font-size:1rem;}"
+         << ".preset-card p{margin:0;color:#bbb;font-size:0.9rem;line-height:1.35;flex:1;}"
+         << ".preset-card button{width:100%;}"
+         << ".status{min-height:1.2em;font-size:.9rem;color:#9fd3ff;margin-top:8px;}"
+         << ".status.error{color:#ff8a8a;}"
          << "</style></head><body>"
          << "<header><div><h1>Games</h1><div class=\"small\">Device game settings and controls.</div></div>"
          << "<div class=\"actions\" style=\"margin-top:0\"><a class=\"button\" href=\"/\">Home</a>"
@@ -5103,6 +5189,16 @@ std::string ImageViewerServer::build_games_page(std::optional<std::string> messa
     if (message) {
         html << *message;
     }
+
+    html << "<div class=\"card\"><div class=\"section-title\"><strong>Word Games &amp; Stories</strong><span class=\"small\">Runs in Chatbot</span></div>"
+         << "<div class=\"small\">Preset game-master prompts using the normal text chatbot flow. Chats are saved and shared with the device. On the device, choose a game in <strong>Settings &rarr; Word Games</strong> or press <strong>Fn+I</strong>.</div>"
+         << "<div class=\"preset-grid\">";
+    for (const auto& preset : app::word_game_presets()) {
+        html << "<div class=\"preset-card\"><h3>" << escape_html(preset.name) << "</h3>"
+             << "<p>" << escape_html(preset.tagline) << "</p>"
+             << "<button type=\"button\" data-word-game=\"" << escape_html(preset.id) << "\" onclick=\"startWordGame('" << escape_html(preset.id) << "')\">Play " << escape_html(preset.name) << "</button></div>";
+    }
+    html << "</div><div id=\"wordGameStatus\" class=\"status\"></div></div>";
 
     html << "<div class=\"card\"><div style=\"display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:baseline\">"
          << "<h2 style=\"margin:0\">Tetris vs CPU</h2><span class=\"small\">Playable on device</span></div>"
@@ -5164,9 +5260,41 @@ std::string ImageViewerServer::build_games_page(std::optional<std::string> messa
          << "<a class=\"button\" href=\"/\">Back to Home</a></div></form></div>";
 
     html << "<div class=\"card\"><h2 style=\"margin:0 0 6px\">More games coming soon</h2>"
-         << "<div class=\"small\">This Games hub is ready for future device games, including AI-agent and command-style games. "
-         << "Tetris vs CPU is the first title.</div></div>"
-         << "</main></body></html>";
+         << "<div class=\"small\">This Games hub is ready for future device and browser games. "
+         << "Tetris vs CPU is playable on the device, and Word Games &amp; Stories run through Chatbot.</div></div>"
+         << "</main>"
+         << R"JS(<script>
+async function postFormWordGames(url, fields) {
+  const body = new URLSearchParams();
+  for (const [key, value] of Object.entries(fields)) body.set(key, value == null ? '' : String(value));
+  const response = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body });
+  let payload = {};
+  try { payload = await response.json(); } catch (_error) {}
+  if (!response.ok || payload.ok === false) throw new Error(payload.error || ('Request failed (' + response.status + ').'));
+  return payload;
+}
+async function startWordGame(presetId) {
+  const status = document.getElementById('wordGameStatus');
+  const buttons = document.querySelectorAll('[data-word-game]');
+  buttons.forEach(button => { button.disabled = true; });
+  if (status) { status.className = 'status'; status.textContent = 'Starting game…'; }
+  let sessionStarted = false;
+  try {
+    const started = await postFormWordGames('/api/word-games/start', { preset_id: presetId });
+    sessionStarted = true;
+    await postFormWordGames('/api/chat/send', { message: started.starter || '' });
+    window.location.href = '/chatbot';
+  } catch (error) {
+    if (status) {
+      status.className = 'status error';
+      let message = error instanceof Error ? error.message : 'Could not start word game.';
+      if (sessionStarted) message += ' The game session was created; open Chatbot to retry or continue.';
+      status.textContent = message;
+    }
+    buttons.forEach(button => { button.disabled = false; });
+  }
+}
+</script></body></html>)JS";
     return html.str();
 }
 

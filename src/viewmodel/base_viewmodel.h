@@ -43,6 +43,7 @@ public:
     void show_butter_page();
     void show_chat_page();
     void show_game_page();
+    void show_word_game_page();
     void show_page(model::AppPage page);
     void toggle_page();
     void increment_counter();

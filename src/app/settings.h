@@ -53,6 +53,7 @@ public:
     std::string tetris_key_rotate_cw = "w";
     std::string tetris_key_rotate_ccw = "q";
     std::string tetris_key_hold = "c";
+    std::string word_game_preset = "brutal-survival";
 
     static constexpr std::uint32_t kDefaultChatHistoryLimitMb = 1024;
     static constexpr std::uint32_t kMinChatHistoryLimitMb = 1;

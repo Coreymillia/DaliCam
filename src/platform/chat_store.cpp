@@ -127,6 +127,9 @@ std::string serialize_session(const Session& session) {
     out << "[session]\n";
     out << "id=" << escape_value(session.id) << '\n';
     out << "title=" << escape_value(session.title) << '\n';
+    if (!session.preset_id.empty()) {
+        out << "preset_id=" << escape_value(session.preset_id) << '\n';
+    }
     out << "created_at=" << escape_value(session.created_at) << '\n';
     out << "updated_at=" << escape_value(session.updated_at) << "\n\n";
     for (const auto& message : session.messages) {
@@ -275,6 +278,9 @@ bool load_file_summary(const std::filesystem::path& path,
             }
             else if (key == "title") {
                 summary.title = value;
+            }
+            else if (key == "preset_id") {
+                summary.preset_id = value;
             }
             else if (key == "created_at") {
                 summary.created_at = value;
@@ -707,6 +713,9 @@ std::optional<Session> load_session(const std::filesystem::path& root,
             }
             else if (key == "title") {
                 session.title = value;
+            }
+            else if (key == "preset_id") {
+                session.preset_id = value;
             }
             else if (key == "created_at") {
                 session.created_at = value;

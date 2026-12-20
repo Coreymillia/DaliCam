@@ -44,6 +44,9 @@ private:
         ChatPersonality,
         VoiceMode,
         Voice,
+        WordGameGroup,
+        WordGamePreset,
+        WordGamePlay,
         Personality,
         CameraFilter,
         Screensaver,
@@ -65,6 +68,8 @@ private:
     void refresh_chat_personality_display();
     void refresh_voice_mode_display();
     void refresh_voice_display();
+    void refresh_word_game_group_display();
+    void refresh_word_game_preset_display();
     void refresh_camera_filter_display();
     void refresh_screensaver_mode_display();
     void refresh_screensaver_timeout_display();
@@ -74,6 +79,7 @@ private:
     void apply_group_visibility();
     void toggle_api_group();
     void toggle_chat_group();
+    void toggle_word_game_group();
     bool field_visible(FocusField field) const;
     void open_qr_overlay();
     void close_qr_overlay();
@@ -99,6 +105,9 @@ private:
     void select_previous_voice();
     void select_next_voice();
     void select_voice_by_index(std::size_t index);
+    void select_previous_word_game_preset();
+    void select_next_word_game_preset();
+    void select_word_game_preset_by_index(std::size_t index);
     void select_previous_personality();
     void select_next_personality();
     void select_personality_by_index(std::size_t index);
@@ -126,6 +135,7 @@ private:
     static std::size_t meta_chat_model_index_for(std::string_view model);
     static std::size_t deepseek_chat_model_index_for(std::string_view model);
     static std::size_t voice_index_for(std::string_view voice);
+    static std::size_t word_game_preset_index_for(std::string_view preset_id);
     static std::size_t personality_index_for(std::string_view personality_id);
     std::string_view selected_gemini_model() const;
     std::string_view selected_openai_model() const;
@@ -146,6 +156,8 @@ private:
     static void chat_personality_dropdown_changed_cb(lv_event_t* event);
     static void voice_mode_dropdown_changed_cb(lv_event_t* event);
     static void voice_dropdown_changed_cb(lv_event_t* event);
+    static void word_game_preset_dropdown_changed_cb(lv_event_t* event);
+    static void word_game_play_row_clicked_cb(lv_event_t* event);
     static void camera_filter_dropdown_changed_cb(lv_event_t* event);
     static void screensaver_mode_dropdown_changed_cb(lv_event_t* event);
     static void screensaver_timeout_dropdown_changed_cb(lv_event_t* event);
@@ -173,6 +185,7 @@ private:
     std::size_t selected_chat_personality_index_{0};
     std::size_t selected_voice_mode_index_{0};
     std::size_t selected_voice_index_{0};
+    std::size_t selected_word_game_index_{0};
     std::string selected_chat_personality_id_;
     std::vector<std::string> chat_personality_ids_;
     std::vector<std::string> chat_personality_names_;
@@ -201,6 +214,12 @@ private:
     lv_obj_t* chat_personality_row_{nullptr};
     lv_obj_t* voice_mode_row_{nullptr};
     lv_obj_t* voice_row_{nullptr};
+    lv_obj_t* word_game_group_row_{nullptr};
+    lv_obj_t* word_game_group_label_{nullptr};
+    lv_obj_t* word_game_group_hint_{nullptr};
+    lv_obj_t* word_game_preset_row_{nullptr};
+    lv_obj_t* word_game_play_row_{nullptr};
+    lv_obj_t* word_game_play_hint_{nullptr};
     lv_obj_t* camera_filter_row_{nullptr};
     lv_obj_t* screensaver_row_{nullptr};
     lv_obj_t* screensaver_timeout_row_{nullptr};
@@ -223,6 +242,7 @@ private:
     lv_obj_t* chat_personality_dropdown_{nullptr};
     lv_obj_t* voice_mode_dropdown_{nullptr};
     lv_obj_t* voice_dropdown_{nullptr};
+    lv_obj_t* word_game_preset_dropdown_{nullptr};
     lv_obj_t* camera_filter_dropdown_{nullptr};
     lv_obj_t* screensaver_mode_dropdown_{nullptr};
     lv_obj_t* screensaver_timeout_dropdown_{nullptr};
@@ -231,6 +251,7 @@ private:
     bool chat_provider_explicit_{false};
     bool api_group_expanded_{false};
     bool chat_group_expanded_{false};
+    bool word_game_group_expanded_{false};
 };
 
 } // namespace screen

@@ -35,6 +35,7 @@ public:
     void show_butter_screen();
     void show_chat_screen();
     void show_game_screen();
+    void show_word_game_screen();
     void request_page(model::AppPage page);
     void request_capture();
     void request_gallery(bool ai_gallery);

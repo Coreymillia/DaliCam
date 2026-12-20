@@ -20,6 +20,7 @@ class Settings;
 struct ChatCompletionResult;
 struct VoiceTranscriptionResult;
 struct VoiceSynthesisResult;
+struct WordGamePreset;
 }
 
 namespace screen {
@@ -29,7 +30,8 @@ public:
     ChatScreen(viewmodel::BaseViewModel& view_model,
                app::AssetManager& assets,
                app::Settings& settings,
-               const app::Paths& paths);
+               const app::Paths& paths,
+               std::string word_game_preset_id = {});
     ~ChatScreen() override;
 
     bool handle_key(uint32_t key, bool long_pressed) override;
@@ -56,6 +58,9 @@ private:
     void refresh_focus();
     void begin_send();
     void finish_send(const app::ChatCompletionResult& result);
+    void start_word_game_starter();
+    const app::WordGamePreset* active_word_game_preset() const;
+    std::string current_system_prompt() const;
     void begin_recording();
     void stop_recording_and_transcribe();
     void start_speaking(const std::string& reply);
@@ -88,6 +93,9 @@ private:
 
     app::Settings& settings_;
     const app::Paths& paths_;
+    std::string requested_word_game_preset_id_;
+    std::string active_word_game_id_;
+    bool auto_start_word_game_{false};
     std::string input_buffer_;
     std::string status_text_;
     std::string session_id_;

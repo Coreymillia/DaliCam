@@ -16,6 +16,7 @@
 #include "settings.h"
 #include "theme.h"
 #include "webui_info.h"
+#include "word_games.h"
 
 #include <algorithm>
 #include <array>
@@ -122,6 +123,18 @@ std::string voice_dropdown_options() {
     return options;
 }
 
+std::string word_game_dropdown_options() {
+    std::string options;
+    const auto& presets = app::word_game_presets();
+    for (std::size_t index = 0; index < presets.size(); ++index) {
+        if (index > 0) {
+            options.push_back('\n');
+        }
+        options.append(presets[index].name);
+    }
+    return options;
+}
+
 std::string screensaver_timeout_dropdown_options() {
     std::string options;
     for (std::size_t index = 0; index < kScreensaverTimeoutOptions.size(); ++index) {
@@ -165,6 +178,7 @@ ButterScreen::ButterScreen(viewmodel::BaseViewModel& view_model,
       selected_personality_index_(personality_index_for(settings.default_personality)),
       selected_voice_mode_index_(settings.voice_mode_enabled ? 1U : 0U),
       selected_voice_index_(voice_index_for(settings.voice_name)),
+      selected_word_game_index_(word_game_preset_index_for(settings.word_game_preset)),
       selected_camera_filter_index_(app::image_filter_index(app::image_filter_from_id(settings.camera_filter))),
       selected_screensaver_mode_index_(screensaver_mode_index_for(settings.screensaver_mode)),
       selected_screensaver_timeout_index_(screensaver_timeout_index_for(settings.screensaver_idle_seconds)),
@@ -386,6 +400,38 @@ void ButterScreen::build_content(lv_obj_t* content) {
     lv_dropdown_set_options(voice_dropdown_, voice_options.c_str());
     lv_obj_add_event_cb(voice_dropdown_, voice_dropdown_changed_cb, LV_EVENT_VALUE_CHANGED, this);
 
+    word_game_group_row_ = make_row("> Word Games");
+    word_game_group_label_ = lv_obj_get_child(word_game_group_row_, 0);
+    if (word_game_group_label_) {
+        lv_obj_set_width(word_game_group_label_, 108);
+    }
+    word_game_group_hint_ = lv_label_create(word_game_group_row_);
+    lv_obj_set_width(word_game_group_hint_, 170);
+    lv_label_set_long_mode(word_game_group_hint_, LV_LABEL_LONG_CLIP);
+    lv_obj_set_style_text_align(word_game_group_hint_, LV_TEXT_ALIGN_RIGHT, 0);
+    auto* word_game_hint_font = assets().load_standard_font(9, app::StandardFontWeight::Regular);
+    lv_obj_set_style_text_font(word_game_group_hint_, word_game_hint_font ? word_game_hint_font : &lv_font_montserrat_10, 0);
+    reactive::bind_theme(word_game_group_hint_, view_model().dark_mode_subject(), reactive::ThemeRole::Text);
+
+    word_game_preset_row_ = make_row("Game");
+    word_game_preset_dropdown_ = lv_dropdown_create(word_game_preset_row_);
+    style_control(word_game_preset_dropdown_);
+    const auto word_game_options = word_game_dropdown_options();
+    lv_dropdown_set_options(word_game_preset_dropdown_, word_game_options.c_str());
+    lv_obj_add_event_cb(word_game_preset_dropdown_, word_game_preset_dropdown_changed_cb, LV_EVENT_VALUE_CHANGED, this);
+
+    word_game_play_row_ = make_row("Play");
+    lv_obj_add_flag(word_game_play_row_, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(word_game_play_row_, word_game_play_row_clicked_cb, LV_EVENT_CLICKED, this);
+    word_game_play_hint_ = lv_label_create(word_game_play_row_);
+    lv_label_set_text(word_game_play_hint_, "Fn+I / Enter");
+    lv_obj_set_width(word_game_play_hint_, 210);
+    lv_label_set_long_mode(word_game_play_hint_, LV_LABEL_LONG_CLIP);
+    lv_obj_set_style_text_align(word_game_play_hint_, LV_TEXT_ALIGN_RIGHT, 0);
+    auto* word_game_play_font = assets().load_standard_font(9, app::StandardFontWeight::Regular);
+    lv_obj_set_style_text_font(word_game_play_hint_, word_game_play_font ? word_game_play_font : &lv_font_montserrat_10, 0);
+    reactive::bind_theme(word_game_play_hint_, view_model().dark_mode_subject(), reactive::ThemeRole::Text);
+
     camera_filter_row_ = make_row("FX Filter");
     camera_filter_dropdown_ = lv_dropdown_create(camera_filter_row_);
     style_control(camera_filter_dropdown_);
@@ -451,6 +497,8 @@ void ButterScreen::build_content(lv_obj_t* content) {
     refresh_chat_personality_display();
     refresh_voice_mode_display();
     refresh_voice_display();
+    refresh_word_game_group_display();
+    refresh_word_game_preset_display();
     refresh_camera_filter_display();
     refresh_screensaver_mode_display();
     refresh_screensaver_timeout_display();
@@ -604,6 +652,16 @@ bool ButterScreen::handle_key(uint32_t key, bool long_pressed) {
             case FocusField::Voice:
                 select_previous_voice();
                 return true;
+            case FocusField::WordGameGroup:
+                if (word_game_group_expanded_) {
+                    toggle_word_game_group();
+                }
+                return true;
+            case FocusField::WordGamePreset:
+                select_previous_word_game_preset();
+                return true;
+            case FocusField::WordGamePlay:
+                return true;
             case FocusField::CameraFilter:
                 select_previous_camera_filter();
                 return true;
@@ -667,6 +725,16 @@ bool ButterScreen::handle_key(uint32_t key, bool long_pressed) {
             case FocusField::Voice:
                 select_next_voice();
                 return true;
+            case FocusField::WordGameGroup:
+                if (!word_game_group_expanded_) {
+                    toggle_word_game_group();
+                }
+                return true;
+            case FocusField::WordGamePreset:
+                select_next_word_game_preset();
+                return true;
+            case FocusField::WordGamePlay:
+                return true;
             case FocusField::CameraFilter:
                 select_next_camera_filter();
                 return true;
@@ -704,6 +772,16 @@ bool ButterScreen::handle_key(uint32_t key, bool long_pressed) {
         }
         if (focus_ == FocusField::ChatGroup) {
             toggle_chat_group();
+            return true;
+        }
+        if (focus_ == FocusField::WordGameGroup) {
+            toggle_word_game_group();
+            return true;
+        }
+        if (focus_ == FocusField::WordGamePlay) {
+            if (save_settings()) {
+                view_model().show_word_game_page();
+            }
             return true;
         }
         if (focus_ == FocusField::WebUiQr || focus_ == FocusField::QrCodes) {
@@ -887,6 +965,26 @@ void ButterScreen::refresh_voice_display() {
     }
 }
 
+void ButterScreen::refresh_word_game_group_display() {
+    if (!word_game_group_label_) {
+        return;
+    }
+    lv_label_set_text(word_game_group_label_,
+                      word_game_group_expanded_ ? "v Word Games" : "> Word Games");
+    if (word_game_group_hint_) {
+        const auto& presets = app::word_game_presets();
+        const auto index = std::min(selected_word_game_index_, presets.size() - 1);
+        lv_label_set_text(word_game_group_hint_, presets[index].name);
+    }
+}
+
+void ButterScreen::refresh_word_game_preset_display() {
+    if (word_game_preset_dropdown_) {
+        lv_dropdown_set_selected(word_game_preset_dropdown_,
+                                 static_cast<uint16_t>(selected_word_game_index_));
+    }
+}
+
 void ButterScreen::refresh_camera_filter_display() {
     if (!camera_filter_dropdown_) {
         return;
@@ -937,6 +1035,7 @@ void ButterScreen::refresh_group_display() {
         const auto hint = provider_name + " • Voice " + (selected_voice_mode_index_ != 0 ? "On" : "Off");
         lv_label_set_text(chat_group_hint_, hint.c_str());
     }
+    refresh_word_game_group_display();
     if (webui_qr_hint_label_) {
         const auto hint = platform::webui::access_host() +
                           (platform::webui::using_default_password(paths_.settings_file())
@@ -967,6 +1066,8 @@ void ButterScreen::apply_group_visibility() {
     set_hidden(chat_personality_row_, !chat_group_expanded_);
     set_hidden(voice_mode_row_, !chat_group_expanded_);
     set_hidden(voice_row_, !chat_group_expanded_);
+    set_hidden(word_game_preset_row_, !word_game_group_expanded_);
+    set_hidden(word_game_play_row_, !word_game_group_expanded_);
 }
 
 void ButterScreen::toggle_api_group() {
@@ -983,6 +1084,13 @@ void ButterScreen::toggle_chat_group() {
     refresh_focus_display();
 }
 
+void ButterScreen::toggle_word_game_group() {
+    word_game_group_expanded_ = !word_game_group_expanded_;
+    apply_group_visibility();
+    refresh_word_game_group_display();
+    refresh_focus_display();
+}
+
 bool ButterScreen::field_visible(FocusField field) const {
     switch (field) {
         case FocusField::Provider:
@@ -996,6 +1104,9 @@ bool ButterScreen::field_visible(FocusField field) const {
         case FocusField::VoiceMode:
         case FocusField::Voice:
             return chat_group_expanded_;
+        case FocusField::WordGamePreset:
+        case FocusField::WordGamePlay:
+            return word_game_group_expanded_;
         default:
             return true;
     }
@@ -1024,6 +1135,9 @@ void ButterScreen::refresh_focus_display() {
     set_row_style(chat_personality_row_, focus_ == FocusField::ChatPersonality);
     set_row_style(voice_mode_row_, focus_ == FocusField::VoiceMode);
     set_row_style(voice_row_, focus_ == FocusField::Voice);
+    set_row_style(word_game_group_row_, focus_ == FocusField::WordGameGroup);
+    set_row_style(word_game_preset_row_, focus_ == FocusField::WordGamePreset);
+    set_row_style(word_game_play_row_, focus_ == FocusField::WordGamePlay);
     set_row_style(camera_filter_row_, focus_ == FocusField::CameraFilter);
     set_row_style(screensaver_row_, focus_ == FocusField::Screensaver);
     set_row_style(screensaver_timeout_row_, focus_ == FocusField::ScreensaverTimeout);
@@ -1083,6 +1197,16 @@ void ButterScreen::refresh_focus_display() {
             focus_row = voice_row_;
             focus_widget = voice_dropdown_;
             break;
+        case FocusField::WordGameGroup:
+            focus_row = word_game_group_row_;
+            break;
+        case FocusField::WordGamePreset:
+            focus_row = word_game_preset_row_;
+            focus_widget = word_game_preset_dropdown_;
+            break;
+        case FocusField::WordGamePlay:
+            focus_row = word_game_play_row_;
+            break;
         case FocusField::CameraFilter:
             focus_row = camera_filter_row_;
             focus_widget = camera_filter_dropdown_;
@@ -1103,7 +1227,7 @@ void ButterScreen::refresh_focus_display() {
             break;
     }
 
-    const std::array<lv_obj_t*, 13> widgets = {
+    const std::array<lv_obj_t*, 14> widgets = {
         provider_dropdown_,
         api_key_textarea_,
         model_dropdown_,
@@ -1114,6 +1238,7 @@ void ButterScreen::refresh_focus_display() {
         chat_personality_dropdown_,
         voice_mode_dropdown_,
         voice_dropdown_,
+        word_game_preset_dropdown_,
         camera_filter_dropdown_,
         screensaver_mode_dropdown_,
         screensaver_timeout_dropdown_,
@@ -1138,7 +1263,7 @@ void ButterScreen::set_focus(FocusField field) {
 }
 
 void ButterScreen::focus_previous() {
-    static constexpr std::array<FocusField, 18> kOrder = {
+    static constexpr std::array<FocusField, 21> kOrder = {
         FocusField::ApiGroup,
         FocusField::Provider,
         FocusField::ApiKey,
@@ -1150,6 +1275,9 @@ void ButterScreen::focus_previous() {
         FocusField::ChatPersonality,
         FocusField::VoiceMode,
         FocusField::Voice,
+        FocusField::WordGameGroup,
+        FocusField::WordGamePreset,
+        FocusField::WordGamePlay,
         FocusField::Personality,
         FocusField::CameraFilter,
         FocusField::Screensaver,
@@ -1172,7 +1300,7 @@ void ButterScreen::focus_previous() {
 }
 
 void ButterScreen::focus_next() {
-    static constexpr std::array<FocusField, 18> kOrder = {
+    static constexpr std::array<FocusField, 21> kOrder = {
         FocusField::ApiGroup,
         FocusField::Provider,
         FocusField::ApiKey,
@@ -1184,6 +1312,9 @@ void ButterScreen::focus_next() {
         FocusField::ChatPersonality,
         FocusField::VoiceMode,
         FocusField::Voice,
+        FocusField::WordGameGroup,
+        FocusField::WordGamePreset,
+        FocusField::WordGamePlay,
         FocusField::Personality,
         FocusField::CameraFilter,
         FocusField::Screensaver,
@@ -1498,6 +1629,46 @@ void ButterScreen::select_voice_by_index(std::size_t index) {
     dirty_ = true;
     action_status_.clear();
     refresh_voice_display();
+    refresh_status_display();
+}
+
+std::size_t ButterScreen::word_game_preset_index_for(std::string_view preset_id) {
+    const auto& presets = app::word_game_presets();
+    for (std::size_t index = 0; index < presets.size(); ++index) {
+        if (preset_id == presets[index].id) {
+            return index;
+        }
+    }
+    return 0;
+}
+
+void ButterScreen::select_previous_word_game_preset() {
+    const auto total = app::word_game_presets().size();
+    if (total == 0) {
+        return;
+    }
+    select_word_game_preset_by_index((selected_word_game_index_ + total - 1) % total);
+}
+
+void ButterScreen::select_next_word_game_preset() {
+    const auto total = app::word_game_presets().size();
+    if (total == 0) {
+        return;
+    }
+    select_word_game_preset_by_index((selected_word_game_index_ + 1) % total);
+}
+
+void ButterScreen::select_word_game_preset_by_index(std::size_t index) {
+    const auto& presets = app::word_game_presets();
+    if (index >= presets.size()) {
+        return;
+    }
+    selected_word_game_index_ = index;
+    settings_.word_game_preset = presets[index].id;
+    dirty_ = true;
+    action_status_.clear();
+    refresh_word_game_group_display();
+    refresh_word_game_preset_display();
     refresh_status_display();
 }
 
@@ -2044,6 +2215,27 @@ void ButterScreen::voice_dropdown_changed_cb(lv_event_t* event) {
     const auto selected = lv_dropdown_get_selected(screen->voice_dropdown_);
     screen->set_focus(FocusField::Voice);
     screen->select_voice_by_index(selected);
+}
+
+void ButterScreen::word_game_preset_dropdown_changed_cb(lv_event_t* event) {
+    auto* screen = static_cast<ButterScreen*>(lv_event_get_user_data(event));
+    if (!screen || !screen->word_game_preset_dropdown_) {
+        return;
+    }
+    const auto selected = lv_dropdown_get_selected(screen->word_game_preset_dropdown_);
+    screen->set_focus(FocusField::WordGamePreset);
+    screen->select_word_game_preset_by_index(selected);
+}
+
+void ButterScreen::word_game_play_row_clicked_cb(lv_event_t* event) {
+    auto* screen = static_cast<ButterScreen*>(lv_event_get_user_data(event));
+    if (!screen) {
+        return;
+    }
+    screen->set_focus(FocusField::WordGamePlay);
+    if (screen->save_settings()) {
+        screen->view_model().show_word_game_page();
+    }
 }
 
 void ButterScreen::personality_dropdown_changed_cb(lv_event_t* event) {

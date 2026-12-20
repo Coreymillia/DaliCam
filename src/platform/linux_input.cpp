@@ -402,6 +402,8 @@ uint32_t map_evdev_key(uint16_t code, bool shift_active) {
             return kKeyCaptureGallery;
         case KEY_BRIGHTNESSDOWN:
             return kKeyGames;
+        case KEY_BRIGHTNESSUP:
+            return kKeyWordGames;
         case KEY_VOLUMEDOWN:
             return kKeyVolumeDown;
         case KEY_VOLUMEUP:
@@ -686,6 +688,8 @@ const char* describe_key(uint32_t key) {
             return "CaptureGallery";
         case kKeyGames:
             return "Games";
+        case kKeyWordGames:
+            return "WordGames";
         case '\t':
             return "Tab";
         default:

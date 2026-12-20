@@ -23,6 +23,7 @@ constexpr uint32_t kKeySettings = kSpecialKeyBase | 28U;
 constexpr uint32_t kKeyAiGallery = kSpecialKeyBase | 29U;
 constexpr uint32_t kKeyCaptureGallery = kSpecialKeyBase | 30U;
 constexpr uint32_t kKeyGames = kSpecialKeyBase | 31U;
+constexpr uint32_t kKeyWordGames = kSpecialKeyBase | 32U;
 
 using KeyReleaseListener = void (*)(uint32_t key, const char* key_name, void* user_data);
 using KeyRepeatListener = bool (*)(uint32_t key, void* user_data);

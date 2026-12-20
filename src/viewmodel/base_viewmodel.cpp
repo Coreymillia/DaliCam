@@ -114,6 +114,11 @@ void BaseViewModel::show_game_page() {
     publish_all();
 }
 
+void BaseViewModel::show_word_game_page() {
+    model_.set_current_page(model::AppPage::WordGame);
+    publish_all();
+}
+
 void BaseViewModel::show_page(model::AppPage page) {
     model_.set_current_page(page);
     publish_all();

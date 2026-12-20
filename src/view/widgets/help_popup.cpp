@@ -23,7 +23,7 @@ struct HelpRow {
 
 constexpr std::array<HelpRow, 8> kAppleRows = {{
     {"Fn+H", "Toggle help"},
-    {"Fn+B/E/U", "Chat / Settings / Game"},
+    {"Fn+B/E/U/I", "Chat / Settings / Game / Play"},
     {"Fn+A / Fn+W", "AI / Photos gallery"},
     {"Fn+O / Fn+P", "Capture / Voice mic"},
     {"Fn+Q / Fn+J", "WebUI QR / Screenshot"},
@@ -34,7 +34,7 @@ constexpr std::array<HelpRow, 8> kAppleRows = {{
 
 constexpr std::array<HelpRow, 8> kButterRows = {{
     {"Fn+H", "Toggle help"},
-    {"Fn+B/E/U", "Chat / Settings / Game"},
+    {"Fn+B/E/U/I", "Chat / Settings / Game / Play"},
     {"Fn+A / Fn+W", "AI / Photos gallery"},
     {"Fn+O / Fn+P", "Capture / Voice mic"},
     {"Fn+Q / Fn+J", "WebUI QR / Screenshot"},
@@ -45,13 +45,24 @@ constexpr std::array<HelpRow, 8> kButterRows = {{
 
 constexpr std::array<HelpRow, 8> kChatRows = {{
     {"Fn+H", "Toggle help"},
-    {"Fn+B/E/U", "Chat / Settings / Game"},
+    {"Fn+B/E/U/I", "Chat / Settings / Game / Play"},
     {"Fn+A / Fn+W", "AI / Photos gallery"},
     {"Fn+O / Fn+P", "Capture / Voice mic"},
     {"Fn+Q / Fn+J", "WebUI QR / Screenshot"},
     {"Fn+S / Fn+D", "Volume down / up"},
     {"Fn+Z/C · Enter", "Top icons / Send"},
     {"Fn+F/X · Esc", "Scroll / Images"},
+}};
+
+constexpr std::array<HelpRow, 8> kWordGameRows = {{
+    {"Enter", "Send action / message"},
+    {"Fn+P", "Voice input (if on)"},
+    {"Fn+Z/C", "Cycle top icons"},
+    {"Fn+F/X", "Scroll story"},
+    {"Up / Down", "Scroll story"},
+    {"Fn+I", "Open word game"},
+    {"Fn+H", "Toggle help"},
+    {"Esc", "Back to images"},
 }};
 
 } // namespace
@@ -187,6 +198,11 @@ void HelpPopup::update_rows(model::AppPage page) {
         badge = "CHAT";
         table = kChatRows.data();
         count = kChatRows.size();
+    }
+    else if (page == model::AppPage::WordGame) {
+        badge = "WORD GAME";
+        table = kWordGameRows.data();
+        count = kWordGameRows.size();
     }
     lv_label_set_text(page_badge_, badge);
     for (std::size_t i = 0; i < rows_.size(); ++i) {

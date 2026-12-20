@@ -24,6 +24,7 @@ DaliCam currently provides:
 - compact scrollable settings with provider-aware API key and model controls
 - **Chatbot** for text chat on the device and in the WebUI with separate chat-provider selection (Gemini, OpenAI, Meta, or DeepSeek), curated **Chat Personas**, custom persona editing, saved conversations, and DeepSeek thinking-mode control
 - optional on-device **voice chatbot** using Gemini transcription and Gemini TTS with 30 voices, chat-persona-linked voice defaults, a single Voice on/off toggle, Fn+P push-to-talk, and physical volume-key support — **voice mode requires a Gemini API key**
+- **Word Games & Stories** presets that run through the normal text Chatbot flow on both the WebUI and device, with a collapsed **Word Games** settings group and **Fn+I** shortcut for the last selected game
 - 5-button device toolbar (**AI**, **Photos**, **Settings**, **Capture**, **Chat**) for switching between image and chat workflows
 - QR code overlay in device settings for WebUI access, the eBay store, YouTube channel, and GitHub repository
 - idle screensaver with selectable timeout, AI Gallery slideshow, live Camera preview, Mixed (Camera + AI) mode, and procedural Scope, Rain, Orbit, Pulse, CRT, Tetriminos, Plasma, and Fractal animations
@@ -174,9 +175,10 @@ The settings screen uses a compact scrollable row layout with collapsible sectio
 - **Timeout** — 30 seconds through 3 minutes in 30-second steps
 - **WebUI QR** — shows the WebUI URL and password status; opens the QR overlay with the WebUI QR code
 - **QR Codes** — opens a full-screen overlay with QR codes for the WebUI, eBay store, YouTube channel, and GitHub repository, plus the WebUI password hint
+- **Word Games** — collapsed group for choosing a preset game (Brutal Survival, Relaxing Mystery, Detective Case, or Word Duel) and launching it with **Play**, **Enter**, or **Fn+I**
 - **Games** — opens **Tetris vs CPU** (also available with the **Fn+U** global hotkey)
 
-Up/Down moves between rows (skipping collapsed sections), Enter/Right opens a section or opens QR codes, Left collapses a section, Left/Right changes values, typing edits the active API or DeepSeek key, Backspace deletes characters, Enter saves on normal rows, and Esc returns. Global device hotkeys: **Fn+B** opens Chatbot, **Fn+E** opens Settings, **Fn+A** opens the AI Gallery, **Fn+W** opens the Photo/Capture Gallery, **Fn+O** opens camera capture, **Fn+Q** opens the WebUI QR popup, **Fn+H** toggles context-sensitive shortcut help, **Fn+P** toggles voice recording, **Fn+J** takes a screenshot, **Fn+S/Fn+D** adjust volume, **Fn+U** opens the Games screen, and **Fn+K** remains the Home key. Select **QR Codes** and press Enter/Right (or click it) to open the QR overlay; press Esc/Back or click the backdrop to close it. Use **Chat** on the main toolbar to toggle into the on-device Chatbot screen; the Chatbot screen has a compact top icon row and the **Image** icon (or Esc) returns to the image workflow. Use **Fn+Z / Fn+C** (Fn+Left / Fn+Right) to focus and cycle the top icons, **Enter** to activate one, **Fn+F / Fn+X** to scroll messages, and **Fn+P** to toggle microphone recording when Voice mode is on. **Fn+P** starts and stops microphone recording directly from any natural-language text window (the image prompt box or Chat text input); when recording in Chat, stopping automatically transcribes, sends the message, and speaks the reply.
+Up/Down moves between rows (skipping collapsed sections), Enter/Right opens a section or opens QR codes, Left collapses a section, Left/Right changes values, typing edits the active API or DeepSeek key, Backspace deletes characters, Enter saves on normal rows, and Esc returns. Global device hotkeys: **Fn+B** opens Chatbot, **Fn+E** opens Settings, **Fn+A** opens the AI Gallery, **Fn+W** opens the Photo/Capture Gallery, **Fn+O** opens camera capture, **Fn+Q** opens the WebUI QR popup, **Fn+H** toggles context-sensitive shortcut help, **Fn+P** toggles voice recording, **Fn+J** takes a screenshot, **Fn+S/Fn+D** adjust volume, **Fn+U** opens the Games screen, **Fn+I** opens the selected Word Game, and **Fn+K** remains the Home key. Select **QR Codes** and press Enter/Right (or click it) to open the QR overlay; press Esc/Back or click the backdrop to close it. Use **Chat** on the main toolbar to toggle into the on-device Chatbot screen; the Chatbot screen has a compact top icon row and the **Image** icon (or Esc) returns to the image workflow. Use **Fn+Z / Fn+C** (Fn+Left / Fn+Right) to focus and cycle the top icons, **Enter** to activate one, **Fn+F / Fn+X** to scroll messages, and **Fn+P** to toggle microphone recording when Voice mode is on. **Fn+P** starts and stops microphone recording directly from any natural-language text window (the image prompt box or Chat text input); when recording in Chat, stopping automatically transcribes, sends the message, and speaks the reply.
 
 ### Games
 
@@ -185,6 +187,19 @@ Up/Down moves between rows (skipping collapsed sections), Enter/Right opens a se
 Before starting, the device start menu lets you choose the starting level (1–15) and game speed (Slow, Normal, or Fast). Use Up/Down (or W/S) to select a setting, Left/Right (or A/D) to change it, Enter to start, and Esc to exit. The game includes a ghost piece, Hold, 7-bag randomizer, wall kicks, and T-spin detection. Default controls are **A/D** move left/right, **S** soft drop, **Space** hard drop, **W/Q** rotate clockwise/counter-clockwise, and **C** hold. Hold left/right or soft drop to repeat the movement. The computer opponent uses a simple line-clearing AI and the same speed settings.
 
 Controls and start-menu defaults can be changed in the WebUI **Games** page; the device start menu also lets you adjust them for each game. Game settings are stored in the `[games]` section of `settings.ini`.
+
+### Word Games & Stories
+
+Word Games & Stories are preset game-master prompts that use the same text chat readout, input, voice, and saved-conversation flow as the normal Chatbot. They are intentionally kept out of the main toolbar and collapsed in Settings so they stay out of the way. Four presets are included:
+
+- **Brutal Survival** — a hard, consequence-driven choose-your-own-adventure where bad choices can end the run
+- **Relaxing Mystery** — a calm, curious exploration of a strange world with no fail state
+- **Detective Case** — a fair-play mystery with clues, suspects, and a solution you can deduce
+- **Word Duel** — a brisk, fair word-chain game with strict rules and scoring
+
+On the device, open **Settings → Word Games**, expand the group, choose **Game**, and press **Play** (or press **Enter** on the Play row). The selected game is saved in `word_game_preset` under `[games]` in `settings.ini`. Press **Fn+I** from any screen to open the last selected word game directly. Word-game chats are normal saved chat sessions tagged with their preset; opening the same preset again resumes its latest session. Commands, voice input/output, scrolling, history, and message display work like the normal Chatbot. To return to ordinary chat, use **Fn+B**; the normal Chatbot selects your latest regular chat instead of a story session.
+
+On the WebUI, open **Games** and use the **Word Games & Stories** cards. Pressing **Play** starts a fresh session with that preset, sends its opening prompt through the normal Chatbot API, and opens the Chatbot page. Story sessions remain shared with the device and can be continued from either side.
 
 ### Screensaver
 
@@ -218,12 +233,14 @@ The WebUI home page contains:
 
 ### WebUI Games page
 
-Open **Games** from the top navigation on the Home page (or `/games`). This page is the hub for device games and currently configures **Tetris vs CPU**:
+Open **Games** from the top navigation on the Home page (or `/games`). This page is the hub for games and currently includes:
 
-- **Starting level (1–15)** and **Game speed** (Slow, Normal, Fast) become the defaults shown in the device start menu.
-- The collapsible **Controls (remap keys)** section lets you remap Move left, Move right, Soft drop, Hard drop, Rotate clockwise, Rotate counter-clockwise, and Hold piece to different letters, digits, or special keys (Space, arrows, Enter, Tab). Each action must use a different key.
-- Changes save to the `[games]` section of `settings.ini`.
-- The page describes how to launch the game on the device and notes that more device games will be added to the Games hub later.
+- **Word Games & Stories** cards for **Brutal Survival**, **Relaxing Mystery**, **Detective Case**, and **Word Duel**. **Play** starts a fresh story session with that preset, sends the opening prompt through the Chatbot API, and opens the Chatbot page. It also updates the last selected word game preset for the device hotkey.
+- **Tetris vs CPU** device game settings:
+  - **Starting level (1–15)** and **Game speed** (Slow, Normal, Fast) become the defaults shown in the device start menu.
+  - The collapsible **Controls (remap keys)** section lets you remap Move left, Move right, Soft drop, Hard drop, Rotate clockwise, Rotate counter-clockwise, and Hold piece to different letters, digits, or special keys (Space, arrows, Enter, Tab). Each action must use a different key.
+  - Changes save to the `[games]` section of `settings.ini`.
+- Notes that more device and browser games will be added to the Games hub later.
 
 
 ### WebUI prompt box

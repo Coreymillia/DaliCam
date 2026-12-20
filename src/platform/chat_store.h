@@ -31,6 +31,7 @@ struct Message {
 struct Session {
     std::string id;
     std::string title;
+    std::string preset_id;
     std::string created_at;
     std::string updated_at;
     std::vector<Message> messages;
@@ -39,6 +40,7 @@ struct Session {
 struct SessionSummary {
     std::string id;
     std::string title;
+    std::string preset_id;
     std::string created_at;
     std::string updated_at;
     std::size_t message_count{0};

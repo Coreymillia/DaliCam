@@ -15,6 +15,7 @@
 #include "theme.h"
 #include "ui_const.h"
 #include "voice_client.h"
+#include "word_games.h"
 
 #include <algorithm>
 #include <array>
@@ -70,21 +71,28 @@ struct ChatScreen::SpeakState {
     std::atomic_bool cancelled{false};
 };
 
-ChatScreen::ChatScreen(viewmodel::BaseViewModel& view_model,
-                       app::AssetManager& assets,
+ChatScreen::ChatScreen(viewmodel::BaseViewModel& view_model_ref,
+                       app::AssetManager& assets_ref,
                        app::Settings& settings,
-                       const app::Paths& paths)
-    : BaseScreen(view_model, assets),
+                       const app::Paths& paths,
+                       std::string word_game_preset_id)
+    : BaseScreen(view_model_ref, assets_ref),
       settings_(settings),
-      paths_(paths) {
+      paths_(paths),
+      requested_word_game_preset_id_(std::move(word_game_preset_id)) {
     init();
     worker_timer_ = lv_timer_create(worker_timer_cb, 120, this);
     load_chat_context();
+    view_model().set_header_status(active_word_game_preset() ? "WORD GAME" : "CHAT");
     refresh_header();
     refresh_messages();
     refresh_input();
     refresh_buttons();
     refresh_focus();
+    if (auto_start_word_game_) {
+        auto_start_word_game_ = false;
+        start_word_game_starter();
+    }
 }
 
 ChatScreen::~ChatScreen() {
@@ -337,25 +345,124 @@ void ChatScreen::load_chat_context() {
         personality_prompt_ = "You are a concise and practical assistant.";
     }
 
-    session_id_ = state.selected_session_id;
-    if (session_id_.empty()) {
-        const auto sessions = platform::chat::list_sessions(chat_root, store_error);
-        if (!sessions.empty()) {
-            session_id_ = sessions.front().id;
-        }
-    }
-    messages_.clear();
+    const auto* requested_preset = app::find_word_game_preset(requested_word_game_preset_id_);
+    active_word_game_id_ = requested_preset ? std::string(requested_preset->id) : std::string();
+    auto sessions = platform::chat::list_sessions(chat_root, store_error);
+    const auto previous_session_id = state.selected_session_id;
+    session_id_.clear();
     session_title_ = "New Chat";
-    if (!session_id_.empty()) {
-        const auto session = platform::chat::load_session(chat_root, session_id_, store_error);
-        if (session) {
-            session_title_ = session->title;
-            messages_ = session->messages;
+    messages_.clear();
+    auto_start_word_game_ = false;
+
+    if (requested_preset) {
+        std::string chosen;
+        for (const auto& summary : sessions) {
+            if (summary.id == previous_session_id &&
+                summary.preset_id == active_word_game_id_) {
+                chosen = summary.id;
+                break;
+            }
+        }
+        if (chosen.empty()) {
+            for (const auto& summary : sessions) {
+                if (summary.preset_id == active_word_game_id_) {
+                    chosen = summary.id;
+                    break;
+                }
+            }
+        }
+        if (chosen.empty()) {
+            platform::chat::Session fresh;
+            fresh.id = platform::chat::make_session_id();
+            fresh.title = requested_preset->name;
+            fresh.preset_id = active_word_game_id_;
+            fresh.created_at = platform::chat::make_message_timestamp();
+            fresh.updated_at = fresh.created_at;
+            if (platform::chat::save_session(
+                    chat_root,
+                    fresh,
+                    store_error,
+                    platform::chat::history_limit_bytes(settings_.chat_history_limit_mb))) {
+                chosen = fresh.id;
+                session_id_ = chosen;
+                session_title_ = fresh.title;
+                auto_start_word_game_ = true;
+            }
+            else {
+                status_text_ = store_error.empty() ? "Could not start word game"
+                                                   : "Word game failed: " + store_error;
+            }
         }
         else {
-            session_id_.clear();
+            session_id_ = chosen;
+        }
+        if (!session_id_.empty()) {
+            const auto session = platform::chat::load_session(chat_root, session_id_, store_error);
+            if (session) {
+                session_title_ = session->title;
+                messages_ = session->messages;
+                if (messages_.empty()) {
+                    auto_start_word_game_ = true;
+                }
+            }
+            else {
+                session_id_.clear();
+            }
         }
     }
+    else {
+        std::string chosen;
+        for (const auto& summary : sessions) {
+            if (summary.id == previous_session_id && summary.preset_id.empty()) {
+                chosen = summary.id;
+                break;
+            }
+        }
+        if (chosen.empty()) {
+            for (const auto& summary : sessions) {
+                if (summary.preset_id.empty()) {
+                    chosen = summary.id;
+                    break;
+                }
+            }
+        }
+        session_id_ = chosen;
+        if (!session_id_.empty()) {
+            const auto session = platform::chat::load_session(chat_root, session_id_, store_error);
+            if (session) {
+                session_title_ = session->title;
+                messages_ = session->messages;
+            }
+            else {
+                session_id_.clear();
+            }
+        }
+    }
+
+    if (state.selected_session_id != session_id_ && !session_id_.empty()) {
+        state.selected_session_id = session_id_;
+        (void) platform::chat::save_state(chat_root, state, store_error);
+    }
+    else if (session_id_.empty() && !state.selected_session_id.empty() &&
+             !requested_preset) {
+        state.selected_session_id.clear();
+        (void) platform::chat::save_state(chat_root, state, store_error);
+    }
+    else if (state.selected_session_id != session_id_) {
+        state.selected_session_id = session_id_;
+        (void) platform::chat::save_state(chat_root, state, store_error);
+    }
+}
+
+const app::WordGamePreset* ChatScreen::active_word_game_preset() const {
+    return app::find_word_game_preset(active_word_game_id_);
+}
+
+std::string ChatScreen::current_system_prompt() const {
+    if (const auto* preset = active_word_game_preset()) {
+        return preset->system_prompt;
+    }
+    return personality_prompt_;
 }
 
 void ChatScreen::refresh_header() {
@@ -383,6 +490,9 @@ void ChatScreen::refresh_header() {
     }
     else if (!status_text_.empty()) {
         text = status_text_;
+    }
+    else if (const auto* preset = active_word_game_preset()) {
+        text = std::string(preset->name) + " • " + chat_model_;
     }
     else {
         text = personality_name_ + " • " + chat_model_;
@@ -1065,9 +1175,11 @@ bool ChatScreen::create_new_session(std::string& error) {
     if (!platform::chat::ensure_directories(chat_root, error)) {
         return false;
     }
+    const auto* preset = active_word_game_preset();
     platform::chat::Session session;
     session.id = platform::chat::make_session_id();
-    session.title = "New Chat";
+    session.title = preset ? preset->name : "New Chat";
+    session.preset_id = preset ? preset->id : std::string();
     session.created_at = platform::chat::make_message_timestamp();
     session.updated_at = session.created_at;
     if (!platform::chat::save_session(
@@ -1104,6 +1216,9 @@ void ChatScreen::new_chat() {
     refresh_input();
     refresh_buttons();
     refresh_focus();
+    if (!active_word_game_id_.empty()) {
+        start_word_game_starter();
+    }
 }
 
 void ChatScreen::clear_chat() {
@@ -1143,6 +1258,9 @@ void ChatScreen::clear_chat() {
     refresh_input();
     refresh_buttons();
     refresh_focus();
+    if (!active_word_game_id_.empty()) {
+        start_word_game_starter();
+    }
 }
 
 void ChatScreen::open_history() {
@@ -1282,9 +1400,16 @@ void ChatScreen::load_selected_history() {
     session_id_ = session->id;
     session_title_ = session->title;
     messages_ = session->messages;
+    if (const auto* preset = app::find_word_game_preset(session->preset_id)) {
+        active_word_game_id_ = preset->id;
+    }
+    else {
+        active_word_game_id_.clear();
+    }
     input_buffer_.clear();
     status_text_.clear();
     save_selected_session_state(session_id_);
+    view_model().set_header_status(active_word_game_preset() ? "WORD GAME" : "CHAT");
     close_history();
     focus_control_ = FocusControl::Input;
     refresh_header();
@@ -1308,6 +1433,19 @@ void ChatScreen::hide_clear_confirm() {
     if (clear_confirm_overlay_ && lv_obj_is_valid(clear_confirm_overlay_)) {
         lv_obj_add_flag(clear_confirm_overlay_, LV_OBJ_FLAG_HIDDEN);
     }
+}
+
+void ChatScreen::start_word_game_starter() {
+    if (active_word_game_id_.empty() || busy_ || transcribing_) {
+        return;
+    }
+    const auto* preset = active_word_game_preset();
+    if (!preset) {
+        return;
+    }
+    input_buffer_ = preset->starter_prompt;
+    refresh_input();
+    begin_send();
 }
 
 void ChatScreen::begin_send() {
@@ -1367,7 +1505,7 @@ void ChatScreen::begin_send() {
 
     auto state = std::make_shared<WorkerState>();
     worker_state_ = state;
-    const auto system_prompt = personality_prompt_;
+    const auto system_prompt = current_system_prompt();
     const auto temp_dir = paths_.temp_dir();
     const auto thinking = settings_.deepseek_thinking;
     std::thread([state,
@@ -1416,16 +1554,23 @@ void ChatScreen::finish_send(const app::ChatCompletionResult& result) {
     if (!session) {
         platform::chat::Session fresh;
         fresh.id = pending_session_id_;
-        fresh.title = "New Chat";
+        const auto* preset = active_word_game_preset();
+        fresh.title = preset ? preset->name : "New Chat";
+        fresh.preset_id = preset ? preset->id : std::string();
         fresh.created_at = platform::chat::make_message_timestamp();
         fresh.updated_at = fresh.created_at;
         session = std::move(fresh);
+    }
+    if (!active_word_game_id_.empty()) {
+        session->preset_id = active_word_game_id_;
     }
     const auto now = platform::chat::make_message_timestamp();
     session->messages.push_back(platform::chat::Message{"user", pending_message_, now});
     session->messages.push_back(platform::chat::Message{"assistant", result.reply, now});
     if (session->title.empty() || session->title == "New Chat") {
-        session->title = platform::chat::make_session_title(pending_message_);
+        const auto* preset = active_word_game_preset();
+        session->title = preset ? std::string(preset->name)
+                                : platform::chat::make_session_title(pending_message_);
     }
     if (session->created_at.empty()) {
         session->created_at = now;

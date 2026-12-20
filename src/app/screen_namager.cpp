@@ -77,6 +77,13 @@ void ScreenManager::show_chat_screen() {
     has_loaded_page_ = true;
 }
 
+void ScreenManager::show_word_game_screen() {
+    load_screen(std::make_unique<screen::ChatScreen>(
+        view_model_, assets_, settings_, paths_, settings_.word_game_preset));
+    loaded_page_ = model::AppPage::WordGame;
+    has_loaded_page_ = true;
+}
+
 void ScreenManager::show_game_screen() {
     const auto return_page = game_return_page_;
     load_screen(std::make_unique<screen::TetrisScreen>(
@@ -160,6 +167,12 @@ void ScreenManager::flush_requested_page() {
     }
     if (requested_page_ == model::AppPage::Game) {
         show_game_screen();
+        pending_capture_ = false;
+        pending_gallery_ = false;
+        return;
+    }
+    if (requested_page_ == model::AppPage::WordGame) {
+        show_word_game_screen();
         pending_capture_ = false;
         pending_gallery_ = false;
         return;
