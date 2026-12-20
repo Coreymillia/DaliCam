@@ -458,6 +458,9 @@ void Screensaver::activate() {
         slide_paths_.clear();
         animation_ = screensaver_animation_from_mode(mode);
         animation_start_ms_ = lv_tick_get();
+        if (animation_ == ScreensaverAnimation::Tetriminos) {
+            tetriminos_.reset();
+        }
         if (image_canvas_) {
             lv_obj_add_flag(image_canvas_, LV_OBJ_FLAG_HIDDEN);
         }
@@ -468,7 +471,12 @@ void Screensaver::activate() {
             lv_obj_add_flag(hint_label_, LV_OBJ_FLAG_HIDDEN);
         }
         if (animation_canvas_) {
-            render_screensaver_animation(animation_, animation_buffer_, 0.0f);
+            if (animation_ == ScreensaverAnimation::Tetriminos) {
+                tetriminos_.render(animation_buffer_, 0.0f);
+            }
+            else {
+                render_screensaver_animation(animation_, animation_buffer_, 0.0f);
+            }
             lv_obj_invalidate(animation_canvas_);
             lv_obj_remove_flag(animation_canvas_, LV_OBJ_FLAG_HIDDEN);
             lv_obj_move_foreground(animation_canvas_);
@@ -617,7 +625,12 @@ void Screensaver::animation_timer_cb(lv_timer_t* timer) {
 
     const float seconds =
         static_cast<float>(lv_tick_elaps(screensaver->animation_start_ms_)) / 1000.0f;
-    render_screensaver_animation(screensaver->animation_, screensaver->animation_buffer_, seconds);
+    if (screensaver->animation_ == ScreensaverAnimation::Tetriminos) {
+        screensaver->tetriminos_.render(screensaver->animation_buffer_, seconds);
+    }
+    else {
+        render_screensaver_animation(screensaver->animation_, screensaver->animation_buffer_, seconds);
+    }
     if (screensaver->animation_canvas_) {
         lv_obj_invalidate(screensaver->animation_canvas_);
     }

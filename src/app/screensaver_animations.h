@@ -19,6 +19,7 @@ enum class ScreensaverAnimation {
     Orbit,
     Pulse,
     Crt,
+    Tetriminos,
 };
 
 constexpr int kScreensaverAnimationWidth = 320;

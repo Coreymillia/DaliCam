@@ -468,7 +468,8 @@ void draw_crt(std::uint16_t* pixels, const ThemeColors& theme, float seconds) {
 } // namespace
 
 bool is_procedural_screensaver_mode(std::string_view mode) {
-    return mode == "scope" || mode == "rain" || mode == "orbit" || mode == "pulse" || mode == "crt";
+    return mode == "scope" || mode == "rain" || mode == "orbit" || mode == "pulse" ||
+           mode == "crt" || mode == "tetriminos";
 }
 
 ScreensaverAnimation screensaver_animation_from_mode(std::string_view mode) {
@@ -486,6 +487,9 @@ ScreensaverAnimation screensaver_animation_from_mode(std::string_view mode) {
     }
     if (mode == "crt") {
         return ScreensaverAnimation::Crt;
+    }
+    if (mode == "tetriminos") {
+        return ScreensaverAnimation::Tetriminos;
     }
     return ScreensaverAnimation::None;
 }
@@ -514,6 +518,9 @@ void render_screensaver_animation(ScreensaverAnimation animation,
             break;
         case ScreensaverAnimation::Crt:
             draw_crt(pixels.data(), kTheme, seconds);
+            break;
+        case ScreensaverAnimation::Tetriminos:
+            fill_screen(pixels.data(), 0x0000);
             break;
         case ScreensaverAnimation::None:
             fill_screen(pixels.data(), 0x0000);
