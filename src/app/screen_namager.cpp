@@ -10,6 +10,7 @@
 #include "butter_screen.h"
 #include "chat_screen.h"
 #include "linux_input.h"
+#include "tetris_screen.h"
 
 namespace app {
 namespace {
@@ -76,7 +77,20 @@ void ScreenManager::show_chat_screen() {
     has_loaded_page_ = true;
 }
 
+void ScreenManager::show_game_screen() {
+    const auto return_page = game_return_page_;
+    load_screen(std::make_unique<screen::TetrisScreen>(
+        view_model_, assets_, settings_,
+        [this, return_page]() { view_model_.show_page(return_page); }));
+    loaded_page_ = model::AppPage::Game;
+    has_loaded_page_ = true;
+}
+
 void ScreenManager::request_page(model::AppPage page) {
+    if (page == model::AppPage::Game &&
+        (!has_loaded_page_ || loaded_page_ != model::AppPage::Game)) {
+        game_return_page_ = has_loaded_page_ ? loaded_page_ : model::AppPage::Apple;
+    }
     requested_page_ = page;
 
     if (page_switch_scheduled_) {
@@ -140,6 +154,12 @@ void ScreenManager::flush_requested_page() {
     }
     if (requested_page_ == model::AppPage::Chat) {
         show_chat_screen();
+        pending_capture_ = false;
+        pending_gallery_ = false;
+        return;
+    }
+    if (requested_page_ == model::AppPage::Game) {
+        show_game_screen();
         pending_capture_ = false;
         pending_gallery_ = false;
         return;

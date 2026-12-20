@@ -26,7 +26,8 @@ DaliCam currently provides:
 - optional on-device **voice chatbot** using Gemini transcription and Gemini TTS with 30 voices, chat-persona-linked voice defaults, a single Voice on/off toggle, Fn+P push-to-talk, and physical volume-key support — **voice mode requires a Gemini API key**
 - 5-button device toolbar (**AI**, **Photos**, **Settings**, **Capture**, **Chat**) for switching between image and chat workflows
 - QR code overlay in device settings for WebUI access, the eBay store, YouTube channel, and GitHub repository
-- idle screensaver with selectable timeout, AI Gallery slideshow, live Camera preview, Mixed (Camera + AI) mode, and procedural Scope, Rain, Orbit, Pulse, and CRT animations
+- idle screensaver with selectable timeout, AI Gallery slideshow, live Camera preview, Mixed (Camera + AI) mode, and procedural Scope, Rain, Orbit, Pulse, CRT, Tetriminos, Plasma, and Fractal animations
+- playable **Tetris vs CPU** device game with an AI opponent, ghost piece, Hold, wall kicks, T-spin detection, selectable starting level/speed, and remappable controls in the WebUI **Games** page
 - local camera FX filters (Solarize, Neon Edge, Thermal, Comic, Game Boy, VHS, Glitch, Noir, Bloom) that work offline and can feed filtered captures into AI generation
 - in-process JPEG/PNG preview rendering with thumbnail caching for faster gallery, preview, and screensaver updates
 - configurable chat-history storage limit, generated-image warning threshold, and safe cache cleanup in the WebUI
@@ -173,8 +174,17 @@ The settings screen uses a compact scrollable row layout with collapsible sectio
 - **Timeout** — 30 seconds through 3 minutes in 30-second steps
 - **WebUI QR** — shows the WebUI URL and password status; opens the QR overlay with the WebUI QR code
 - **QR Codes** — opens a full-screen overlay with QR codes for the WebUI, eBay store, YouTube channel, and GitHub repository, plus the WebUI password hint
+- **Games** — opens **Tetris vs CPU** (also available with the **Fn+U** global hotkey)
 
-Up/Down moves between rows (skipping collapsed sections), Enter/Right opens a section or opens QR codes, Left collapses a section, Left/Right changes values, typing edits the active API or DeepSeek key, Backspace deletes characters, Enter saves on normal rows, and Esc returns. Global device hotkeys: **Fn+B** opens Chatbot, **Fn+E** opens Settings, **Fn+A** opens the AI Gallery, **Fn+W** opens the Photo/Capture Gallery, **Fn+O** opens camera capture, **Fn+Q** opens the WebUI QR popup, **Fn+H** toggles context-sensitive shortcut help, **Fn+P** toggles voice recording, **Fn+J** takes a screenshot, **Fn+S/Fn+D** adjust volume, and **Fn+K** remains the Home key. Select **QR Codes** and press Enter/Right (or click it) to open the QR overlay; press Esc/Back or click the backdrop to close it. Use **Chat** on the main toolbar to toggle into the on-device Chatbot screen; the Chatbot screen has a compact top icon row and the **Image** icon (or Esc) returns to the image workflow. Use **Fn+Z / Fn+C** (Fn+Left / Fn+Right) to focus and cycle the top icons, **Enter** to activate one, **Fn+F / Fn+X** to scroll messages, and **Fn+P** to toggle microphone recording when Voice mode is on. **Fn+P** starts and stops microphone recording directly from any natural-language text window (the image prompt box or Chat text input); when recording in Chat, stopping automatically transcribes, sends the message, and speaks the reply.
+Up/Down moves between rows (skipping collapsed sections), Enter/Right opens a section or opens QR codes, Left collapses a section, Left/Right changes values, typing edits the active API or DeepSeek key, Backspace deletes characters, Enter saves on normal rows, and Esc returns. Global device hotkeys: **Fn+B** opens Chatbot, **Fn+E** opens Settings, **Fn+A** opens the AI Gallery, **Fn+W** opens the Photo/Capture Gallery, **Fn+O** opens camera capture, **Fn+Q** opens the WebUI QR popup, **Fn+H** toggles context-sensitive shortcut help, **Fn+P** toggles voice recording, **Fn+J** takes a screenshot, **Fn+S/Fn+D** adjust volume, **Fn+U** opens the Games screen, and **Fn+K** remains the Home key. Select **QR Codes** and press Enter/Right (or click it) to open the QR overlay; press Esc/Back or click the backdrop to close it. Use **Chat** on the main toolbar to toggle into the on-device Chatbot screen; the Chatbot screen has a compact top icon row and the **Image** icon (or Esc) returns to the image workflow. Use **Fn+Z / Fn+C** (Fn+Left / Fn+Right) to focus and cycle the top icons, **Enter** to activate one, **Fn+F / Fn+X** to scroll messages, and **Fn+P** to toggle microphone recording when Voice mode is on. **Fn+P** starts and stops microphone recording directly from any natural-language text window (the image prompt box or Chat text input); when recording in Chat, stopping automatically transcribes, sends the message, and speaks the reply.
+
+### Games
+
+**Tetris vs CPU** is a separate playable game screen, not a screensaver. Launch it from **Settings → Games → Tetris vs CPU** or with the global **Fn+U** hotkey. You and the computer each play a 10×20 board at the same time; the goal is to clear more lines than the CPU. The game is endless and runs until you exit with Esc or a board tops out (Enter restarts after a top-out). Levels advance every 10 lines and cap at **level 15**. Speed increases slowly with level.
+
+Before starting, the device start menu lets you choose the starting level (1–15) and game speed (Slow, Normal, or Fast). Use Up/Down (or W/S) to select a setting, Left/Right (or A/D) to change it, Enter to start, and Esc to exit. The game includes a ghost piece, Hold, 7-bag randomizer, wall kicks, and T-spin detection. Default controls are **A/D** move left/right, **S** soft drop, **Space** hard drop, **W/Q** rotate clockwise/counter-clockwise, and **C** hold. Hold left/right or soft drop to repeat the movement. The computer opponent uses a simple line-clearing AI and the same speed settings.
+
+Controls and start-menu defaults can be changed in the WebUI **Games** page; the device start menu also lets you adjust them for each game. Game settings are stored in the `[games]` section of `settings.ini`.
 
 ### Screensaver
 
@@ -204,6 +214,17 @@ The WebUI home page contains:
 - collapsible **API keys & models**, **Custom image style**, **Storage & limits**, and **WebUI access** sections
 - **Storage cleanup** controls for thumbnail cache and temporary files
 - **Online Listings** button for the separate listing workspace
+- **Games** button for Tetris settings and key remapping
+
+### WebUI Games page
+
+Open **Games** from the top navigation on the Home page (or `/games`). This page is the hub for device games and currently configures **Tetris vs CPU**:
+
+- **Starting level (1–15)** and **Game speed** (Slow, Normal, Fast) become the defaults shown in the device start menu.
+- The collapsible **Controls (remap keys)** section lets you remap Move left, Move right, Soft drop, Hard drop, Rotate clockwise, Rotate counter-clockwise, and Hold piece to different letters, digits, or special keys (Space, arrows, Enter, Tab). Each action must use a different key.
+- Changes save to the `[games]` section of `settings.ini`.
+- The page describes how to launch the game on the device and notes that more device games will be added to the Games hub later.
+
 
 ### WebUI prompt box
 

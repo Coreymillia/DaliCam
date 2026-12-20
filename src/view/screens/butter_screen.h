@@ -50,6 +50,7 @@ private:
         ScreensaverTimeout,
         WebUiQr,
         QrCodes,
+        Games,
     };
 
     void build_content(lv_obj_t* content) override;
@@ -150,6 +151,7 @@ private:
     static void screensaver_timeout_dropdown_changed_cb(lv_event_t* event);
     static void webui_qr_row_clicked_cb(lv_event_t* event);
     static void qr_row_clicked_cb(lv_event_t* event);
+    static void games_row_clicked_cb(lv_event_t* event);
     static void qr_overlay_clicked_cb(lv_event_t* event);
 
     app::Settings& settings_;
@@ -206,6 +208,8 @@ private:
     lv_obj_t* webui_qr_hint_label_{nullptr};
     lv_obj_t* qr_row_{nullptr};
     lv_obj_t* qr_hint_label_{nullptr};
+    lv_obj_t* games_row_{nullptr};
+    lv_obj_t* games_hint_label_{nullptr};
     lv_obj_t* qr_overlay_{nullptr};
     lv_obj_t* qr_webui_qr_{nullptr};
     lv_obj_t* qr_webui_hint_{nullptr};

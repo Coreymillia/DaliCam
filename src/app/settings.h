@@ -44,12 +44,23 @@ public:
     std::uint32_t generated_storage_warning_mb = 1024;
     bool voice_mode_enabled = false;
     std::string voice_name = "auto";
+    std::uint32_t tetris_start_level = 1;
+    std::string tetris_speed = "normal";
+    std::string tetris_key_left = "a";
+    std::string tetris_key_right = "d";
+    std::string tetris_key_soft_drop = "s";
+    std::string tetris_key_hard_drop = "space";
+    std::string tetris_key_rotate_cw = "w";
+    std::string tetris_key_rotate_ccw = "q";
+    std::string tetris_key_hold = "c";
 
     static constexpr std::uint32_t kDefaultChatHistoryLimitMb = 1024;
     static constexpr std::uint32_t kMinChatHistoryLimitMb = 1;
     static constexpr std::uint32_t kMaxChatHistoryLimitMb = 16384;
     static constexpr std::uint32_t kDefaultGeneratedStorageWarningMb = 1024;
     static constexpr std::uint32_t kMaxGeneratedStorageWarningMb = 102400;
+    static constexpr std::uint32_t kTetrisMaxLevel = 15;
+    static constexpr std::uint32_t kTetrisLinesPerLevel = 10;
 
     static bool is_supported_gemini_model(std::string_view model);
     static bool is_supported_openai_model(std::string_view model);
@@ -63,6 +74,8 @@ public:
     static GenerationProvider provider_from_setting(std::string_view provider);
     static std::string_view provider_to_setting(GenerationProvider provider);
     static bool is_custom_personality(std::string_view personality);
+    static std::string normalize_game_key(std::string_view key);
+    static bool is_supported_game_key(std::string_view key);
 
     bool load(const std::filesystem::path& path, std::string& error);
     bool save(const std::filesystem::path& path, std::string& error) const;

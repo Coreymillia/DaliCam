@@ -35,8 +35,14 @@ KeyReleaseListener key_release_listener = nullptr;
 void* key_release_listener_user_data = nullptr;
 GlobalKeyListener global_key_listener = nullptr;
 void* global_key_listener_user_data = nullptr;
+KeyRepeatListener key_repeat_listener = nullptr;
+void* key_repeat_listener_user_data = nullptr;
+uint32_t repeat_next_at_ms = 0;
+bool repeat_enabled = false;
 
 constexpr uint32_t kLongPressMs = 700;
+constexpr uint32_t kKeyRepeatDelayMs = 220;
+constexpr uint32_t kKeyRepeatIntervalMs = 60;
 
 #if !USE_DESKTOP
 struct EvdevKeypad {
@@ -106,7 +112,17 @@ bool emit_global_key(uint32_t key, bool long_pressed) {
 }
 
 void long_press_timer_cb(lv_timer_t*) {
-    if (!pressed_key || long_press_sent || lv_tick_elaps(press_started_at) < kLongPressMs) {
+    if (!pressed_key) {
+        return;
+    }
+    const uint32_t now = lv_tick_get();
+    if (repeat_enabled && key_repeat_listener != nullptr &&
+        static_cast<int32_t>(now - repeat_next_at_ms) >= 0) {
+        if (key_repeat_listener(pressed_key, key_repeat_listener_user_data)) {
+            repeat_next_at_ms = now + kKeyRepeatIntervalMs;
+        }
+    }
+    if (long_press_sent || lv_tick_elaps(press_started_at) < kLongPressMs) {
         return;
     }
 
@@ -137,8 +153,11 @@ void route_key_state(uint32_t key, bool pressed) {
         if (!pressed_key_consumed) {
             dispatch_nav_key(key);
         }
+        repeat_enabled = key_repeat_listener != nullptr;
+        repeat_next_at_ms = lv_tick_get() + kKeyRepeatDelayMs;
     }
     else if (!pressed && last_key_pressed && pressed_key == key) {
+        repeat_enabled = false;
         if (key_release_listener) {
             key_release_listener(key, describe_key(key), key_release_listener_user_data);
         }
@@ -381,6 +400,8 @@ uint32_t map_evdev_key(uint16_t code, bool shift_active) {
             return kKeyAiGallery;
         case KEY_PREVIOUSSONG:
             return kKeyCaptureGallery;
+        case KEY_BRIGHTNESSDOWN:
+            return kKeyGames;
         case KEY_VOLUMEDOWN:
             return kKeyVolumeDown;
         case KEY_VOLUMEUP:
@@ -594,6 +615,19 @@ void clear_key_release_listener(KeyReleaseListener listener, void* user_data) {
     }
 }
 
+void set_key_repeat_listener(KeyRepeatListener listener, void* user_data) {
+    key_repeat_listener = listener;
+    key_repeat_listener_user_data = user_data;
+}
+
+void clear_key_repeat_listener(KeyRepeatListener listener, void* user_data) {
+    if (key_repeat_listener == listener && key_repeat_listener_user_data == user_data) {
+        key_repeat_listener = nullptr;
+        key_repeat_listener_user_data = nullptr;
+        repeat_enabled = false;
+    }
+}
+
 void set_global_key_listener(GlobalKeyListener listener, void* user_data) {
     global_key_listener = listener;
     global_key_listener_user_data = user_data;
@@ -650,6 +684,8 @@ const char* describe_key(uint32_t key) {
             return "AIGallery";
         case kKeyCaptureGallery:
             return "CaptureGallery";
+        case kKeyGames:
+            return "Games";
         case '\t':
             return "Tab";
         default:

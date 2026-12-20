@@ -23,7 +23,7 @@ struct HelpRow {
 
 constexpr std::array<HelpRow, 8> kAppleRows = {{
     {"Fn+H", "Toggle help"},
-    {"Fn+B / Fn+E", "Chatbot / Settings"},
+    {"Fn+B/E/U", "Chat / Settings / Game"},
     {"Fn+A / Fn+W", "AI / Photos gallery"},
     {"Fn+O / Fn+P", "Capture / Voice mic"},
     {"Fn+Q / Fn+J", "WebUI QR / Screenshot"},
@@ -34,7 +34,7 @@ constexpr std::array<HelpRow, 8> kAppleRows = {{
 
 constexpr std::array<HelpRow, 8> kButterRows = {{
     {"Fn+H", "Toggle help"},
-    {"Fn+B / Fn+E", "Chatbot / Settings"},
+    {"Fn+B/E/U", "Chat / Settings / Game"},
     {"Fn+A / Fn+W", "AI / Photos gallery"},
     {"Fn+O / Fn+P", "Capture / Voice mic"},
     {"Fn+Q / Fn+J", "WebUI QR / Screenshot"},
@@ -45,7 +45,7 @@ constexpr std::array<HelpRow, 8> kButterRows = {{
 
 constexpr std::array<HelpRow, 8> kChatRows = {{
     {"Fn+H", "Toggle help"},
-    {"Fn+B / Fn+E", "Chatbot / Settings"},
+    {"Fn+B/E/U", "Chat / Settings / Game"},
     {"Fn+A / Fn+W", "AI / Photos gallery"},
     {"Fn+O / Fn+P", "Capture / Voice mic"},
     {"Fn+Q / Fn+J", "WebUI QR / Screenshot"},

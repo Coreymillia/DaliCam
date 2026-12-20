@@ -429,6 +429,18 @@ void ButterScreen::build_content(lv_obj_t* content) {
     lv_obj_set_style_text_font(qr_hint_label_, qr_hint_font ? qr_hint_font : &lv_font_montserrat_10, 0);
     reactive::bind_theme(qr_hint_label_, view_model().dark_mode_subject(), reactive::ThemeRole::Text);
 
+    games_row_ = make_row("Games");
+    lv_obj_add_flag(games_row_, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(games_row_, games_row_clicked_cb, LV_EVENT_CLICKED, this);
+    games_hint_label_ = lv_label_create(games_row_);
+    lv_label_set_text(games_hint_label_, "Tetris vs CPU");
+    lv_obj_set_width(games_hint_label_, 210);
+    lv_label_set_long_mode(games_hint_label_, LV_LABEL_LONG_CLIP);
+    lv_obj_set_style_text_align(games_hint_label_, LV_TEXT_ALIGN_RIGHT, 0);
+    auto* games_hint_font = assets().load_standard_font(9, app::StandardFontWeight::Regular);
+    lv_obj_set_style_text_font(games_hint_label_, games_hint_font ? games_hint_font : &lv_font_montserrat_10, 0);
+    reactive::bind_theme(games_hint_label_, view_model().dark_mode_subject(), reactive::ThemeRole::Text);
+
     refresh_provider_display();
     refresh_active_api_key_display();
     refresh_active_model_display();
@@ -615,6 +627,8 @@ bool ButterScreen::handle_key(uint32_t key, bool long_pressed) {
                 return true;
             case FocusField::QrCodes:
                 return true;
+            case FocusField::Games:
+                return true;
         }
     }
 
@@ -678,6 +692,8 @@ bool ButterScreen::handle_key(uint32_t key, bool long_pressed) {
             case FocusField::QrCodes:
                 open_qr_overlay();
                 return true;
+            case FocusField::Games:
+                return true;
         }
     }
 
@@ -692,6 +708,10 @@ bool ButterScreen::handle_key(uint32_t key, bool long_pressed) {
         }
         if (focus_ == FocusField::WebUiQr || focus_ == FocusField::QrCodes) {
             open_qr_overlay();
+            return true;
+        }
+        if (focus_ == FocusField::Games) {
+            view_model().show_game_page();
             return true;
         }
         return save_settings();
@@ -1009,6 +1029,7 @@ void ButterScreen::refresh_focus_display() {
     set_row_style(screensaver_timeout_row_, focus_ == FocusField::ScreensaverTimeout);
     set_row_style(webui_qr_row_, focus_ == FocusField::WebUiQr);
     set_row_style(qr_row_, focus_ == FocusField::QrCodes);
+    set_row_style(games_row_, focus_ == FocusField::Games);
 
     lv_obj_t* focus_row = nullptr;
     lv_obj_t* focus_widget = nullptr;
@@ -1077,6 +1098,9 @@ void ButterScreen::refresh_focus_display() {
         case FocusField::QrCodes:
             focus_row = qr_row_;
             break;
+        case FocusField::Games:
+            focus_row = games_row_;
+            break;
     }
 
     const std::array<lv_obj_t*, 13> widgets = {
@@ -1114,7 +1138,7 @@ void ButterScreen::set_focus(FocusField field) {
 }
 
 void ButterScreen::focus_previous() {
-    static constexpr std::array<FocusField, 17> kOrder = {
+    static constexpr std::array<FocusField, 18> kOrder = {
         FocusField::ApiGroup,
         FocusField::Provider,
         FocusField::ApiKey,
@@ -1132,6 +1156,7 @@ void ButterScreen::focus_previous() {
         FocusField::ScreensaverTimeout,
         FocusField::WebUiQr,
         FocusField::QrCodes,
+        FocusField::Games,
     };
     const auto current = std::find(kOrder.begin(), kOrder.end(), focus_);
     const auto start_index = current == kOrder.end()
@@ -1147,7 +1172,7 @@ void ButterScreen::focus_previous() {
 }
 
 void ButterScreen::focus_next() {
-    static constexpr std::array<FocusField, 17> kOrder = {
+    static constexpr std::array<FocusField, 18> kOrder = {
         FocusField::ApiGroup,
         FocusField::Provider,
         FocusField::ApiKey,
@@ -1165,6 +1190,7 @@ void ButterScreen::focus_next() {
         FocusField::ScreensaverTimeout,
         FocusField::WebUiQr,
         FocusField::QrCodes,
+        FocusField::Games,
     };
     const auto current = std::find(kOrder.begin(), kOrder.end(), focus_);
     const auto start_index = current == kOrder.end()
@@ -2076,6 +2102,15 @@ void ButterScreen::qr_row_clicked_cb(lv_event_t* event) {
     }
     screen->set_focus(FocusField::QrCodes);
     screen->open_qr_overlay();
+}
+
+void ButterScreen::games_row_clicked_cb(lv_event_t* event) {
+    auto* screen = static_cast<ButterScreen*>(lv_event_get_user_data(event));
+    if (!screen) {
+        return;
+    }
+    screen->set_focus(FocusField::Games);
+    screen->view_model().show_game_page();
 }
 
 void ButterScreen::qr_overlay_clicked_cb(lv_event_t* event) {

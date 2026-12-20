@@ -204,7 +204,8 @@ private:
         screensaver_.notify_activity();
 
         if (key == platform::kKeyChatbot || key == platform::kKeySettings ||
-            key == platform::kKeyAiGallery || key == platform::kKeyCaptureGallery) {
+            key == platform::kKeyAiGallery || key == platform::kKeyCaptureGallery ||
+            key == platform::kKeyGames) {
             if (!long_pressed) {
                 toast_->hide();
                 if (help_popup_->visible()) {
@@ -218,6 +219,11 @@ private:
                 }
                 else if (key == platform::kKeySettings) {
                     view_model_.show_butter_page();
+                }
+                else if (key == platform::kKeyGames) {
+                    if (view_model_.current_page() != model::AppPage::Game) {
+                        view_model_.show_game_page();
+                    }
                 }
                 else {
                     view_model_.show_apple_page();

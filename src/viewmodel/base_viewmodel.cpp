@@ -109,6 +109,16 @@ void BaseViewModel::show_chat_page() {
     publish_all();
 }
 
+void BaseViewModel::show_game_page() {
+    model_.set_current_page(model::AppPage::Game);
+    publish_all();
+}
+
+void BaseViewModel::show_page(model::AppPage page) {
+    model_.set_current_page(page);
+    publish_all();
+}
+
 void BaseViewModel::toggle_page() {
     model_.toggle_page();
     publish_all();

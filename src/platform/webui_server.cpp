@@ -38,6 +38,7 @@
 #include <fstream>
 #include <iomanip>
 #include <limits>
+#include <map>
 #include <optional>
 #include <poll.h>
 #include <sstream>
@@ -1777,6 +1778,83 @@ bool ImageViewerServer::handle_client(int client_fd) {
         const auto body = build_settings_page(load_settings_snapshot(),
                                               current_image_from_state(),
                                               message_box("Temporary files cleared", detail.str(), true));
+        return send_text(client_fd, 200, "OK", "text/html; charset=utf-8", body);
+    }
+
+    if (request.method == "GET" && path == "/games") {
+        return send_text(client_fd, 200, "OK", "text/html; charset=utf-8", build_games_page());
+    }
+
+    if (request.method == "POST" && path == "/games") {
+        auto settings = load_settings_snapshot();
+        const auto fields = parse_urlencoded_form(request.body);
+        auto fail = [&](const std::string& detail) {
+            const auto body = build_games_page(
+                message_box("Game settings not saved", detail, false));
+            return send_text(client_fd, 400, "Bad Request", "text/html; charset=utf-8", body);
+        };
+
+        if (const auto it = fields.find("tetris_start_level"); it != fields.end()) {
+            std::uint32_t level = 0;
+            if (!parse_uint32(it->second, level) || level < 1 ||
+                level > app::Settings::kTetrisMaxLevel) {
+                return fail("Starting level must be between 1 and " +
+                            std::to_string(app::Settings::kTetrisMaxLevel) + ".");
+            }
+            settings.tetris_start_level = level;
+        }
+        if (const auto it = fields.find("tetris_speed"); it != fields.end()) {
+            const auto speed = lowercase(it->second);
+            if (speed != "slow" && speed != "normal" && speed != "fast") {
+                return fail("Game speed must be slow, normal, or fast.");
+            }
+            settings.tetris_speed = speed;
+        }
+
+        struct KeyField {
+            const char* field;
+            const char* label;
+            std::string* value;
+        };
+        const std::array<KeyField, 7> key_fields = {{
+            {"tetris_left", "Move left", &settings.tetris_key_left},
+            {"tetris_right", "Move right", &settings.tetris_key_right},
+            {"tetris_soft_drop", "Soft drop", &settings.tetris_key_soft_drop},
+            {"tetris_hard_drop", "Hard drop", &settings.tetris_key_hard_drop},
+            {"tetris_rotate_cw", "Rotate clockwise", &settings.tetris_key_rotate_cw},
+            {"tetris_rotate_ccw", "Rotate counter-clockwise", &settings.tetris_key_rotate_ccw},
+            {"tetris_hold", "Hold piece", &settings.tetris_key_hold},
+        }};
+        std::map<std::string, std::string> used_keys;
+        for (const auto& key_field : key_fields) {
+            const auto it = fields.find(key_field.field);
+            if (it == fields.end()) {
+                continue;
+            }
+            const auto normalized = app::Settings::normalize_game_key(it->second);
+            if (normalized.empty()) {
+                return fail(std::string(key_field.label) + " has an unsupported key value.");
+            }
+            const auto duplicate = used_keys.find(normalized);
+            if (duplicate != used_keys.end()) {
+                return fail(std::string("Each action must use a different key: ") +
+                            key_field.label + " and " + duplicate->second +
+                            " are both mapped to " + normalized + ".");
+            }
+            used_keys.emplace(normalized, key_field.label);
+            *key_field.value = normalized;
+        }
+
+        std::string save_error;
+        if (!settings.save(settings_path_, save_error)) {
+            const auto body = build_games_page(
+                message_box("Save failed", save_error, false));
+            return send_text(client_fd, 500, "Internal Server Error", "text/html; charset=utf-8", body);
+        }
+        const auto body = build_games_page(
+            message_box("Game settings saved",
+                        "Tetris start level, speed, and controls were written to disk.",
+                        true));
         return send_text(client_fd, 200, "OK", "text/html; charset=utf-8", body);
     }
 
@@ -4127,7 +4205,7 @@ summary .small{font-weight:400;}
 .empty{color:#999;text-align:center;padding:24px 8px;}
 </style></head><body>
 <header><div><h1>Chatbot</h1><div class="sub">Text chat with your selected provider, model, and chat persona.</div></div>
-<div class="actions" style="margin-top:0"><a class="button" href="/">Back to DaliCam Home</a></div></header>
+<div class="actions" style="margin-top:0"><a class="button" href="/">Back to DaliCam Home</a><a class="button" href="/games">Games</a></div></header>
 <main>
 <div class="layout">
 <section class="card">
@@ -4674,7 +4752,7 @@ std::string ImageViewerServer::build_settings_page(
          << ".modal-actions button{flex:1 1 150px;}"
          << "</style></head><body>"
          << "<header><div><h1>DaliCam Home</h1><div class=\"small\">Latest photo, uploads, and settings for the main app.</div></div>"
-         << "<div class=\"actions\" style=\"margin-top:0\"><a class=\"button\" href=\"/chatbot\">Chatbot</a><a class=\"button\" href=\"/videos\">Video Editor</a><a class=\"button\" href=\"/video-gallery\">Video Gallery</a><a class=\"button\" href=\"/listings\">Online Listings</a></div></header>"
+         << "<div class=\"actions\" style=\"margin-top:0\"><a class=\"button\" href=\"/chatbot\">Chatbot</a><a class=\"button\" href=\"/videos\">Video Editor</a><a class=\"button\" href=\"/video-gallery\">Video Gallery</a><a class=\"button\" href=\"/listings\">Online Listings</a><a class=\"button\" href=\"/games\">Games</a></div></header>"
          << "<main>";
 
     if (message) {
@@ -4986,6 +5064,112 @@ std::string ImageViewerServer::build_settings_page(
     return html.str();
 }
 
+std::string ImageViewerServer::build_games_page(std::optional<std::string> message) const {
+    const auto settings = load_settings_snapshot();
+    std::ostringstream html;
+    html << "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">"
+         << "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
+         << "<title>Games - DaliCam</title>"
+         << "<style>"
+         << ":root{color-scheme:dark;}"
+         << "body{margin:0;font-family:system-ui,-apple-system,BlinkMacSystemFont,Segoe UI,sans-serif;background:#101010;color:#eee;}"
+         << "a{color:#9fd3ff;text-decoration:none;}"
+         << "header{padding:16px 20px;background:#181818;border-bottom:1px solid #333;display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;}"
+         << "header h1{margin:0;font-size:1.35rem;}"
+         << "main{padding:16px 20px;max-width:980px;margin:0 auto;display:grid;gap:14px;}"
+         << ".card{background:#151515;border:1px solid #2f2f2f;border-radius:10px;padding:14px;}"
+         << ".row{display:grid;grid-template-columns:1fr 1fr;gap:12px;}"
+         << "@media (max-width: 640px){.row{grid-template-columns:1fr;}}"
+         << "label{display:block;font-weight:600;margin-bottom:6px;}"
+         << "select{width:100%;box-sizing:border-box;background:#0d0d0d;color:#eee;border:1px solid #444;border-radius:8px;padding:10px;font:inherit;}"
+         << "button,a.button{border:none;border-radius:8px;padding:10px 14px;font:inherit;text-decoration:none;display:inline-block;}"
+         << "button{background:#2d7dff;color:#fff;cursor:pointer;}"
+         << "a.button{background:#2a2a2a;color:#fff;}"
+         << ".actions{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:12px;}"
+         << ".small{color:#bbb;font-size:0.92rem;}"
+         << ".message{padding:12px 14px;border-radius:10px;border:1px solid transparent;margin-bottom:4px;}"
+         << ".message.ok{background:#112414;border-color:#2f6d3a;}"
+         << ".message.error{background:#2a1414;border-color:#7a3333;}"
+         << "details summary{cursor:pointer;font-weight:600;color:#ddd;}"
+         << "details[open] summary{margin-bottom:10px;}"
+         << ".settings-group{margin-top:12px;border:1px solid #2a2a2a;border-radius:8px;padding:10px;background:#101010;}"
+         << "code{background:#222;padding:2px 6px;border-radius:4px;}"
+         << "</style></head><body>"
+         << "<header><div><h1>Games</h1><div class=\"small\">Device game settings and controls.</div></div>"
+         << "<div class=\"actions\" style=\"margin-top:0\"><a class=\"button\" href=\"/\">Home</a>"
+         << "<a class=\"button\" href=\"/chatbot\">Chatbot</a>"
+         << "<a class=\"button\" href=\"/listings\">Online Listings</a></div></header><main>";
+
+    if (message) {
+        html << *message;
+    }
+
+    html << "<div class=\"card\"><div style=\"display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:baseline\">"
+         << "<h2 style=\"margin:0\">Tetris vs CPU</h2><span class=\"small\">Playable on device</span></div>"
+         << "<div class=\"small\" style=\"margin-top:8px\">Fast-paced two-board race against the computer. "
+         << "Clear lines to level up; levels advance every 10 lines and cap at level 15. "
+         << "The game is endless and runs until you exit with Esc or a board tops out. "
+         << "Includes ghost piece, Hold, wall kicks, and T-spin detection.</div>"
+         << "<div class=\"small\" style=\"margin-top:8px\">Launch on the device from <strong>Settings &rarr; Games &rarr; Tetris vs CPU</strong> or press <strong>Fn+U</strong>.</div></div>";
+
+    html << "<div class=\"card\"><form method=\"post\" action=\"/games\">"
+         << "<div class=\"section-title\"><strong>Tetris settings</strong><span class=\"small\">Defaults used by the start menu</span></div>"
+         << "<div class=\"row\"><div><label for=\"tetris_start_level\">Starting level (1-"
+         << app::Settings::kTetrisMaxLevel << ")</label><select id=\"tetris_start_level\" name=\"tetris_start_level\">";
+    for (std::uint32_t level = 1; level <= app::Settings::kTetrisMaxLevel; ++level) {
+        html << "<option value=\"" << level << "\""
+             << (settings.tetris_start_level == level ? " selected" : "") << ">"
+             << level << "</option>";
+    }
+    html << "</select></div><div><label for=\"tetris_speed\">Game speed</label><select id=\"tetris_speed\" name=\"tetris_speed\">";
+    html << "<option value=\"slow\"" << (settings.tetris_speed == "slow" ? " selected" : "") << ">Slow</option>"
+         << "<option value=\"normal\"" << (settings.tetris_speed == "normal" ? " selected" : "") << ">Normal</option>"
+         << "<option value=\"fast\"" << (settings.tetris_speed == "fast" ? " selected" : "") << ">Fast</option>"
+         << "</select></div></div>"
+         << "<div class=\"small\" style=\"margin-top:8px\">The device start menu lets you change these before each game; changes here become the defaults.</div>";
+
+    const std::array<std::pair<const char*, const char*>, 43> key_options = {{
+        {"a", "A"}, {"b", "B"}, {"c", "C"}, {"d", "D"}, {"e", "E"}, {"f", "F"},
+        {"g", "G"}, {"h", "H"}, {"i", "I"}, {"j", "J"}, {"k", "K"}, {"l", "L"},
+        {"m", "M"}, {"n", "N"}, {"o", "O"}, {"p", "P"}, {"q", "Q"}, {"r", "R"},
+        {"s", "S"}, {"t", "T"}, {"u", "U"}, {"v", "V"}, {"w", "W"}, {"x", "X"},
+        {"y", "Y"}, {"z", "Z"}, {"0", "0"}, {"1", "1"}, {"2", "2"}, {"3", "3"},
+        {"4", "4"}, {"5", "5"}, {"6", "6"}, {"7", "7"}, {"8", "8"}, {"9", "9"},
+        {"space", "Space"}, {"left", "Left arrow"}, {"right", "Right arrow"},
+        {"up", "Up arrow"}, {"down", "Down arrow"}, {"enter", "Enter"}, {"tab", "Tab"},
+    }};
+    const auto append_key_select = [&](const char* id, const char* label,
+                                       const std::string& selected) {
+        html << "<div><label for=\"" << id << "\">" << label << "</label>"
+             << "<select id=\"" << id << "\" name=\"" << id << "\">";
+        for (const auto& option : key_options) {
+            html << "<option value=\"" << option.first << "\""
+                 << (selected == option.first ? " selected" : "") << ">"
+                 << option.second << "</option>";
+        }
+        html << "</select></div>";
+    };
+
+    html << "<details class=\"settings-group\" id=\"tetris-controls\"><summary>Controls (remap keys)</summary>"
+         << "<div class=\"row\">";
+    append_key_select("tetris_left", "Move left", settings.tetris_key_left);
+    append_key_select("tetris_right", "Move right", settings.tetris_key_right);
+    append_key_select("tetris_soft_drop", "Soft drop", settings.tetris_key_soft_drop);
+    append_key_select("tetris_hard_drop", "Hard drop", settings.tetris_key_hard_drop);
+    append_key_select("tetris_rotate_cw", "Rotate clockwise", settings.tetris_key_rotate_cw);
+    append_key_select("tetris_rotate_ccw", "Rotate counter-clockwise", settings.tetris_key_rotate_ccw);
+    append_key_select("tetris_hold", "Hold piece", settings.tetris_key_hold);
+    html << "</div><div class=\"small\" style=\"margin-top:8px\">Controls are saved in <code>settings.ini</code> under <code>[games]</code>. Each action must use a different key.</div></details>"
+         << "<div class=\"actions\"><button type=\"submit\">Save game settings</button>"
+         << "<a class=\"button\" href=\"/\">Back to Home</a></div></form></div>";
+
+    html << "<div class=\"card\"><h2 style=\"margin:0 0 6px\">More games coming soon</h2>"
+         << "<div class=\"small\">This Games hub is ready for future device games, including AI-agent and command-style games. "
+         << "Tetris vs CPU is the first title.</div></div>"
+         << "</main></body></html>";
+    return html.str();
+}
+
 std::string ImageViewerServer::build_listings_page() const {
     return R"HTML(<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
@@ -5033,7 +5217,7 @@ input[type=checkbox]{width:auto;}
 <body>
 <header>
   <div><h1>Online Listings</h1><div class="sub">Upload an item image and let DaliCam write a ready-to-post listing with your selected AI provider and model. DeepSeek can be enabled below for listings only.</div></div>
-  <div class="actions" style="margin-top:0"><span id="dailyUploadCounter" class="badge">Today: 0 uploads</span><a class="button" href="/">Back to DaliCam Home</a></div>
+  <div class="actions" style="margin-top:0"><span id="dailyUploadCounter" class="badge">Today: 0 uploads</span><a class="button" href="/">Back to DaliCam Home</a><a class="button" href="/games">Games</a></div>
 </header>
 <main>
   <div class="top-grid">
@@ -5665,7 +5849,7 @@ main{padding:14px;max-width:1120px;margin:0 auto;display:grid;gap:14px;}
 .message.error{background:#2a1414;border-color:#7a3333;}
 </style></head><body>
 <header><div><h1>Video Gallery</h1><div class="sub">Saved AI-generated video clips stored on DaliCam.</div></div>
-<div class="actions"><a class="button" href="/">Back to DaliCam Home</a><a class="button" href="/videos">Video Editor</a></div></header>
+<div class="actions"><a class="button" href="/">Back to DaliCam Home</a><a class="button" href="/games">Games</a><a class="button" href="/videos">Video Editor</a></div></header>
 <main>
 )HTML";
     if (message) {
@@ -5750,7 +5934,7 @@ label{display:block;font-weight:600;margin-bottom:5px;font-size:.92rem;}
 .meta{color:#bbb;font-size:.88rem;margin-top:8px;white-space:pre-wrap;overflow-wrap:anywhere;}
 </style></head><body>
 <header><div><h1>Video Editor</h1><div id="pageSub" class="sub">Create short videos with your selected AI provider.</div></div>
-<div class="actions"><a class="button" href="/">Back to DaliCam Home</a><a class="button" href="/video-gallery">Video Gallery</a></div></header>
+<div class="actions"><a class="button" href="/">Back to DaliCam Home</a><a class="button" href="/games">Games</a><a class="button" href="/video-gallery">Video Gallery</a></div></header>
 <main>
 <section class="card">
   <div class="section-title"><strong>Create video</strong><span id="providerNote" class="small"></span></div>

@@ -34,6 +34,7 @@ public:
     void show_apple_screen();
     void show_butter_screen();
     void show_chat_screen();
+    void show_game_screen();
     void request_page(model::AppPage page);
     void request_capture();
     void request_gallery(bool ai_gallery);
@@ -52,6 +53,7 @@ private:
     lv_observer_t* page_observer_ = nullptr;
     model::AppPage requested_page_ = model::AppPage::Apple;
     model::AppPage loaded_page_ = model::AppPage::Apple;
+    model::AppPage game_return_page_ = model::AppPage::Apple;
     bool has_loaded_page_ = false;
     bool page_switch_scheduled_ = false;
     bool pending_capture_ = false;

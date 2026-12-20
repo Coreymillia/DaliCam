@@ -263,6 +263,28 @@ bool Settings::is_supported_voice(std::string_view voice) {
     return app::is_supported_voice(voice);
 }
 
+std::string Settings::normalize_game_key(std::string_view key) {
+    auto normalized = lowercase(trim(std::string(key)));
+    if (normalized == " ") {
+        normalized = "space";
+    }
+    if (normalized == "space" || normalized == "left" || normalized == "right" ||
+        normalized == "up" || normalized == "down" || normalized == "enter" ||
+        normalized == "tab") {
+        return normalized;
+    }
+    if (normalized.size() == 1 &&
+        ((normalized[0] >= 'a' && normalized[0] <= 'z') ||
+         (normalized[0] >= '0' && normalized[0] <= '9'))) {
+        return normalized;
+    }
+    return {};
+}
+
+bool Settings::is_supported_game_key(std::string_view key) {
+    return !normalize_game_key(key).empty();
+}
+
 bool Settings::is_custom_personality(std::string_view personality) {
     return lowercase(trim(std::string(personality))) == "custom";
 }
@@ -408,6 +430,39 @@ bool Settings::load(const std::filesystem::path& path, std::string& error) {
                 voice_name = trim(value);
             }
         }
+        else if (section == "games") {
+            if (key == "tetris_start_level") {
+                if (!parse_uint32_raw(value, tetris_start_level)) {
+                    error = "invalid tetris_start_level value at line " +
+                            std::to_string(line_number);
+                    return false;
+                }
+            }
+            else if (key == "tetris_speed") {
+                tetris_speed = lowercase(trim(value));
+            }
+            else if (key == "tetris_left") {
+                tetris_key_left = normalize_game_key(value);
+            }
+            else if (key == "tetris_right") {
+                tetris_key_right = normalize_game_key(value);
+            }
+            else if (key == "tetris_soft_drop") {
+                tetris_key_soft_drop = normalize_game_key(value);
+            }
+            else if (key == "tetris_hard_drop") {
+                tetris_key_hard_drop = normalize_game_key(value);
+            }
+            else if (key == "tetris_rotate_cw") {
+                tetris_key_rotate_cw = normalize_game_key(value);
+            }
+            else if (key == "tetris_rotate_ccw") {
+                tetris_key_rotate_ccw = normalize_game_key(value);
+            }
+            else if (key == "tetris_hold") {
+                tetris_key_hold = normalize_game_key(value);
+            }
+        }
         else if (section == "storage") {
             if (key == "save_source_images") {
                 if (!parse_bool(value, save_source_images)) {
@@ -491,6 +546,23 @@ bool Settings::load(const std::filesystem::path& path, std::string& error) {
     if (generated_storage_warning_mb > kMaxGeneratedStorageWarningMb) {
         generated_storage_warning_mb = kDefaultGeneratedStorageWarningMb;
     }
+    if (tetris_start_level < 1 || tetris_start_level > kTetrisMaxLevel) {
+        tetris_start_level = 1;
+    }
+    if (tetris_speed != "slow" && tetris_speed != "normal" && tetris_speed != "fast") {
+        tetris_speed = "normal";
+    }
+    const auto normalize_key_value = [](std::string& value, std::string_view fallback) {
+        const auto normalized = normalize_game_key(value);
+        value = normalized.empty() ? std::string(fallback) : normalized;
+    };
+    normalize_key_value(tetris_key_left, "a");
+    normalize_key_value(tetris_key_right, "d");
+    normalize_key_value(tetris_key_soft_drop, "s");
+    normalize_key_value(tetris_key_hard_drop, "space");
+    normalize_key_value(tetris_key_rotate_cw, "w");
+    normalize_key_value(tetris_key_rotate_ccw, "q");
+    normalize_key_value(tetris_key_hold, "c");
 
     return true;
 }
@@ -581,6 +653,17 @@ bool Settings::save(const std::filesystem::path& path, std::string& error) const
     output << "screensaver_mode=" << normalize_screensaver_mode(screensaver_mode) << "\n";
     output << "screensaver_idle_seconds=" << normalize_screensaver_idle_seconds(screensaver_idle_seconds)
            << "\n\n";
+
+    output << "[games]\n";
+    output << "tetris_start_level=" << tetris_start_level << '\n';
+    output << "tetris_speed=" << tetris_speed << '\n';
+    output << "tetris_left=" << normalize_game_key(tetris_key_left) << '\n';
+    output << "tetris_right=" << normalize_game_key(tetris_key_right) << '\n';
+    output << "tetris_soft_drop=" << normalize_game_key(tetris_key_soft_drop) << '\n';
+    output << "tetris_hard_drop=" << normalize_game_key(tetris_key_hard_drop) << '\n';
+    output << "tetris_rotate_cw=" << normalize_game_key(tetris_key_rotate_cw) << '\n';
+    output << "tetris_rotate_ccw=" << normalize_game_key(tetris_key_rotate_ccw) << '\n';
+    output << "tetris_hold=" << normalize_game_key(tetris_key_hold) << "\n\n";
 
     output << "[storage]\n";
     output << "save_source_images=" << (save_source_images ? "yes" : "no") << '\n';
