@@ -1,6 +1,6 @@
 # DaliCam
 
-DaliCam is a CardputerZero image, video, and chat workflow app for capturing photos, uploading test images, browsing galleries, generating new images with Gemini, OpenAI, and Meta models, and using a **Chatbot** on the device or in the WebUI. Text chat works with Gemini, OpenAI, Meta, or DeepSeek chat models; the device also supports optional voice input and spoken replies using Gemini transcription and Gemini TTS. **Voice mode requires a Gemini API key**, even when the text Chat provider uses OpenAI, Meta, or DeepSeek. DaliCam also includes a browser-based **Online Listings** workspace that turns an item photo into a copy-ready store listing, and a **Video Editor / Video Gallery** powered by Meta Muse Video 2 or Gemini Omni 1.2 Flash using the provider selected in DaliCam settings.
+DaliCam is a CardputerZero image, video, and chat workflow app for capturing photos, uploading test images, browsing galleries, generating new images with Gemini, OpenAI, and Meta models, and using a **Chatbot** on the device or in the WebUI. Text chat works with Gemini, OpenAI, Meta, or DeepSeek chat models; the device also supports optional voice input and spoken replies using Gemini transcription and Gemini TTS. **Voice mode requires a Gemini API key**, even when the text Chat provider uses OpenAI, Meta, or DeepSeek. DaliCam also includes a browser-based **Online Listings** workspace that turns an item photo into a copy-ready store listing, a **Video Editor / Video Gallery** powered by Meta Muse Video 2 or Gemini Omni 1.2 Flash using the provider selected in DaliCam settings, **Word Games & Stories** presets in the Chatbot flow, and a playable **Tetris vs CPU** game on the device.
 
 It is designed to run **stand-alone on the device first**, with a WebUI companion on port `8080` for settings, gallery browsing, uploads, remote capture, and Online Listings.
 
@@ -64,7 +64,13 @@ These screenshots were captured from the current device and WebUI build.
 | <img src="Images/IMG_20261123_000933252_HDR.jpg" width="300" alt="DaliCam WebUI settings"><br>WebUI settings | <img src="Images/IMG_20261217_142500901_HDR.jpg" width="300" alt="DaliCam device with generated preview"><br>Device preview | <img src="Images/IMG_20261217_142612665_HDR.jpg" width="300" alt="DaliCam device showing a generated result"><br>Generated result on device |
 | <img src="Images/IMG_20261217_142650061.jpg" width="300" alt="DaliCam WebUI home page"><br>WebUI DaliCam Home | <img src="Images/IMG_20261217_142710313.jpg" width="300" alt="DaliCam Online Listings workspace"><br>Online Listings | <img src="Images/IMG_20261217_142801521_HDR.jpg" width="300" alt="DaliCam Video Editor with Gemini Omni selected"><br>Gemini Omni Video Editor |
 
-These photos show DaliCam running on the device and its WebUI companion, including the AI Gallery, settings, Online Listings, and the Gemini Omni Video Editor.
+These photos show DaliCam running on the device and its WebUI companion, including the AI Gallery, settings, Online Listings, the Video Editor, and Tetris vs CPU.
+
+### Games
+
+| Device |
+| --- |
+| <img src="Images/IMG_20261220_144236041_HDR.jpg" width="300" alt="DaliCam Tetris vs CPU game on device"><br>Tetris vs CPU on device |
 
 ## Device user guide
 
@@ -231,7 +237,7 @@ The WebUI home page contains:
 - collapsible **API keys & models**, **Custom image style**, **Storage & limits**, and **WebUI access** sections
 - **Storage cleanup** controls for thumbnail cache and temporary files
 - **Online Listings** button for the separate listing workspace
-- **Games** button for Tetris settings and key remapping
+- **Games** button for Tetris settings/key remapping and Word Games & Stories presets
 
 ### WebUI Games page
 
@@ -667,5 +673,8 @@ These are the next ideas being considered for later work:
 - Device builds enforce a single DaliCam instance with a per-user lock file so duplicate launches cannot process chat or voice requests twice.
 - The device UI shows a progress overlay while generating images, and the WebUI keeps a clear generation status message with a disabled button until the request finishes.
 - The WebUI uses a simple password login (default `dali`, changeable from the WebUI access card) with hashed password storage, HttpOnly session cookies, login throttling, and same-origin checks for POST requests.
+- Tetris vs CPU is a separate on-device game screen (the Tetriminos screensaver remains a screensaver); its start level, speed, and controls are configured in the WebUI Games page and stored under `[games]` in `settings.ini`.
+- Word Games & Stories reuse the normal Chatbot input, readout, voice, history, and saved-conversation flow. Story sessions are tagged with their preset, shared between the device and WebUI, and launched from Settings → Word Games, the Fn+I hotkey, or the WebUI Games page.
+- The audio-reactive Scope screensaver uses `parec` from `pulseaudio-utils` to monitor the default output sink and falls back to animated waves if audio is silent or unavailable. In Chat and Word Games, Scope with animated eyes activates after about 10 seconds unless Screensaver is set to Off. Any regular key wakes it; volume keys keep their volume/OSD behavior.
 - The repository is MIT licensed.
 - "Good artists copy; great artists steal”
