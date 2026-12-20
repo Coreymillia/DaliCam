@@ -23,6 +23,8 @@ struct VoiceSynthesisResult {
     bool ok{false};
     std::string message;
     std::filesystem::path audio_path;
+    int http_status{0};
+    int retry_delay_ms{0};
 };
 
 bool start_voice_recording(const std::filesystem::path& output_path, std::string& error);
@@ -41,8 +43,8 @@ VoiceTranscriptionResult transcribe_voice_audio(std::string_view api_key,
 inline constexpr int kTtsLeadingSilenceMs = 350;
 
 std::vector<std::string> split_voice_reply_chunks(std::string_view text,
-                                                  std::size_t first_max_chars = 110,
-                                                  std::size_t max_chars = 220);
+                                                  std::size_t first_max_chars = 140,
+                                                  std::size_t max_chars = 650);
 
 VoiceSynthesisResult synthesize_voice_speech(std::string_view api_key,
                                              std::string_view text,

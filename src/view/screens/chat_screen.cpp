@@ -842,25 +842,86 @@ void ChatScreen::start_speaking(const std::string& reply) {
                  temp_dir,
                  muted,
                  generation]() {
+        constexpr int kMaxRateLimitRetries = 3;
         for (std::size_t index = 0; index < chunks.size(); ++index) {
             if (state->cancelled.load() || muted->load()) {
                 break;
             }
+            if (index > 0) {
+                std::unique_lock<std::mutex> lock(state->mutex);
+                state->cv.wait(lock, [&]() {
+                    return state->cancelled.load() || muted->load() ||
+                           state->ready_paths.empty();
+                });
+                if (state->cancelled.load() || muted->load()) {
+                    break;
+                }
+            }
+
             const auto output_path = temp_dir /
                 ("chat-voice-reply-" + std::to_string(generation) + "-" +
                  std::to_string(index) + ".wav");
-            auto result = app::synthesize_voice_speech(
-                api_key,
-                chunks[index],
-                voice,
-                output_path,
-                temp_dir,
-                index == 0 ? app::kTtsLeadingSilenceMs : 0);
+            app::VoiceSynthesisResult result;
+            bool aborted = false;
+            for (int attempt = 0; attempt <= kMaxRateLimitRetries; ++attempt) {
+                if (state->cancelled.load() || muted->load()) {
+                    aborted = true;
+                    break;
+                }
+                result = app::synthesize_voice_speech(
+                    api_key,
+                    chunks[index],
+                    voice,
+                    output_path,
+                    temp_dir,
+                    index == 0 ? app::kTtsLeadingSilenceMs : 0);
+                if (result.ok) {
+                    break;
+                }
+                constexpr int kMaxAutomaticRetryDelayMs = 120000;
+                const bool long_rate_limit =
+                    result.http_status == 429 &&
+                    result.retry_delay_ms > kMaxAutomaticRetryDelayMs;
+                if (result.http_status == 429 && attempt < kMaxRateLimitRetries &&
+                    !long_rate_limit) {
+                    const int fallback_delay_ms = (attempt + 1) * 8000;
+                    const int delay_ms = result.retry_delay_ms > 0
+                                             ? result.retry_delay_ms
+                                             : fallback_delay_ms;
+                    const auto deadline = std::chrono::steady_clock::now() +
+                                          std::chrono::milliseconds(delay_ms);
+                    while (std::chrono::steady_clock::now() < deadline) {
+                        if (state->cancelled.load() || muted->load()) {
+                            aborted = true;
+                            break;
+                        }
+                        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+                    }
+                    if (aborted) {
+                        break;
+                    }
+                    continue;
+                }
+                break;
+            }
+            if (aborted) {
+                break;
+            }
             if (!result.ok) {
                 if (!state->cancelled.load() && !muted->load()) {
                     std::lock_guard<std::mutex> lock(state->mutex);
                     state->synthesis_failed = true;
-                    state->error = result.message.empty() ? "Voice synthesis failed." : result.message;
+                    if (result.http_status == 429) {
+                        if (result.retry_delay_ms > 120000) {
+                            state->error = "Gemini TTS daily limit reached. Try again later.";
+                        }
+                        else {
+                            state->error = "Gemini TTS rate-limited. Try again shortly.";
+                        }
+                    }
+                    else {
+                        state->error = result.message.empty() ? "Voice synthesis failed." : result.message;
+                    }
                 }
                 break;
             }
@@ -906,6 +967,7 @@ void ChatScreen::start_speaking(const std::string& reply) {
                 path = std::move(state->ready_paths.front());
                 state->ready_paths.pop_front();
             }
+            state->cv.notify_all();
             if (state->cancelled.load() || muted->load()) {
                 std::error_code remove_error;
                 std::filesystem::remove(path, remove_error);
@@ -916,6 +978,7 @@ void ChatScreen::start_speaking(const std::string& reply) {
                 playback_failed = true;
                 playback_error = play_error.empty() ? "Voice playback failed." : play_error;
                 state->cancelled.store(true);
+                state->cv.notify_all();
                 std::error_code remove_error;
                 std::filesystem::remove(path, remove_error);
                 break;

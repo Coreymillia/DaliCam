@@ -10,6 +10,7 @@
 #include <array>
 #include <atomic>
 #include <cctype>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -624,13 +625,89 @@ std::string extract_audio_payload(std::string_view response) {
     return {};
 }
 
+int retry_delay_ms_from_tts_response(std::string_view response) {
+    constexpr std::string_view marker = "\"retryDelay\"";
+    const auto marker_pos = response.find(marker);
+    if (marker_pos == std::string_view::npos) {
+        return 0;
+    }
+    const auto colon = response.find(':', marker_pos + marker.size());
+    if (colon == std::string_view::npos) {
+        return 0;
+    }
+    auto quote = response.find('"', colon + 1);
+    if (quote == std::string_view::npos) {
+        return 0;
+    }
+    ++quote;
+    const auto end_quote = response.find('"', quote);
+    if (end_quote == std::string_view::npos || end_quote == quote) {
+        return 0;
+    }
+    const auto raw = std::string(response.substr(quote, end_quote - quote));
+    try {
+        std::size_t consumed = 0;
+        const auto seconds = std::stod(raw, &consumed);
+        (void) consumed;
+        if (!std::isfinite(seconds) || seconds <= 0.0) {
+            return 0;
+        }
+        const double clamped = std::min(60.0, seconds);
+        return static_cast<int>(clamped * 1000.0);
+    }
+    catch (...) {
+        return 0;
+    }
+}
+
+int retry_after_ms_from_headers(const std::filesystem::path& headers_path) {
+    const auto headers = read_text_file(headers_path);
+    if (headers.empty()) {
+        return 0;
+    }
+    constexpr std::string_view marker = "retry-after:";
+    const auto lowered = [&]() {
+        std::string text = headers;
+        std::transform(text.begin(), text.end(), text.begin(), [](unsigned char ch) {
+            return static_cast<char>(std::tolower(ch));
+        });
+        return text;
+    }();
+    auto position = lowered.find(marker);
+    if (position == std::string::npos) {
+        return 0;
+    }
+    position += marker.size();
+    while (position < headers.size() &&
+           (headers[position] == ' ' || headers[position] == '\t')) {
+        ++position;
+    }
+    const auto line_end = headers.find_first_of("\r\n", position);
+    const auto raw = headers.substr(position,
+                                    line_end == std::string::npos ? std::string::npos
+                                                                  : line_end - position);
+    try {
+        const auto seconds = std::stoll(raw);
+        if (seconds <= 0) {
+            return 0;
+        }
+        constexpr long long kMaxSeconds = 24LL * 60LL * 60LL;
+        const auto clamped = std::min(seconds, kMaxSeconds);
+        return static_cast<int>(clamped * 1000LL);
+    }
+    catch (...) {
+        return 0;
+    }
+}
+
 bool run_curl(std::string_view service,
               const std::string& command,
               const std::filesystem::path& response_path,
               const std::filesystem::path& error_path,
               const std::filesystem::path& http_code_path,
               std::string& response,
-              std::string& message) {
+              std::string& message,
+              int* http_code_out = nullptr) {
     const int exit_code = system_exit_code(command);
     const auto http_code_text = read_file_preview(http_code_path, 32);
     int http_code = 0;
@@ -643,6 +720,9 @@ bool run_curl(std::string_view service,
         }
     }
     response = read_text_file(response_path);
+    if (http_code_out) {
+        *http_code_out = http_code;
+    }
     if (exit_code == 0 && http_code >= 200 && http_code < 300) {
         return true;
     }
@@ -1071,7 +1151,8 @@ VoiceSynthesisResult synthesize_voice_speech(std::string_view api_key,
     const auto response_path = temp_dir / ("voice-tts-" + temp_tag + "-response.json");
     const auto error_path = temp_dir / ("voice-tts-" + temp_tag + "-error.txt");
     const auto http_code_path = temp_dir / ("voice-tts-" + temp_tag + "-http.txt");
-    ScopedFileRemover temp_files{{request_path, response_path, error_path, http_code_path}};
+    const auto headers_path = temp_dir / ("voice-tts-" + temp_tag + "-headers.txt");
+    ScopedFileRemover temp_files{{request_path, response_path, error_path, http_code_path, headers_path}};
 
     std::string body;
     body.append("{\n");
@@ -1094,7 +1175,8 @@ VoiceSynthesisResult synthesize_voice_speech(std::string_view api_key,
 
     const auto url = std::string(kInteractionsEndpoint) + std::string(api_key);
     std::string command = "curl --silent --show-error --max-time 180 ";
-    command += "--header " + shell_quote("Content-Type: application/json");
+    command += "--dump-header " + shell_quote(headers_path.string());
+    command += " --header " + shell_quote("Content-Type: application/json");
     command += " --data-binary @" + shell_quote(request_path.string());
     command += " --output " + shell_quote(response_path.string());
     command += " --write-out " + shell_quote("%{http_code}");
@@ -1104,16 +1186,29 @@ VoiceSynthesisResult synthesize_voice_speech(std::string_view api_key,
 
     std::string response;
     std::string error_message;
+    int http_status = 0;
     if (!run_curl("Gemini TTS",
                   command,
                   response_path,
                   error_path,
                   http_code_path,
                   response,
-                  error_message)) {
-        result.message = error_message;
+                  error_message,
+                  &http_status)) {
+        result.http_status = http_status;
+        if (http_status == 429) {
+            result.retry_delay_ms = retry_after_ms_from_headers(headers_path);
+            if (result.retry_delay_ms == 0) {
+                result.retry_delay_ms = retry_delay_ms_from_tts_response(response);
+            }
+            result.message = "Gemini TTS rate-limited (HTTP 429).";
+        }
+        else {
+            result.message = error_message;
+        }
         return result;
     }
+    result.http_status = http_status;
     const auto audio_base64 = extract_audio_payload(response);
     if (audio_base64.empty()) {
         result.message = "Gemini TTS returned no audio data";

@@ -349,7 +349,7 @@ When enabled, the on-device Chatbot uses:
 2. The normal selected text Chat provider/model and Chat Persona
 3. **Text to speech:** `gemini-3.8-flash-lite-tts` with the selected Gemini voice
 
-The transcript becomes the normal user message and the assistant reply stays in the same shared text chat history. Spoken replies are synthesized in sentence-sized chunks: the first chunk starts playing as soon as it is ready while later chunks are prepared in the background.
+The transcript becomes the normal user message and the assistant reply stays in the same shared text chat history. Spoken replies are synthesized in sentence-sized chunks: the first chunk starts playing as soon as it is ready while later chunks are prepared in the background. Chunk synthesis is paced ahead of playback and brief Gemini rate limits are retried automatically; if a daily Gemini TTS quota is reached, playback reports that the limit was reached instead of repeatedly failing requests.
 
 The Chat screen uses a single **Voice** toggle instead of separate Talk/Mute controls. When Voice is on, **Fn+P** records a short clip with the device microphone, stops, transcribes, sends the text message, and speaks the reply. Toggling Voice off persists the global Voice mode setting to **Off**, stops current recording/playback, and prevents Gemini transcription and TTS calls for replies. There is no separate mute control; use **Fn+S / Fn+D** volume keys if you want to silence output while leaving Voice mode enabled.
 
