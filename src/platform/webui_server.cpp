@@ -2961,42 +2961,60 @@ bool ImageViewerServer::handle_client(int client_fd) {
         const auto fields = parse_urlencoded_form(request.body);
         const auto prompt_it = fields.find("prompt");
         const std::string user_prompt = prompt_it != fields.end() ? prompt_it->second : std::string();
+        const auto mode_it = fields.find("generation_mode");
+        const std::string generation_mode =
+            mode_it != fields.end() ? lowercase(trim(mode_it->second)) : std::string();
+        const bool force_new_image = generation_mode == "new";
+        const bool require_source = generation_mode == "edit";
 
         const std::string prompt = app::build_prompt_for_settings(settings, user_prompt);
 
         std::optional<std::filesystem::path> source_image_path;
         std::string source_kind_name;
         std::string source_filename_value;
-        if (const auto source_it = fields.find("source"); source_it != fields.end()) {
-            if (const auto filename_it = fields.find("source_filename"); filename_it != fields.end() && !filename_it->second.empty()) {
-                std::optional<Source> source;
-                const auto lowered_source = lowercase(source_it->second);
-                if (lowered_source == "camera") {
-                    source = Source::Camera;
-                }
-                else if (lowered_source == "generated") {
-                    source = Source::Generated;
-                }
-                else if (lowered_source == "uploads") {
-                    source = Source::Uploads;
-                }
+        if (!force_new_image) {
+            if (const auto source_it = fields.find("source"); source_it != fields.end()) {
+                if (const auto filename_it = fields.find("source_filename"); filename_it != fields.end() && !filename_it->second.empty()) {
+                    std::optional<Source> source;
+                    const auto lowered_source = lowercase(source_it->second);
+                    if (lowered_source == "camera") {
+                        source = Source::Camera;
+                    }
+                    else if (lowered_source == "generated") {
+                        source = Source::Generated;
+                    }
+                    else if (lowered_source == "uploads") {
+                        source = Source::Uploads;
+                    }
 
-                if (source) {
-                    if (const auto image = image_by_name(*source, filename_it->second)) {
-                        source_image_path = image->path;
-                        source_kind_name = source_key(*source);
-                        source_filename_value = image->filename;
+                    if (source) {
+                        if (const auto image = image_by_name(*source, filename_it->second)) {
+                            source_image_path = image->path;
+                            source_kind_name = source_key(*source);
+                            source_filename_value = image->filename;
+                        }
                     }
                 }
             }
         }
 
+        if (require_source && !source_image_path) {
+            const auto body = build_settings_page(
+                settings,
+                latest_image_any(),
+                message_box("Generation blocked",
+                            "Select an image to edit, or choose Generate new image.",
+                            false));
+            return send_text(client_fd, 400, "Bad Request", "text/html; charset=utf-8", body);
+        }
+
         if (!source_image_path && !settings.allow_text_only_generation) {
-            const auto body = build_settings_page(settings,
-                                                  latest_image_any(),
-                                                  message_box("Generation blocked",
-                                                              "Text-only generation is disabled, and no source image was selected.",
-                                                              false));
+            const auto body = build_settings_page(
+                settings,
+                latest_image_any(),
+                message_box("Generation blocked",
+                            "Text-only generation is disabled in Settings. Enable Allow text-only generation to create images from prompts only.",
+                            false));
             return send_text(client_fd, 400, "Bad Request", "text/html; charset=utf-8", body);
         }
 
@@ -4647,6 +4665,13 @@ std::string ImageViewerServer::build_settings_page(
          << "details[open] summary{margin-bottom:10px;}"
          << ".settings-group{margin-top:10px;border:1px solid #2a2a2a;border-radius:8px;padding:10px;background:#101010;}"
          << ".generate-status{font-weight:600;color:#ffd479;}"
+         << ".modal-backdrop{position:fixed;inset:0;background:rgba(0,0,0,.65);display:flex;align-items:center;justify-content:center;padding:16px;z-index:100;}"
+         << ".modal-backdrop[hidden]{display:none;}"
+         << ".modal-card{background:#181818;border:1px solid #444;border-radius:12px;padding:18px;max-width:460px;width:100%;box-shadow:0 12px 40px rgba(0,0,0,.55);}"
+         << ".modal-card h3{margin:0 0 8px;font-size:1.05rem;}"
+         << ".modal-prompt{color:#bbb;background:#0f0f0f;border:1px solid #2a2a2a;border-radius:6px;padding:8px;margin-bottom:10px;overflow-wrap:anywhere;}"
+         << ".modal-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px;}"
+         << ".modal-actions button{flex:1 1 150px;}"
          << "</style></head><body>"
          << "<header><div><h1>DaliCam Home</h1><div class=\"small\">Latest photo, uploads, and settings for the main app.</div></div>"
          << "<div class=\"actions\" style=\"margin-top:0\"><a class=\"button\" href=\"/chatbot\">Chatbot</a><a class=\"button\" href=\"/videos\">Video Editor</a><a class=\"button\" href=\"/video-gallery\">Video Gallery</a><a class=\"button\" href=\"/listings\">Online Listings</a></div></header>"
@@ -4786,6 +4811,7 @@ std::string ImageViewerServer::build_settings_page(
          << (remix && remix->present ? " data-remix=\"yes\"" : "") << ">"
          << "<input id=\"generate-source\" type=\"hidden\" name=\"source\" value=\"" << (latest ? source_key(latest->source) : std::string()) << "\">"
          << "<input id=\"generate-source-filename\" type=\"hidden\" name=\"source_filename\" value=\"" << (latest ? escape_html(latest->image.filename) : std::string()) << "\">"
+         << "<input id=\"generate-mode\" type=\"hidden\" name=\"generation_mode\" value=\"\">"
          << "<input id=\"generate-prompt\" name=\"prompt\" type=\"text\" value=\""
          << escape_html(remix && remix->present ? remix->prompt : std::string())
          << "\" placeholder=\"Optional prompt — blank uses Image Style only\" autocomplete=\"off\" spellcheck=\"true\">";
@@ -4794,7 +4820,7 @@ std::string ImageViewerServer::build_settings_page(
          << "<button id=\"generate-button\" type=\"submit\">Generate image</button>"
          << "<span id=\"generate-status\" class=\"generate-status\"></span>"
          << "</div></form>"
-         << "<div class=\"small\" style=\"margin-top:10px\">The latest image above will be used as the source when available. Leave the prompt empty to use the selected Image Style only.</div>"
+         << "<div class=\"small\" style=\"margin-top:10px\">Generate asks whether to edit the current image or create a new image from the prompt and Image Style only. Leave the prompt empty to use the selected Image Style only.</div>"
          << "<div style=\"margin-top:12px\">"
          << "<form id=\"capture-form\" method=\"post\" action=\"/capture\">"
          << "<button id=\"capture-button\" type=\"submit\" class=\"danger\">Remote capture</button>"
@@ -4806,7 +4832,7 @@ std::string ImageViewerServer::build_settings_page(
          << "(function(){const form=document.getElementById('generate-form');const prompt=document.getElementById('generate-prompt');const source=document.getElementById('generate-source');const filename=document.getElementById('generate-source-filename');if(!form||!prompt){return;}const key='dalicam-remix-draft';try{if(form.dataset.remix==='yes'){sessionStorage.setItem(key,JSON.stringify({prompt:prompt.value||'',source:source?source.value:'',file:filename?filename.value:''}));}else{const raw=sessionStorage.getItem(key);if(raw){const draft=JSON.parse(raw);if(draft&&typeof draft.prompt==='string'){prompt.value=draft.prompt;if(source&&draft.source){source.value=draft.source;}if(filename&&draft.file){filename.value=draft.file;}form.dataset.remix='yes';}}}}catch(_){}prompt.addEventListener('input',function(){if(form.dataset.remix!=='yes'){return;}try{sessionStorage.setItem(key,JSON.stringify({prompt:prompt.value||'',source:source?source.value:'',file:filename?filename.value:''}));}catch(_){}});})();"
          << "</script>"
          << "<script>"
-         << "(function(){const form=document.getElementById('generate-form');const prompt=document.getElementById('generate-prompt');const button=document.getElementById('generate-button');const status=document.getElementById('generate-status');if(!form||!prompt||!button||!status){return;}form.addEventListener('submit',async function(event){event.preventDefault();const hasImage=form.dataset.hasImage==='yes';const text=(prompt.value||'').trim();const confirmText=hasImage?(text?'Generate from the latest image with this prompt?':'Generate from the latest image using the Image Style only?'):(text?'Generate a new image with this prompt?':'Generate a new image using the Image Style only?');if(!window.confirm(confirmText)){return;}button.disabled=true;button.textContent='Generating…';status.textContent='Generating image… this can take a moment. Please keep this page open.';prompt.disabled=true;try{const body=new URLSearchParams(new FormData(form));const response=await fetch(form.action,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body});const html=await response.text();try{sessionStorage.removeItem('dalicam-remix-draft');}catch(_){}document.open();document.write(html);document.close();}catch(error){button.disabled=false;button.textContent='Generate image';prompt.disabled=false;status.textContent='Generation failed.';}});})();"
+         << "(function(){const form=document.getElementById('generate-form');const prompt=document.getElementById('generate-prompt');const button=document.getElementById('generate-button');const status=document.getElementById('generate-status');const modal=document.getElementById('generate-choice');const promptSummary=document.getElementById('generate-choice-prompt');const editBtn=document.getElementById('generate-edit-btn');const newBtn=document.getElementById('generate-new-btn');const cancelBtn=document.getElementById('generate-cancel-btn');if(!form||!prompt||!button||!status||!modal||!promptSummary||!editBtn||!newBtn||!cancelBtn){return;}function openChoice(){const hasImage=form.dataset.hasImage==='yes';const text=(prompt.value||'').trim();editBtn.hidden=!hasImage;editBtn.disabled=!hasImage;promptSummary.textContent=text?('Prompt: '+text):'No prompt — Image Style only';modal.hidden=false;(hasImage?editBtn:newBtn).focus();}function closeChoice(){modal.hidden=true;prompt.focus();}function submitChoice(mode){const modeInput=document.getElementById('generate-mode');if(!modeInput){return;}modeInput.value=mode;modal.hidden=true;button.disabled=true;button.textContent='Generating…';status.textContent='Generating image… this can take a moment. Please keep this page open.';prompt.disabled=true;fetch(form.action,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams(new FormData(form))}).then(function(response){return response.text();}).then(function(html){try{sessionStorage.removeItem('dalicam-remix-draft');}catch(_){}document.open();document.write(html);document.close();}).catch(function(){button.disabled=false;button.textContent='Generate image';prompt.disabled=false;status.textContent='Generation failed.';modeInput.value='';});}form.addEventListener('submit',function(event){event.preventDefault();openChoice();});editBtn.addEventListener('click',function(){submitChoice('edit');});newBtn.addEventListener('click',function(){submitChoice('new');});cancelBtn.addEventListener('click',closeChoice);modal.addEventListener('click',function(event){if(event.target===modal){closeChoice();}});document.addEventListener('keydown',function(event){if(modal.hidden){return;}const key=(event.key||'').toLowerCase();if(key==='y'&&!editBtn.hidden&&!editBtn.disabled){event.preventDefault();submitChoice('edit');}else if(key==='g'){event.preventDefault();submitChoice('new');}else if(key==='n'||event.key==='Escape'){event.preventDefault();closeChoice();}});})();"
          << "</script>"
          << "<script>"
          << "(function(){const form=document.getElementById('capture-form');const button=document.getElementById('capture-button');const status=document.getElementById('capture-status');if(!form||!button||!status){return;}form.addEventListener('submit',async function(event){event.preventDefault();if(!window.confirm('Capture a new photo now?')){return;}button.disabled=true;status.textContent='Capturing…';try{const response=await fetch(form.action,{method:'POST'});const html=await response.text();document.open();document.write(html);document.close();}catch(error){button.disabled=false;status.textContent='Capture failed.';}});})();"
@@ -4943,7 +4969,19 @@ std::string ImageViewerServer::build_settings_page(
          << "<form method=\"post\" action=\"/settings/clear-thumbnails\" style=\"margin:0\" onsubmit=\"return confirm('Clear cached thumbnails? Gallery images are not deleted.');\"><button type=\"submit\" class=\"secondary\">Clear thumbnail cache</button></form>"
          << "<form method=\"post\" action=\"/settings/clear-temp\" style=\"margin:0\" onsubmit=\"return confirm('Delete temporary files older than 10 minutes? Gallery images are not deleted.');\"><button type=\"submit\" class=\"secondary\">Clear temp files</button></form>"
          << "</div></div>"
-         << "</div></main></body></html>";
+         << "</div>"
+         << "</main>"
+         << "<div id=\"generate-choice\" class=\"modal-backdrop\" hidden>"
+         << "<div class=\"modal-card\" role=\"dialog\" aria-modal=\"true\" aria-labelledby=\"generate-choice-title\">"
+         << "<h3 id=\"generate-choice-title\">Generate image</h3>"
+         << "<div id=\"generate-choice-prompt\" class=\"modal-prompt\"></div>"
+         << "<div class=\"small\">Choose whether to edit the current image or generate a brand new image from the prompt and Image Style only. Prompt wording is never used to guess the mode.</div>"
+         << "<div class=\"modal-actions\">"
+         << "<button type=\"button\" id=\"generate-edit-btn\">Y · Edit current image</button>"
+         << "<button type=\"button\" id=\"generate-new-btn\">G · Generate new image</button>"
+         << "<button type=\"button\" id=\"generate-cancel-btn\" class=\"secondary\">N · Cancel</button>"
+         << "</div></div></div>"
+         << "</body></html>";
 
     return html.str();
 }

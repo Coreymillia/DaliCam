@@ -87,6 +87,7 @@ The prompt box is for **optional extra instructions**.
 - If you leave it blank, DaliCam uses the selected Image Style only.
 - It is not a chat box and does not require a command word.
 - Press **Enter** to submit the current prompt.
+- When an image is selected, submitting opens a confirmation with three choices: **Y = edit image** (use the current image plus the prompt), **G = new image** (generate from the prompt and Image Style only, ignoring the selected image), or **N / Esc = cancel**. Prompt wording is never used to decide between editing and generating a new image.
 - Press **Fn+P** to start or stop voice dictation into the prompt box when Voice mode is on and a Gemini API key is configured. The transcript is appended to the prompt text; press **Enter** afterward to generate.
 
 ### Camera FX filters
@@ -211,7 +212,10 @@ The WebUI prompt box behaves the same way as the device prompt box:
 - enter extra instructions if you want them
 - leave it blank to use the selected Image Style only
 - press Generate to continue
-- you will be asked to confirm before generation starts
+- choose from the confirmation dialog: **Y · Edit current image**, **G · Generate new image**, or **N / Esc · Cancel**
+  - **Edit current image** sends the current/selected image with the prompt
+  - **Generate new image** ignores the selected image and generates from the prompt and Image Style only
+  - the choice is explicit and never guessed from prompt wording
 
 ### Storage limits and cleanup
 
@@ -612,7 +616,7 @@ These are the next ideas being considered for later work:
 ## Notes
 
 - The preview on the device now uses a canvas/raw-buffer path, which fixed the mosaic-style rendering issue.
-- The latest selected, captured, uploaded, or generated image remains available as the active thumbnail.
+- The latest selected, captured, uploaded, or generated image remains available as the active thumbnail. When generating from a prompt, the confirmation always asks explicitly whether to **edit the current image (Y)** or **generate a new image without it (G)**; `N`/Esc cancels. The **Allow text-only generation** setting gates the new-image option.
 - Generation may take up to about a minute depending on the selected model and provider.
 - The WebUI is meant for testing, administration, and image management while still keeping the device usable on its own.
 - Online Listings is browser-only; it uses the uploaded item image and the AI provider selected in DaliCam settings (Meta uses `muse-spark-1.3` for listing text). Optional DeepSeek listing mode overrides the provider for Online Listings only, using the DeepSeek API key/model and reasoning setting from its collapsible section.

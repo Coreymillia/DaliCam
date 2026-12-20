@@ -110,6 +110,10 @@ bool is_no_key(uint32_t key) {
     return key == 'n' || key == 'N';
 }
 
+bool is_new_image_key(uint32_t key) {
+    return key == 'g' || key == 'G';
+}
+
 std::string abbreviate_words(std::string_view value) {
     std::string result;
     bool take_next = true;
@@ -659,6 +663,20 @@ bool AppleScreen::handle_key(uint32_t key, bool long_pressed) {
     }
 
     if (mode_ == ScreenMode::CaptureConfirm) {
+        if (is_new_image_key(key)) {
+            if (confirm_action_ == ConfirmAction::GenerateFromSelection) {
+                if (!settings_.allow_text_only_generation) {
+                    action_status_ = "Text-only disabled";
+                    refresh_status_display();
+                    return true;
+                }
+                action_status_ = "Generating... please wait";
+                refresh_status_display();
+                return generate_image();
+            }
+            return true;
+        }
+
         if (is_yes_key(key)) {
             if (confirm_action_ == ConfirmAction::GenerateFromSelection) {
                 if (pending_confirm_source_path_.empty()) {
@@ -1452,8 +1470,8 @@ void AppleScreen::show_capture_confirm_mode() {
     if (confirm_label_) {
         const char* label_text = "Confirm? Y / N";
         if (confirm_action_ == ConfirmAction::GenerateFromSelection) {
-            label_text = "Use selected image? Y / N";
-            action_status_ = "Press Y to use this image or N to cancel";
+            label_text = "Y = edit image   G = new image   N = cancel";
+            action_status_ = "Edit image or new?";
         }
         else if (confirm_action_ == ConfirmAction::Capture) {
             label_text = "Y = generate   N = save";
@@ -1490,6 +1508,12 @@ bool AppleScreen::generate_image(const std::optional<std::filesystem::path>& sou
 
     if (api_key.empty()) {
         action_status_ = "Set the " + provider_name + " API key in settings first";
+        refresh_status_display();
+        return false;
+    }
+
+    if (!source_image_path && !settings_.allow_text_only_generation) {
+        action_status_ = "Text-only disabled";
         refresh_status_display();
         return false;
     }
