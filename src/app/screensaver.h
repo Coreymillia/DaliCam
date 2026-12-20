@@ -7,6 +7,7 @@
 #pragma once
 
 #include "lvgl.h"
+#include "fractal_screensaver.h"
 #include "screensaver_animations.h"
 #include "tetriminos_screensaver.h"
 
@@ -87,6 +88,7 @@ private:
     std::uint32_t camera_filter_seed_{0};
     ScreensaverAnimation animation_{ScreensaverAnimation::None};
     TetriminosScreensaver tetriminos_;
+    FractalScreensaver fractal_;
     std::uint32_t last_activity_ms_{0};
     bool active_{false};
     bool mixed_showing_camera_{false};

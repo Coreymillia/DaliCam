@@ -153,7 +153,8 @@ std::string normalize_screensaver_mode(std::string value) {
     value = lowercase(trim(std::move(value)));
     if (value == "ai" || value == "camera" || value == "mixed" ||
         value == "scope" || value == "rain" || value == "orbit" ||
-        value == "pulse" || value == "crt" || value == "tetriminos" || value == "plasma") {
+        value == "pulse" || value == "crt" || value == "tetriminos" || value == "plasma" ||
+        value == "fractal") {
         return value;
     }
     return "off";

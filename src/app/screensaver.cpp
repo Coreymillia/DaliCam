@@ -461,6 +461,9 @@ void Screensaver::activate() {
         if (animation_ == ScreensaverAnimation::Tetriminos) {
             tetriminos_.reset();
         }
+        else if (animation_ == ScreensaverAnimation::Fractal) {
+            fractal_.reset();
+        }
         if (image_canvas_) {
             lv_obj_add_flag(image_canvas_, LV_OBJ_FLAG_HIDDEN);
         }
@@ -473,6 +476,9 @@ void Screensaver::activate() {
         if (animation_canvas_) {
             if (animation_ == ScreensaverAnimation::Tetriminos) {
                 tetriminos_.render(animation_buffer_, 0.0f);
+            }
+            else if (animation_ == ScreensaverAnimation::Fractal) {
+                (void) fractal_.render(animation_buffer_, 0.0f);
             }
             else {
                 render_screensaver_animation(animation_, animation_buffer_, 0.0f);
@@ -625,13 +631,17 @@ void Screensaver::animation_timer_cb(lv_timer_t* timer) {
 
     const float seconds =
         static_cast<float>(lv_tick_elaps(screensaver->animation_start_ms_)) / 1000.0f;
+    bool changed = true;
     if (screensaver->animation_ == ScreensaverAnimation::Tetriminos) {
         screensaver->tetriminos_.render(screensaver->animation_buffer_, seconds);
+    }
+    else if (screensaver->animation_ == ScreensaverAnimation::Fractal) {
+        changed = screensaver->fractal_.render(screensaver->animation_buffer_, seconds);
     }
     else {
         render_screensaver_animation(screensaver->animation_, screensaver->animation_buffer_, seconds);
     }
-    if (screensaver->animation_canvas_) {
+    if (changed && screensaver->animation_canvas_) {
         lv_obj_invalidate(screensaver->animation_canvas_);
     }
 }

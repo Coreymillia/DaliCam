@@ -588,7 +588,7 @@ void draw_plasma(std::uint16_t* pixels, float seconds) {
 
 bool is_procedural_screensaver_mode(std::string_view mode) {
     return mode == "scope" || mode == "rain" || mode == "orbit" || mode == "pulse" ||
-           mode == "crt" || mode == "tetriminos" || mode == "plasma";
+           mode == "crt" || mode == "tetriminos" || mode == "plasma" || mode == "fractal";
 }
 
 ScreensaverAnimation screensaver_animation_from_mode(std::string_view mode) {
@@ -612,6 +612,9 @@ ScreensaverAnimation screensaver_animation_from_mode(std::string_view mode) {
     }
     if (mode == "plasma") {
         return ScreensaverAnimation::Plasma;
+    }
+    if (mode == "fractal") {
+        return ScreensaverAnimation::Fractal;
     }
     return ScreensaverAnimation::None;
 }
@@ -646,6 +649,9 @@ void render_screensaver_animation(ScreensaverAnimation animation,
             break;
         case ScreensaverAnimation::Plasma:
             draw_plasma(pixels.data(), seconds);
+            break;
+        case ScreensaverAnimation::Fractal:
+            fill_screen(pixels.data(), 0x0000);
             break;
         case ScreensaverAnimation::None:
             fill_screen(pixels.data(), 0x0000);
