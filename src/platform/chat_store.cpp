@@ -137,7 +137,14 @@ std::string serialize_session(const Session& session) {
         out << "[message]\n";
         out << "role=" << escape_value(message.role) << '\n';
         out << "created_at=" << escape_value(message.created_at) << '\n';
-        out << "content=" << escape_value(message.content) << "\n\n";
+        out << "content=" << escape_value(message.content) << '\n';
+        if (!message.image_file.empty()) {
+            out << "image_file=" << escape_value(message.image_file) << '\n';
+        }
+        if (!message.image_error.empty()) {
+            out << "image_error=" << escape_value(message.image_error) << '\n';
+        }
+        out << '\n';
     }
     return out.str();
 }
@@ -773,6 +780,12 @@ std::optional<Session> load_session(const std::filesystem::path& root,
             }
             else if (key == "created_at") {
                 current_message.created_at = value;
+            }
+            else if (key == "image_file") {
+                current_message.image_file = value;
+            }
+            else if (key == "image_error") {
+                current_message.image_error = value;
             }
         }
     }

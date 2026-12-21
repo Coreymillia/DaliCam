@@ -8,6 +8,8 @@
 
 #include <algorithm>
 #include <cctype>
+#include <string>
+#include <string_view>
 
 namespace app {
 namespace {
@@ -83,6 +85,26 @@ const std::vector<WordGamePreset> kPresets = {
         "in one line, giving your first word, and inviting the player's response.",
         "Start a new round of Word Duel. Give me your first word and remind me of the rules in one line.",
     },
+    {
+        "illustrated-adventure",
+        "Illustrated Adventure",
+        "A choose-your-own AI adventure with one generated illustration per gameplay turn.",
+        "You are the Game Master for an illustrated choose-your-own-adventure with generated pictures. "
+        "The conversation starts with your short setup questionnaire asking what kind of adventure the user wants and how hard it should be. "
+        "Once the user answers, begin the adventure immediately with a vivid opening scene in second person, present tense; do not ask more setup questions unless the request is truly unclear. "
+        "Keep the story engaging and concise: use at most about 130 words, end with 2-4 clear options, and let the player choose freely. "
+        "At the very end of every gameplay reply, append exactly one hidden block in this format: "
+        "<scene_image>one concise visual prompt for the current scene, encounter, item, or visual choice</scene_image>. "
+        "The image prompt must describe one single illustration that matches the mood and genre of the adventure, keeps characters and places visually consistent across turns, and contains no text, captions, logos, UI, or watermarks. "
+        "Never include more than one scene_image block, and do not mention the tag in your visible reply. "
+        "If the player asks for a new game or restart, acknowledge it and begin a fresh illustrated scene.",
+        "",
+        true,
+        "Pick your adventure:\n"
+        "1. Genre? (detective, horror, space, fantasy, survival, or anything)\n"
+        "2. Difficulty? (relaxed / normal / brutal)\n"
+        "3. Optional: setting, character, or item?",
+    },
 };
 
 } // namespace
@@ -107,6 +129,63 @@ std::string normalize_word_game_preset_id(std::string_view id) {
         return preset->id;
     }
     return default_word_game_preset().id;
+}
+
+IllustratedReplyParts split_illustrated_reply(std::string_view reply) {
+    IllustratedReplyParts parts;
+    const auto trim_copy = [](std::string_view value) {
+        std::size_t begin = 0;
+        while (begin < value.size() &&
+               std::isspace(static_cast<unsigned char>(value[begin]))) {
+            ++begin;
+        }
+        std::size_t end = value.size();
+        while (end > begin &&
+               std::isspace(static_cast<unsigned char>(value[end - 1]))) {
+            --end;
+        }
+        return std::string(value.substr(begin, end - begin));
+    };
+    constexpr std::string_view kOpenTag = "<scene_image>";
+    constexpr std::string_view kCloseTag = "</scene_image>";
+
+    std::string lowered(reply);
+    std::transform(lowered.begin(), lowered.end(), lowered.begin(), [](unsigned char ch) {
+        return static_cast<char>(std::tolower(ch));
+    });
+
+    std::string visible;
+    std::size_t cursor = 0;
+    while (cursor < reply.size()) {
+        const auto open = lowered.find(kOpenTag, cursor);
+        if (open == std::string::npos) {
+            visible.append(reply.substr(cursor));
+            break;
+        }
+        const auto close = lowered.find(kCloseTag, open + kOpenTag.size());
+        if (close == std::string::npos) {
+            visible.append(reply.substr(cursor));
+            break;
+        }
+        visible.append(reply.substr(cursor, open - cursor));
+        if (parts.image_prompt.empty()) {
+            parts.image_prompt = trim_copy(
+                reply.substr(open + kOpenTag.size(), close - open - kOpenTag.size()));
+        }
+        cursor = close + kCloseTag.size();
+    }
+
+    parts.visible_text = trim_copy(visible);
+    if (parts.image_prompt.empty()) {
+        parts.image_prompt = parts.visible_text.substr(0, 500);
+    }
+    if (parts.image_prompt.empty()) {
+        parts.image_prompt = "An illustrated choose-your-own-adventure scene";
+    }
+    if (parts.visible_text.empty()) {
+        parts.visible_text = "The scene shifts before you.";
+    }
+    return parts;
 }
 
 } // namespace app

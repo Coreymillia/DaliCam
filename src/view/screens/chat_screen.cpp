@@ -6,9 +6,11 @@
 
 #include "chat_screen.h"
 
+#include "adventure_image.h"
 #include "asset_manager.h"
 #include "bindings.h"
 #include "chat_client.h"
+#include "image_preview.h"
 #include "linux_input.h"
 #include "paths.h"
 #include "settings.h"
@@ -35,6 +37,9 @@ namespace {
 
 constexpr std::size_t kMaxInputLength = 1024;
 constexpr std::size_t kDisplayMessageLimit = 20;
+constexpr int kChatImageWidth = 300;
+constexpr int kChatImageHeight = 84;
+constexpr std::size_t kMaxRenderedChatImages = 6;
 std::atomic<std::uint64_t> next_speak_generation{0};
 
 std::string trim(std::string value) {
@@ -72,6 +77,14 @@ struct ChatScreen::SpeakState {
     std::atomic_bool cancelled{false};
 };
 
+struct ChatScreen::ImageState {
+    std::mutex mutex;
+    bool done{false};
+    bool ok{false};
+    std::string message;
+    std::string session_id;
+};
+
 ChatScreen::ChatScreen(viewmodel::BaseViewModel& view_model_ref,
                        app::AssetManager& assets_ref,
                        app::Settings& settings,
@@ -84,14 +97,19 @@ ChatScreen::ChatScreen(viewmodel::BaseViewModel& view_model_ref,
     init();
     worker_timer_ = lv_timer_create(worker_timer_cb, 120, this);
     load_chat_context();
+    const auto* initial_preset = active_word_game_preset();
+    const bool should_auto_start = auto_start_word_game_;
+    auto_start_word_game_ = false;
+    if (initial_preset && initial_preset->setup_message != nullptr) {
+        ensure_adventure_setup_message();
+    }
     view_model().set_header_status(active_word_game_preset() ? "GAME BOT" : "CHAT");
     refresh_header();
     refresh_messages();
     refresh_input();
     refresh_buttons();
     refresh_focus();
-    if (auto_start_word_game_) {
-        auto_start_word_game_ = false;
+    if (should_auto_start && !(initial_preset && initial_preset->setup_message != nullptr)) {
         start_word_game_starter();
     }
 }
@@ -317,6 +335,60 @@ void ChatScreen::build_content(lv_obj_t* content) {
                                0);
     lv_obj_set_style_text_color(confirm_hint, colors.text_disabled, 0);
     lv_obj_align(confirm_hint, LV_ALIGN_BOTTOM_MID, 0, -8);
+
+    adventure_confirm_overlay_ = lv_obj_create(panel);
+    lv_obj_remove_style_all(adventure_confirm_overlay_);
+    lv_obj_set_size(adventure_confirm_overlay_, LV_PCT(100), LV_PCT(100));
+    lv_obj_align(adventure_confirm_overlay_, LV_ALIGN_TOP_LEFT, 0, 0);
+    lv_obj_set_style_bg_color(adventure_confirm_overlay_, lv_color_black(), 0);
+    lv_obj_set_style_bg_opa(adventure_confirm_overlay_, LV_OPA_50, 0);
+    lv_obj_clear_flag(adventure_confirm_overlay_, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(adventure_confirm_overlay_, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_flag(adventure_confirm_overlay_, LV_OBJ_FLAG_HIDDEN);
+
+    auto* adventure_panel = lv_obj_create(adventure_confirm_overlay_);
+    lv_obj_remove_style_all(adventure_panel);
+    lv_obj_set_size(adventure_panel, 260, 66);
+    lv_obj_center(adventure_panel);
+    lv_obj_set_style_radius(adventure_panel, 6, 0);
+    lv_obj_set_style_bg_color(adventure_panel, colors.surface, 0);
+    lv_obj_set_style_bg_opa(adventure_panel, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(adventure_panel, 1, 0);
+    lv_obj_set_style_border_color(adventure_panel, colors.border, 0);
+    lv_obj_clear_flag(adventure_panel, LV_OBJ_FLAG_SCROLLABLE);
+
+    auto* adventure_title = lv_label_create(adventure_panel);
+    lv_label_set_text(adventure_title, "Illustrated Adventure");
+    lv_obj_set_width(adventure_title, LV_PCT(100));
+    lv_obj_set_style_text_align(adventure_title, LV_TEXT_ALIGN_CENTER, 0);
+    auto* adventure_title_font = assets().load_standard_font(10, app::StandardFontWeight::Bold);
+    lv_obj_set_style_text_font(adventure_title,
+                               adventure_title_font ? adventure_title_font : &lv_font_montserrat_10,
+                               0);
+    lv_obj_set_style_text_color(adventure_title, colors.text, 0);
+    lv_obj_align(adventure_title, LV_ALIGN_TOP_MID, 0, 7);
+
+    adventure_confirm_hint_ = lv_label_create(adventure_panel);
+    lv_label_set_text(adventure_confirm_hint_, "1 paid image per turn");
+    lv_obj_set_width(adventure_confirm_hint_, LV_PCT(100));
+    lv_label_set_long_mode(adventure_confirm_hint_, LV_LABEL_LONG_WRAP);
+    lv_obj_set_style_text_align(adventure_confirm_hint_, LV_TEXT_ALIGN_CENTER, 0);
+    auto* adventure_hint_font = assets().load_standard_font(8, app::StandardFontWeight::Regular);
+    lv_obj_set_style_text_font(adventure_confirm_hint_,
+                               adventure_hint_font ? adventure_hint_font : &lv_font_montserrat_10,
+                               0);
+    lv_obj_set_style_text_color(adventure_confirm_hint_, colors.text_disabled, 0);
+    lv_obj_align(adventure_confirm_hint_, LV_ALIGN_CENTER, 0, 2);
+
+    auto* adventure_footer = lv_label_create(adventure_panel);
+    lv_label_set_text(adventure_footer, "Enter = continue   Esc = cancel");
+    lv_obj_set_width(adventure_footer, LV_PCT(100));
+    lv_obj_set_style_text_align(adventure_footer, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_style_text_font(adventure_footer,
+                               adventure_hint_font ? adventure_hint_font : &lv_font_montserrat_10,
+                               0);
+    lv_obj_set_style_text_color(adventure_footer, colors.text_disabled, 0);
+    lv_obj_align(adventure_footer, LV_ALIGN_BOTTOM_MID, 0, -5);
 }
 
 void ChatScreen::load_chat_context() {
@@ -342,6 +414,8 @@ void ChatScreen::load_chat_context() {
     has_gemini_key_ = !settings_.gemini_api_key.empty();
     voice_enabled_ = settings_.voice_mode_enabled;
     muted_->store(!voice_enabled_);
+    refresh_adventure_image_config();
+    adventure_confirmed_ = false;
 
     const auto chat_root = platform::chat::root_from_settings_path(paths_.settings_file());
     std::string store_error;
@@ -503,6 +577,7 @@ void ChatScreen::switch_to_mode(bool game_mode, bool auto_start_new_game) {
     cancel_speaking();
     close_history();
     hide_clear_confirm();
+    hide_adventure_confirm();
     input_buffer_.clear();
     status_text_.clear();
     pending_message_.clear();
@@ -517,6 +592,10 @@ void ChatScreen::switch_to_mode(bool game_mode, bool auto_start_new_game) {
     load_chat_context();
     const bool should_auto_start = auto_start_new_game && auto_start_word_game_;
     auto_start_word_game_ = false;
+    if (const auto* preset = active_word_game_preset();
+        preset && preset->setup_message != nullptr) {
+        ensure_adventure_setup_message();
+    }
     view_model().set_header_status(active_word_game_preset() ? "GAME BOT" : "CHAT");
     focus_control_ = FocusControl::Input;
     refresh_header();
@@ -553,6 +632,127 @@ std::string ChatScreen::current_system_prompt() const {
     return personality_prompt_;
 }
 
+void ChatScreen::refresh_adventure_image_config() {
+    const auto config = app::adventure_image_config(settings_);
+    image_provider_name_ = config.provider_name;
+    image_model_ = config.model;
+    image_cost_note_ = app::adventure_image_cost_note(config.provider);
+}
+
+void ChatScreen::ensure_adventure_setup_message() {
+    const auto* preset = active_word_game_preset();
+    if (!preset || preset->setup_message == nullptr || !messages_.empty() || session_id_.empty()) {
+        return;
+    }
+    platform::chat::Message setup;
+    setup.role = "assistant";
+    setup.content = preset->setup_message;
+    setup.created_at = platform::chat::make_message_timestamp();
+    messages_.push_back(setup);
+
+    const auto chat_root = platform::chat::root_from_settings_path(paths_.settings_file());
+    std::string store_error;
+    auto session = platform::chat::load_session(chat_root, session_id_, store_error);
+    if (!session) {
+        platform::chat::Session fresh;
+        fresh.id = session_id_;
+        fresh.title = preset->name;
+        fresh.preset_id = preset->id;
+        fresh.created_at = setup.created_at;
+        fresh.updated_at = setup.created_at;
+        session = std::move(fresh);
+    }
+    session->messages = messages_;
+    session->updated_at = setup.created_at;
+    (void) platform::chat::save_session(
+        chat_root,
+        *session,
+        store_error,
+        platform::chat::history_limit_bytes(settings_.chat_history_limit_mb));
+}
+
+void ChatScreen::show_adventure_confirm() {
+    if (!adventure_confirm_overlay_) {
+        return;
+    }
+    if (adventure_confirm_hint_) {
+        const std::string hint = std::string("1 paid image per turn via ") +
+                                 image_provider_name_ + " " + image_model_ +
+                                 ". Provider charges may apply.";
+        lv_label_set_text(adventure_confirm_hint_, hint.c_str());
+    }
+    hide_clear_confirm();
+    adventure_confirm_open_ = true;
+    lv_obj_move_foreground(adventure_confirm_overlay_);
+    lv_obj_remove_flag(adventure_confirm_overlay_, LV_OBJ_FLAG_HIDDEN);
+}
+
+void ChatScreen::hide_adventure_confirm() {
+    adventure_confirm_open_ = false;
+    if (adventure_confirm_overlay_ && lv_obj_is_valid(adventure_confirm_overlay_)) {
+        lv_obj_add_flag(adventure_confirm_overlay_, LV_OBJ_FLAG_HIDDEN);
+    }
+}
+
+void ChatScreen::start_adventure_image(const std::string& prompt, int message_index) {
+    const auto* preset = active_word_game_preset();
+    if (!preset || !preset->image_per_turn || session_id_.empty()) {
+        return;
+    }
+    auto state = std::make_shared<ImageState>();
+    const auto session_id = session_id_;
+    state->session_id = session_id;
+    image_state_ = state;
+
+    const app::Settings settings_copy = settings_;
+    const app::Paths paths_copy(paths_.root());
+    const auto chat_root = platform::chat::root_from_settings_path(paths_copy.settings_file());
+    const auto preset_id = std::string(preset->id);
+    const auto preset_label = std::string(preset->name);
+    std::thread([state,
+                 settings_copy,
+                 paths_copy,
+                 chat_root,
+                 session_id,
+                 preset_id,
+                 preset_label,
+                 prompt,
+                 message_index]() {
+        auto result = app::generate_adventure_image(settings_copy,
+                                                    paths_copy,
+                                                    prompt,
+                                                    session_id,
+                                                    preset_id,
+                                                    preset_label);
+        std::string store_error;
+        auto session = platform::chat::load_session(chat_root, session_id, store_error);
+        if (session && message_index >= 0 &&
+            static_cast<std::size_t>(message_index) < session->messages.size()) {
+            auto& message = session->messages[static_cast<std::size_t>(message_index)];
+            if (result.ok) {
+                message.image_file = result.filename;
+                message.image_error.clear();
+            }
+            else {
+                message.image_error = result.message.empty()
+                                          ? std::string("Image generation failed.")
+                                          : result.message;
+            }
+            session->updated_at = platform::chat::make_message_timestamp();
+            (void) platform::chat::save_session(
+                chat_root,
+                *session,
+                store_error,
+                platform::chat::history_limit_bytes(settings_copy.chat_history_limit_mb));
+        }
+        std::lock_guard<std::mutex> lock(state->mutex);
+        state->done = true;
+        state->ok = result.ok;
+        state->message = result.message;
+        state->session_id = session_id;
+    }).detach();
+}
+
 void ChatScreen::refresh_header() {
     if (!header_label_) {
         return;
@@ -566,6 +766,9 @@ void ChatScreen::refresh_header() {
     }
     else if (busy_) {
         text = "Thinking...";
+    }
+    else if (image_state_) {
+        text = "Generating image...";
     }
     else if (speaking_ && !muted_->load()) {
         text = "Speaking...";
@@ -617,6 +820,19 @@ void ChatScreen::refresh_messages() {
                            ? messages_.size() - kDisplayMessageLimit
                            : 0;
     auto* body_font = assets().load_standard_font(10, app::StandardFontWeight::Regular);
+    auto* error_font = assets().load_standard_font(8, app::StandardFontWeight::Regular);
+    message_image_buffers_.clear();
+    message_image_buffers_.reserve(messages_.size());
+    std::size_t image_count = 0;
+    for (std::size_t index = start; index < messages_.size(); ++index) {
+        const auto& message = messages_[index];
+        if (message.role == "assistant" &&
+            (!message.image_file.empty() || !message.image_error.empty())) {
+            ++image_count;
+        }
+    }
+    std::size_t images_to_skip =
+        image_count > kMaxRenderedChatImages ? image_count - kMaxRenderedChatImages : 0;
     for (std::size_t index = start; index < messages_.size(); ++index) {
         const auto& message = messages_[index];
         const bool assistant = message.role == "assistant";
@@ -639,6 +855,65 @@ void ChatScreen::refresh_messages() {
         lv_obj_set_style_text_color(label, lv_color_hex(0xf0f0f0), 0);
         const std::string text = std::string(assistant ? "Bot: " : "You: ") + message.content;
         lv_label_set_text(label, text.c_str());
+
+        if (assistant && (!message.image_file.empty() || !message.image_error.empty())) {
+            if (images_to_skip > 0) {
+                --images_to_skip;
+                continue;
+            }
+            if (!message.image_file.empty()) {
+                const auto image_path = paths_.adventures_dir() / message.image_file;
+                std::error_code exists_error;
+                if (std::filesystem::is_regular_file(image_path, exists_error) && !exists_error) {
+                    message_image_buffers_.emplace_back();
+                    std::string image_error;
+                    if (app::render_letterboxed_preview(image_path,
+                                                        kChatImageWidth,
+                                                        kChatImageHeight,
+                                                        message_image_buffers_.back(),
+                                                        image_error)) {
+                        auto* image_card = lv_obj_create(messages_panel_);
+                        lv_obj_remove_style_all(image_card);
+                        lv_obj_set_size(image_card, LV_PCT(100), LV_SIZE_CONTENT);
+                        lv_obj_clear_flag(image_card, LV_OBJ_FLAG_SCROLLABLE);
+                        lv_obj_set_style_radius(image_card, 5, 0);
+                        lv_obj_set_style_bg_color(image_card, lv_color_black(), 0);
+                        lv_obj_set_style_bg_opa(image_card, LV_OPA_COVER, 0);
+                        lv_obj_set_style_pad_all(image_card, 2, 0);
+                        auto* canvas = lv_canvas_create(image_card);
+                        lv_obj_set_size(canvas, kChatImageWidth, kChatImageHeight);
+                        lv_canvas_set_buffer(canvas,
+                                             message_image_buffers_.back().data(),
+                                             kChatImageWidth,
+                                             kChatImageHeight,
+                                             LV_COLOR_FORMAT_ARGB8888);
+                        lv_obj_center(canvas);
+                    }
+                    else {
+                        message_image_buffers_.pop_back();
+                        auto* error_label = lv_label_create(messages_panel_);
+                        lv_obj_set_width(error_label, LV_PCT(100));
+                        lv_label_set_long_mode(error_label, LV_LABEL_LONG_DOT);
+                        lv_obj_set_style_text_font(error_label,
+                                                   error_font ? error_font : &lv_font_montserrat_10,
+                                                   0);
+                        lv_obj_set_style_text_color(error_label, colors.text_disabled, 0);
+                        lv_label_set_text(error_label, "Illustration unavailable");
+                    }
+                }
+            }
+            if (!message.image_error.empty()) {
+                auto* error_label = lv_label_create(messages_panel_);
+                lv_obj_set_width(error_label, LV_PCT(100));
+                lv_label_set_long_mode(error_label, LV_LABEL_LONG_WRAP);
+                lv_obj_set_style_text_font(error_label,
+                                           error_font ? error_font : &lv_font_montserrat_10,
+                                           0);
+                lv_obj_set_style_text_color(error_label, lv_color_hex(0xff9a9a), 0);
+                const std::string error_text = "Image failed: " + message.image_error;
+                lv_label_set_text(error_label, error_text.c_str());
+            }
+        }
     }
     lv_obj_update_layout(messages_panel_);
     lv_obj_scroll_to_y(messages_panel_, LV_COORD_MAX, LV_ANIM_OFF);
@@ -707,7 +982,7 @@ void ChatScreen::refresh_buttons() {
 }
 
 bool ChatScreen::conversation_actions_locked() const {
-    return busy_ || recording_ || transcribing_;
+    return busy_ || recording_ || transcribing_ || image_state_ != nullptr;
 }
 
 bool ChatScreen::voice_ready() const {
@@ -802,6 +1077,20 @@ bool ChatScreen::handle_key(uint32_t key, bool long_pressed) {
         }
         if (key == LV_KEY_ENTER || key == '\r' || key == '\n' || key == ' ') {
             load_selected_history();
+            return true;
+        }
+        return true;
+    }
+
+    if (adventure_confirm_open_) {
+        if (key == LV_KEY_ESC || key == 'n' || key == 'N') {
+            hide_adventure_confirm();
+            return true;
+        }
+        if (key == LV_KEY_ENTER || key == '\r' || key == '\n' || key == 'y' || key == 'Y') {
+            hide_adventure_confirm();
+            adventure_confirmed_ = true;
+            begin_send();
             return true;
         }
         return true;
@@ -938,7 +1227,7 @@ bool ChatScreen::handle_key(uint32_t key, bool long_pressed) {
         return true;
     }
 
-    if (busy_ || transcribing_) {
+    if (busy_ || transcribing_ || image_state_) {
         return true;
     }
 
@@ -1357,6 +1646,8 @@ void ChatScreen::new_chat() {
     cancel_speaking();
     close_history();
     hide_clear_confirm();
+    hide_adventure_confirm();
+    adventure_confirmed_ = false;
     std::string error;
     if (!create_new_session(error)) {
         set_status(error.empty() ? "Could not start a new chat" : "New chat failed: " + error);
@@ -1382,6 +1673,8 @@ void ChatScreen::clear_chat() {
     cancel_speaking();
     close_history();
     hide_clear_confirm();
+    hide_adventure_confirm();
+    adventure_confirmed_ = false;
     const auto chat_root = platform::chat::root_from_settings_path(paths_.settings_file());
     if (!session_id_.empty()) {
         std::error_code exists_error;
@@ -1578,6 +1871,11 @@ void ChatScreen::load_selected_history() {
     }
     input_buffer_.clear();
     status_text_.clear();
+    adventure_confirmed_ = false;
+    if (const auto* preset = active_word_game_preset();
+        preset && preset->setup_message != nullptr) {
+        ensure_adventure_setup_message();
+    }
     save_selected_session_state(session_id_);
     view_model().set_header_status(active_word_game_preset() ? "GAME BOT" : "CHAT");
     close_history();
@@ -1593,6 +1891,7 @@ void ChatScreen::show_clear_confirm() {
     if (conversation_actions_locked() || !clear_confirm_overlay_) {
         return;
     }
+    hide_adventure_confirm();
     clear_confirm_open_ = true;
     lv_obj_move_foreground(clear_confirm_overlay_);
     lv_obj_remove_flag(clear_confirm_overlay_, LV_OBJ_FLAG_HIDDEN);
@@ -1606,11 +1905,19 @@ void ChatScreen::hide_clear_confirm() {
 }
 
 void ChatScreen::start_word_game_starter() {
-    if (active_word_game_id_.empty() || busy_ || transcribing_) {
+    if (active_word_game_id_.empty() || busy_ || transcribing_ || image_state_) {
         return;
     }
     const auto* preset = active_word_game_preset();
     if (!preset) {
+        return;
+    }
+    if (preset->setup_message != nullptr) {
+        ensure_adventure_setup_message();
+        refresh_header();
+        refresh_messages();
+        refresh_input();
+        refresh_buttons();
         return;
     }
     input_buffer_ = preset->starter_prompt;
@@ -1628,8 +1935,21 @@ void ChatScreen::begin_send() {
         set_status("Set " + provider_name_ + " API key in Settings");
         return;
     }
-    if (busy_) {
+    if (busy_ || image_state_) {
         return;
+    }
+    const auto* active_preset = active_word_game_preset();
+    if (active_preset && active_preset->image_per_turn) {
+        refresh_adventure_image_config();
+        std::string reason;
+        if (!app::adventure_image_available(settings_, reason)) {
+            set_status(reason);
+            return;
+        }
+        if (!adventure_confirmed_) {
+            show_adventure_confirm();
+            return;
+        }
     }
     cancel_speaking();
 
@@ -1734,13 +2054,26 @@ void ChatScreen::finish_send(const app::ChatCompletionResult& result) {
     if (!active_word_game_id_.empty()) {
         session->preset_id = active_word_game_id_;
     }
+    const auto* finish_preset = active_word_game_preset();
+    const bool generates_image = finish_preset && finish_preset->image_per_turn;
+    std::string visible_reply = result.reply;
+    std::string scene_image_prompt;
+    if (generates_image) {
+        auto parts = app::split_illustrated_reply(result.reply);
+        visible_reply = std::move(parts.visible_text);
+        scene_image_prompt = std::move(parts.image_prompt);
+    }
     const auto now = platform::chat::make_message_timestamp();
     session->messages.push_back(platform::chat::Message{"user", pending_message_, now});
-    session->messages.push_back(platform::chat::Message{"assistant", result.reply, now});
+    const int assistant_message_index = static_cast<int>(session->messages.size());
+    platform::chat::Message assistant_message;
+    assistant_message.role = "assistant";
+    assistant_message.content = visible_reply;
+    assistant_message.created_at = now;
+    session->messages.push_back(std::move(assistant_message));
     if (session->title.empty() || session->title == "New Chat") {
-        const auto* preset = active_word_game_preset();
-        session->title = preset ? std::string(preset->name)
-                                : platform::chat::make_session_title(pending_message_);
+        session->title = finish_preset ? std::string(finish_preset->name)
+                                       : platform::chat::make_session_title(pending_message_);
     }
     if (session->created_at.empty()) {
         session->created_at = now;
@@ -1765,12 +2098,15 @@ void ChatScreen::finish_send(const app::ChatCompletionResult& result) {
     messages_ = session->messages;
     busy_ = false;
     status_text_ = saved ? std::string() : std::string("Reply shown, but save failed");
+    if (saved && generates_image) {
+        start_adventure_image(scene_image_prompt, assistant_message_index);
+    }
     refresh_header();
     refresh_messages();
     refresh_input();
     refresh_buttons();
     if (saved) {
-        start_speaking(result.reply);
+        start_speaking(visible_reply);
     }
 }
 
@@ -1837,6 +2173,50 @@ void ChatScreen::worker_timer_cb(lv_timer_t* timer) {
                 screen->status_text_ = synthesis.message.empty()
                                            ? std::string("Voice playback failed.")
                                            : synthesis.message;
+            }
+            screen->refresh_header();
+            screen->refresh_buttons();
+        }
+    }
+
+    if (screen->image_state_) {
+        bool done = false;
+        bool ok = false;
+        std::string message;
+        std::string session_id;
+        {
+            std::lock_guard<std::mutex> lock(screen->image_state_->mutex);
+            done = screen->image_state_->done;
+            if (done) {
+                ok = screen->image_state_->ok;
+                message = screen->image_state_->message;
+                session_id = screen->image_state_->session_id;
+            }
+        }
+        if (done) {
+            screen->image_state_.reset();
+            if (!screen->session_id_.empty() && screen->session_id_ == session_id) {
+                const auto chat_root = platform::chat::root_from_settings_path(
+                    screen->paths_.settings_file());
+                std::string store_error;
+                auto session = platform::chat::load_session(chat_root, session_id, store_error);
+                if (session) {
+                    screen->messages_ = session->messages;
+                }
+                if (!ok) {
+                    screen->status_text_ = message.empty()
+                                               ? std::string("Image failed.")
+                                               : "Image failed: " + message;
+                }
+                else {
+                    screen->status_text_.clear();
+                }
+                screen->refresh_messages();
+                screen->refresh_input();
+            }
+            else if (!ok) {
+                screen->status_text_ = message.empty() ? std::string("Image failed.")
+                                                       : "Image failed: " + message;
             }
             screen->refresh_header();
             screen->refresh_buttons();

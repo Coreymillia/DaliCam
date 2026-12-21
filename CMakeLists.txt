@@ -415,6 +415,7 @@ file(GLOB_RECURSE PLATFORM_SOURCES CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/src/platform/*.cpp"
 )
 list(APPEND PLATFORM_SOURCES
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/app/adventure_image.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/app/chat_client.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/app/voice_client.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/app/image_filters.cpp"
@@ -568,6 +569,7 @@ file(GLOB_RECURSE APP_SOURCES CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/src/app/*.cpp"
 )
 list(REMOVE_ITEM APP_SOURCES
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/app/adventure_image.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/app/chat_client.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/app/voice_client.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/app/gemini_client.cpp"

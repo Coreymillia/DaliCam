@@ -41,6 +41,7 @@ private:
     struct WorkerState;
     struct TranscribeState;
     struct SpeakState;
+    struct ImageState;
     enum class FocusControl {
         Input,
         Image,
@@ -61,6 +62,11 @@ private:
     void begin_send();
     void finish_send(const app::ChatCompletionResult& result);
     void start_word_game_starter();
+    void ensure_adventure_setup_message();
+    void refresh_adventure_image_config();
+    void show_adventure_confirm();
+    void hide_adventure_confirm();
+    void start_adventure_image(const std::string& prompt,int message_index);
     const app::WordGamePreset* active_word_game_preset() const;
     std::string current_system_prompt() const;
     void begin_recording();
@@ -109,6 +115,9 @@ private:
     std::string personality_prompt_;
     std::string provider_name_;
     std::string chat_model_;
+    std::string image_provider_name_;
+    std::string image_model_;
+    std::string image_cost_note_;
     std::vector<platform::chat::Message> messages_;
     bool has_api_key_{false};
     bool has_gemini_key_{false};
@@ -117,6 +126,7 @@ private:
     bool recording_{false};
     bool transcribing_{false};
     bool speaking_{false};
+    bool adventure_confirmed_{false};
     std::shared_ptr<std::atomic_bool> muted_{std::make_shared<std::atomic_bool>(false)};
     FocusControl focus_control_{FocusControl::Input};
     std::string pending_message_;
@@ -136,6 +146,8 @@ private:
     lv_obj_t* history_title_label_{nullptr};
     lv_obj_t* history_list_{nullptr};
     lv_obj_t* clear_confirm_overlay_{nullptr};
+    lv_obj_t* adventure_confirm_overlay_{nullptr};
+    lv_obj_t* adventure_confirm_hint_{nullptr};
     lv_obj_t* input_textarea_{nullptr};
     lv_obj_t* send_button_{nullptr};
     lv_obj_t* send_label_{nullptr};
@@ -144,10 +156,13 @@ private:
     std::size_t history_selected_index_{0};
     bool history_open_{false};
     bool clear_confirm_open_{false};
+    bool adventure_confirm_open_{false};
     lv_timer_t* worker_timer_{nullptr};
     std::shared_ptr<WorkerState> worker_state_;
     std::shared_ptr<TranscribeState> transcribe_state_;
     std::shared_ptr<SpeakState> speak_state_;
+    std::shared_ptr<ImageState> image_state_;
+    std::vector<std::vector<uint8_t>> message_image_buffers_;
 };
 
 } // namespace screen

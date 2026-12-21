@@ -7,6 +7,7 @@
 #include "webui_server.h"
 
 #include "camera_capture.h"
+#include "../app/adventure_image.h"
 #include "../app/chat_client.h"
 #include "../app/gemini_client.h"
 #include "../app/gemini_video_client.h"
@@ -14,6 +15,7 @@
 #include "../app/meta_client.h"
 #include "../app/meta_video_client.h"
 #include "../app/openai_client.h"
+#include "../app/paths.h"
 #include "../app/prompt_presets.h"
 #include "../app/settings.h"
 #include "../app/word_games.h"
@@ -1124,6 +1126,7 @@ ImageViewerServer::ImageViewerServer(std::filesystem::path camera_dir,
                                      uint16_t port)
     : camera_dir_(std::move(camera_dir)),
       generated_dir_(std::move(generated_dir)),
+      adventures_dir_(generated_dir_.parent_path() / "adventures"),
       uploads_dir_(std::move(uploads_dir)),
       settings_path_(std::move(settings_path)),
       state_path_(std::move(state_path)),
@@ -2628,6 +2631,13 @@ bool ImageViewerServer::handle_client(int client_fd) {
                              json_error_body("Set the " + std::string(app::chat_provider_label(provider)) +
                                              " API key in DaliCam settings first."));
         }
+        if (preset->image_per_turn) {
+            std::string image_reason;
+            if (!app::adventure_image_available(settings, image_reason)) {
+                return send_text(client_fd, 400, "Bad Request", "application/json",
+                                 json_error_body(image_reason));
+            }
+        }
 
         settings.word_game_preset = preset->id;
         std::string save_error;
@@ -2648,6 +2658,13 @@ bool ImageViewerServer::handle_client(int client_fd) {
         session.preset_id = preset->id;
         session.created_at = platform::chat::make_message_timestamp();
         session.updated_at = session.created_at;
+        if (preset->setup_message != nullptr) {
+            platform::chat::Message setup;
+            setup.role = "assistant";
+            setup.content = preset->setup_message;
+            setup.created_at = platform::chat::make_message_timestamp();
+            session.messages.push_back(setup);
+        }
         if (!platform::chat::save_session(
                 chat_dir_,
                 session,
@@ -2672,6 +2689,7 @@ bool ImageViewerServer::handle_client(int client_fd) {
         body << "{\"ok\":true,\"presetId\":\"" << json_escape(preset->id) << "\""
              << ",\"presetName\":\"" << json_escape(preset->name) << "\""
              << ",\"sessionId\":\"" << json_escape(session.id) << "\""
+             << ",\"setup\":" << (preset->setup_message != nullptr ? "true" : "false")
              << ",\"starter\":\"" << json_escape(preset->starter_prompt) << "\"}";
         return send_text(client_fd, 200, "OK", "application/json", body.str());
     }
@@ -2770,6 +2788,13 @@ bool ImageViewerServer::handle_client(int client_fd) {
                              json_error_body("Set the " + std::string(app::chat_provider_label(provider)) +
                                              " API key in DaliCam settings first."));
         }
+        if (preset->image_per_turn) {
+            std::string image_reason;
+            if (!app::adventure_image_available(settings, image_reason)) {
+                return send_text(client_fd, 400, "Bad Request", "application/json",
+                                 json_error_body(image_reason));
+            }
+        }
         std::string store_error;
         if (!platform::chat::ensure_directories(chat_dir_, store_error)) {
             return send_text(client_fd, 500, "Internal Server Error", "application/json",
@@ -2790,6 +2815,13 @@ bool ImageViewerServer::handle_client(int client_fd) {
             fresh.preset_id = preset->id;
             fresh.created_at = platform::chat::make_message_timestamp();
             fresh.updated_at = fresh.created_at;
+            if (preset->setup_message != nullptr) {
+                platform::chat::Message setup;
+                setup.role = "assistant";
+                setup.content = preset->setup_message;
+                setup.created_at = fresh.created_at;
+                fresh.messages.push_back(setup);
+            }
             session = std::move(fresh);
         }
         std::vector<app::ChatTurn> history;
@@ -2820,8 +2852,40 @@ bool ImageViewerServer::handle_client(int client_fd) {
                                                  : completion.message));
         }
         const auto now = platform::chat::make_message_timestamp();
-        session->messages.push_back(platform::chat::Message{"user", message_text, now});
-        session->messages.push_back(platform::chat::Message{"assistant", completion.reply, now});
+        std::string visible_reply = completion.reply;
+        std::string image_file;
+        std::string image_error;
+        if (preset->image_per_turn) {
+            auto parts = app::split_illustrated_reply(completion.reply);
+            visible_reply = std::move(parts.visible_text);
+            const app::Paths paths(settings_path_.parent_path());
+            const auto image_result = app::generate_adventure_image(settings,
+                                                                    paths,
+                                                                    parts.image_prompt,
+                                                                    session->id,
+                                                                    preset->id,
+                                                                    preset->name);
+            if (image_result.ok) {
+                image_file = image_result.filename;
+            }
+            else {
+                image_error = image_result.message.empty()
+                                  ? std::string("Image generation failed.")
+                                  : image_result.message;
+            }
+        }
+        platform::chat::Message user_message;
+        user_message.role = "user";
+        user_message.content = message_text;
+        user_message.created_at = now;
+        session->messages.push_back(std::move(user_message));
+        platform::chat::Message assistant_message;
+        assistant_message.role = "assistant";
+        assistant_message.content = visible_reply;
+        assistant_message.created_at = now;
+        assistant_message.image_file = image_file;
+        assistant_message.image_error = image_error;
+        session->messages.push_back(std::move(assistant_message));
         if (session->title.empty() || session->title == "New Chat") {
             session->title = preset->name;
         }
@@ -3603,6 +3667,27 @@ bool ImageViewerServer::handle_client(int client_fd) {
                         "Your settings were written to disk." + cleanup_warning,
                         true));
         return send_text(client_fd, 200, "OK", "text/html; charset=utf-8", body);
+    }
+
+    if (request.method == "GET" && path == "/adventures") {
+        return send_text(client_fd, 200, "OK", "text/html; charset=utf-8",
+                         build_adventure_gallery_page());
+    }
+    if (request.method == "GET" && path.rfind("/adventures/raw/", 0) == 0) {
+        const auto requested = url_decode(path.substr(std::string("/adventures/raw/").size()));
+        if (requested.empty() || requested == "." || requested == ".." ||
+            std::filesystem::path(requested).filename().string() != requested) {
+            return send_text(client_fd, 400, "Bad Request", "text/html; charset=utf-8",
+                             make_error_page(400, "Bad Request", "Invalid adventure image name"));
+        }
+        const auto image_path = adventures_dir_ / requested;
+        std::error_code exists_error;
+        if (!std::filesystem::is_regular_file(image_path, exists_error) || exists_error) {
+            return send_text(client_fd, 404, "Not Found", "text/html; charset=utf-8",
+                             make_error_page(404, "Not Found", "Adventure image not found"));
+        }
+        std::string file_error;
+        return send_file(client_fd, image_path, content_type_for_path(image_path), file_error);
     }
 
     const auto route = parse_route(path);
@@ -4486,6 +4571,9 @@ std::string ImageViewerServer::build_game_bot_state_json() const {
                                    : (provider == app::ChatProvider::DeepSeek
                                           ? settings.deepseek_chat_model
                                           : settings.gemini_chat_model));
+    const auto image_config = app::adventure_image_config(settings);
+    std::string image_blocked_reason;
+    const bool image_allowed = app::adventure_image_available(settings, image_blocked_reason);
 
     auto state = platform::chat::load_state(chat_dir_, store_error);
     auto sessions = platform::chat::list_sessions(chat_dir_, store_error);
@@ -4540,6 +4628,14 @@ std::string ImageViewerServer::build_game_bot_state_json() const {
         << ",\"apiKeyConfigured\":" << (api_key.empty() ? "false" : "true")
         << ",\"presetId\":\"" << json_escape(preset->id) << "\""
         << ",\"presetName\":\"" << json_escape(preset->name) << "\""
+        << ",\"imagePerTurn\":" << (preset->image_per_turn ? "true" : "false")
+        << ",\"imageProvider\":\"" << json_escape(image_config.provider_name) << "\""
+        << ",\"imageProviderId\":\"" << json_escape(image_config.provider_id) << "\""
+        << ",\"imageModel\":\"" << json_escape(image_config.model) << "\""
+        << ",\"imageKeyConfigured\":" << (image_config.api_key.empty() ? "false" : "true")
+        << ",\"imageAllowed\":" << (preset->image_per_turn ? (image_allowed ? "true" : "false") : "true")
+        << ",\"imageBlockedReason\":\"" << json_escape(preset->image_per_turn ? image_blocked_reason : std::string()) << "\""
+        << ",\"imageCostNote\":\"" << json_escape(app::adventure_image_cost_note(image_config.provider)) << "\""
         << ",\"sessionId\":\"" << json_escape(state.selected_game_session_id) << "\""
         << ",\"sessionTitle\":\"" << json_escape(session ? session->title : preset->name) << "\""
         << ",\"messages\":[";
@@ -4550,10 +4646,126 @@ std::string ImageViewerServer::build_game_bot_state_json() const {
         }
         out << "{\"role\":\"" << json_escape(messages[index].role) << "\""
             << ",\"content\":\"" << json_escape(messages[index].content) << "\""
-            << ",\"createdAt\":\"" << json_escape(messages[index].created_at) << "\"}";
+            << ",\"createdAt\":\"" << json_escape(messages[index].created_at) << "\""
+            << ",\"imageFile\":\"" << json_escape(messages[index].image_file) << "\""
+            << ",\"imageUrl\":\""
+            << json_escape(messages[index].image_file.empty()
+                               ? std::string()
+                               : "/adventures/raw/" + url_encode(messages[index].image_file))
+            << "\""
+            << ",\"imageError\":\"" << json_escape(messages[index].image_error) << "\"}";
     }
     out << "]}";
     return out.str();
+}
+
+std::string ImageViewerServer::build_adventure_gallery_page() const {
+    struct AdventureEntry {
+        ImageInfo image;
+        platform::image_metadata::ImageMetadata metadata;
+    };
+    std::vector<AdventureEntry> entries;
+    std::error_code directory_error;
+    if (std::filesystem::exists(adventures_dir_, directory_error) && !directory_error) {
+        for (std::filesystem::directory_iterator it(adventures_dir_, directory_error);
+             !directory_error && it != std::filesystem::directory_iterator();
+             ++it) {
+            std::error_code entry_error;
+            if (!it->is_regular_file(entry_error) || entry_error) {
+                continue;
+            }
+            const auto extension = lowercase(it->path().extension().string());
+            if (extension != ".jpg" && extension != ".jpeg" && extension != ".png") {
+                continue;
+            }
+            AdventureEntry entry;
+            entry.image.path = it->path();
+            entry.image.filename = it->path().filename().string();
+            entry.image.size_bytes = std::filesystem::file_size(it->path(), entry_error);
+            if (entry_error) {
+                entry.image.size_bytes = 0;
+            }
+            entry.image.modified_at = std::filesystem::last_write_time(it->path(), entry_error);
+            if (entry_error) {
+                entry.image.modified_at = {};
+            }
+            entry.metadata = platform::image_metadata::load(it->path());
+            entries.push_back(std::move(entry));
+        }
+    }
+    std::sort(entries.begin(), entries.end(), [](const auto& a, const auto& b) {
+        return a.image.modified_at > b.image.modified_at;
+    });
+
+    std::ostringstream html;
+    html << R"HTML(<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Adventure Gallery - DaliCam</title>
+<style>
+:root{color-scheme:dark;}
+*{box-sizing:border-box;}
+body{margin:0;font-family:system-ui,-apple-system,BlinkMacSystemFont,Segoe UI,sans-serif;background:#101010;color:#eee;}
+header{padding:16px 20px;background:#181818;border-bottom:1px solid #333;display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;}
+header h1{margin:0;font-size:1.35rem;}
+a{color:#9fd3ff;text-decoration:none;}
+.actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center;}
+a.button{background:#2a2a2a;color:#fff;border-radius:8px;padding:9px 12px;display:inline-block;}
+main{padding:16px 20px;max-width:1100px;margin:0 auto;display:grid;gap:14px;}
+.card{background:#151515;border:1px solid #2f2f2f;border-radius:10px;padding:14px;}
+.small{color:#bbb;font-size:.92rem;}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:12px;}
+.entry{background:#101010;border:1px solid #2a2a2a;border-radius:10px;padding:10px;display:grid;gap:8px;}
+.entry img{display:block;width:100%;height:180px;object-fit:contain;background:#000;border-radius:8px;}
+.entry .meta{display:flex;flex-wrap:wrap;gap:8px;color:#bbb;font-size:.85rem;}
+.entry .prompt{color:#ddd;font-size:.88rem;line-height:1.35;white-space:pre-wrap;overflow-wrap:anywhere;}
+.empty{color:#999;text-align:center;padding:30px 10px;}
+</style></head><body>
+<header><div><h1>Adventure Gallery</h1><div class="small">Illustrated Adventure images generated by Game Bot</div></div>
+<div class="actions"><a class="button" href="/">Settings</a><a class="button" href="/games">Games</a>
+<a class="button" href="/chatbot">Chatbot</a><a class="button" href="/generated">Generated</a>
+<a class="button" href="/camera">Camera</a><a class="button" href="/uploads">Uploads</a></div></header>
+<main><div class="card"><div class="small">)HTML"
+         << entries.size() << " image" << (entries.size() == 1 ? "" : "s")
+         << " • Saved in <code>" << escape_html(adventures_dir_.string()) << "</code></div></div>";
+
+    if (entries.empty()) {
+        html << R"HTML(<div class="card"><div class="empty">No adventure images yet. Start an Illustrated Adventure Game Bot game and make a move to generate the first picture.</div></div>)HTML";
+    }
+    else {
+        html << "<div class=\"grid\">";
+        for (const auto& entry : entries) {
+            const auto raw_url = "/adventures/raw/" + url_encode(entry.image.filename);
+            const auto cache_buster = std::to_string(
+                std::chrono::duration_cast<std::chrono::milliseconds>(
+                    std::chrono::system_clock::now().time_since_epoch()).count());
+            html << "<article class=\"entry\">"
+                 << "<a href=\"" << raw_url << "\" target=\"_blank\" rel=\"noopener\">"
+                 << "<img src=\"" << raw_url << "?t=" << cache_buster << "\" alt=\"Adventure image\"></a>"
+                 << "<div class=\"meta\"><span>" << escape_html(entry.image.filename) << "</span>"
+                 << "<span>" << escape_html(format_bytes(entry.image.size_bytes)) << "</span></div>";
+            if (entry.metadata.present) {
+                html << "<div class=\"meta\">";
+                if (!entry.metadata.provider.empty()) {
+                    html << "<span>Provider: " << escape_html(entry.metadata.provider) << "</span>";
+                }
+                if (!entry.metadata.model.empty()) {
+                    html << "<span>Model: " << escape_html(entry.metadata.model) << "</span>";
+                }
+                if (!entry.metadata.preset_label.empty()) {
+                    html << "<span>Game: " << escape_html(entry.metadata.preset_label) << "</span>";
+                }
+                html << "</div>";
+                if (!entry.metadata.prompt.empty()) {
+                    html << "<div class=\"prompt\">" << escape_html(entry.metadata.prompt) << "</div>";
+                }
+            }
+            html << "<div class=\"actions\"><a class=\"button\" href=\"" << raw_url
+                 << "\" target=\"_blank\" rel=\"noopener\">Open raw</a></div></article>";
+        }
+        html << "</div>";
+    }
+    html << "</main></body></html>";
+    return html.str();
 }
 
 std::string ImageViewerServer::build_chatbot_page() const {
@@ -4597,6 +4809,8 @@ summary .small{font-weight:400;}
 .msg.assistant{align-self:flex-start;background:#1d2b22;border:1px solid #34533f;}
 .msg .who{font-size:.75rem;color:#bbb;margin-bottom:4px;font-weight:700;}
 .msg .bubble{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.45;}
+.msg .bubble-image{display:block;width:100%;max-width:520px;border-radius:8px;margin-top:8px;background:#000;}
+.msg .image-error{color:#ff9a9a;font-size:.85rem;margin-top:6px;}
 .empty{color:#999;text-align:center;padding:24px 8px;}
 </style></head><body>
 <header><div><h1>Chatbot</h1><div class="sub">Text chat with your selected provider, model, and chat persona.</div></div>
@@ -5429,6 +5643,7 @@ std::string ImageViewerServer::build_settings_page(
          << "<div class=\"actions\"><button type=\"submit\" name=\"settings_action\" value=\"save\">Save settings</button>"
          << "<a class=\"button\" href=\"/camera\">Open camera gallery</a>"
          << "<a class=\"button\" href=\"/generated\">Open generated gallery</a>"
+         << "<a class=\"button\" href=\"/adventures\">Open adventure gallery</a>"
          << "<a class=\"button\" href=\"/uploads\">Open uploads gallery</a>"
          << "<a class=\"button\" href=\"/video-gallery\">Open video gallery</a>"
          << "<a class=\"button\" href=\"/listings\">Open Online Listings</a>"
@@ -5493,6 +5708,7 @@ button:disabled{opacity:.55;cursor:not-allowed;}
 .message{padding:12px 14px;border-radius:10px;border:1px solid transparent;margin-bottom:4px;}
 .message.ok{background:#112414;border-color:#2f6d3a;}
 .message.error{background:#2a1414;border-color:#7a3333;}
+.message.warn{background:#2a2412;border-color:#7a6420;color:#ffe8b0;}
 details summary{cursor:pointer;font-weight:600;color:#ddd;}
 details[open] summary{margin-bottom:10px;}
 .settings-group{margin-top:12px;border:1px solid #2a2a2a;border-radius:8px;padding:10px;background:#101010;}
@@ -5511,6 +5727,7 @@ code{background:#222;padding:2px 6px;border-radius:4px;}
 <header><div><h1>Games</h1><div class="small">Detached Game Bot, Tetris vs CPU, and device game settings.</div></div>
 <div class="actions" style="margin-top:0"><a class="button" href="/">Home</a>
 <a class="button" href="/chatbot">Chatbot</a>
+<a class="button" href="/adventures">Adventure Gallery</a>
 <a class="button" href="/listings">Online Listings</a></div></header><main>
 )HTML";
     if (message) {
@@ -5528,7 +5745,9 @@ code{background:#222;padding:2px 6px;border-radius:4px;}
     }
     html << R"HTML(</select></div>
 <div id="wordGameDescription" class="small" style="margin-top:8px"></div>
+<div id="gameBotImageWarning" class="message warn" hidden style="margin-top:10px"></div>
 <div class="actions"><button id="wordGameStartBtn" type="button">Play new game</button>
+<a class="button" href="/adventures">Adventure Gallery</a>
 <span id="wordGameStatus" class="status"></span></div>
 <div class="divider"></div>
 <div class="section-title"><strong id="gameBotTitle">Game Bot</strong><span id="gameBotMeta" class="small"></span></div>
@@ -5615,6 +5834,7 @@ code{background:#222;padding:2px 6px;border-radius:4px;}
 const $ = id => document.getElementById(id);
 let gameBotState = null;
 let gameBotBusy = false;
+let adventureConfirmed = false;
 function esc(value) { return String(value == null ? '' : value).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
 function setStatus(id, message, isError) { const el = $(id); if (!el) return; el.textContent = message || ''; el.className = 'status' + (isError ? ' error' : ''); }
 async function apiJson(url, options) {
@@ -5629,14 +5849,22 @@ async function postForm(url, fields) {
   for (const [key, value] of Object.entries(fields)) body.set(key, value == null ? '' : String(value));
   return apiJson(url, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body });
 }
+function imageTurnWarningText() {
+  return 'Illustrated Adventure generates 1 image per gameplay turn using ' +
+    (gameBotState?.imageProvider || 'the selected provider') + ' ' +
+    (gameBotState?.imageModel || '') + ' (' + (gameBotState?.imageCostNote || 'approximate cost') +
+    '). Setup questions do not generate images. Approximate only — confirm current pricing with your provider.';
+}
 function refreshGameBotControls() {
   const hasKey = !!(gameBotState && gameBotState.apiKeyConfigured);
+  const imageReady = !gameBotState?.imagePerTurn || !!gameBotState?.imageAllowed;
+  const ready = hasKey && imageReady;
   const startBtn = $('wordGameStartBtn');
   const sendBtn = $('gameBotSendBtn');
   const input = $('gameBotInput');
   const presetSelect = $('wordGamePresetSelect');
-  if (startBtn) startBtn.disabled = gameBotBusy || !hasKey;
-  if (sendBtn) sendBtn.disabled = gameBotBusy || !hasKey;
+  if (startBtn) startBtn.disabled = gameBotBusy || !ready;
+  if (sendBtn) sendBtn.disabled = gameBotBusy || !ready;
   if (input) input.disabled = gameBotBusy;
   if (presetSelect) presetSelect.disabled = gameBotBusy;
 }
@@ -5651,12 +5879,23 @@ function renderGameBotMessages() {
   box.innerHTML = messages.map(message => {
     const role = message.role === 'assistant' ? 'assistant' : 'user';
     const who = role === 'assistant' ? 'Game Bot' : 'You';
-    return `<div class="msg ${role}"><div class="who">${who}</div><div class="bubble">${esc(message.content)}</div></div>`;
+    let content = `<div class="bubble">${esc(message.content)}</div>`;
+    if (message.imageUrl) {
+      content += `<img class="bubble-image" src="${esc(message.imageUrl)}" alt="Adventure illustration">`;
+    }
+    if (message.imageError) {
+      content += `<div class="image-error">Image failed: ${esc(message.imageError)}</div>`;
+    }
+    return `<div class="msg ${role}"><div class="who">${who}</div>${content}</div>`;
   }).join('');
   box.scrollTop = box.scrollHeight;
 }
 function applyGameBotState(next) {
+  const previousPreset = gameBotState?.presetId || '';
   gameBotState = next || gameBotState || { messages: [] };
+  if (previousPreset && previousPreset !== gameBotState.presetId) {
+    adventureConfirmed = false;
+  }
   if (gameBotState.presetId) {
     const presetSelect = $('wordGamePresetSelect');
     if (presetSelect) presetSelect.value = gameBotState.presetId;
@@ -5664,6 +5903,18 @@ function applyGameBotState(next) {
   const preset = gamePresets[gameBotState.presetId];
   const description = $('wordGameDescription');
   if (description) description.textContent = preset ? preset.tagline : '';
+  const warning = $('gameBotImageWarning');
+  if (warning) {
+    if (gameBotState.imagePerTurn) {
+      warning.hidden = false;
+      warning.textContent = gameBotState.imageAllowed
+        ? imageTurnWarningText()
+        : 'Illustrated Adventure is not ready: ' + (gameBotState.imageBlockedReason || 'check image generation settings.');
+    } else {
+      warning.hidden = true;
+      warning.textContent = '';
+    }
+  }
   const title = $('gameBotTitle');
   if (title) title.textContent = 'Game Bot' + (gameBotState.presetName ? ' • ' + gameBotState.presetName : '');
   const count = Array.isArray(gameBotState.messages) ? gameBotState.messages.length : 0;
@@ -5674,7 +5925,9 @@ function applyGameBotState(next) {
   const chatStatus = $('gameBotChatStatus');
   if (!gameBotState.apiKeyConfigured) {
     setStatus('gameBotChatStatus', 'Set the ' + (gameBotState.provider || 'AI') + ' API key in Chatbot settings before playing.', true);
-  } else if (chatStatus && (chatStatus.textContent || '').startsWith('Set the ')) {
+  } else if (gameBotState.imagePerTurn && !gameBotState.imageAllowed) {
+    setStatus('gameBotChatStatus', gameBotState.imageBlockedReason || 'Illustrated Adventure is not ready.', true);
+  } else if (chatStatus && ((chatStatus.textContent || '').startsWith('Set the ') || (chatStatus.textContent || '').includes('Allow text-only') || (chatStatus.textContent || '').includes('Illustrated Adventure is not ready'))) {
     setStatus('gameBotChatStatus', '');
   }
 }
@@ -5688,6 +5941,7 @@ async function loadGameBot() {
 async function selectWordGamePreset() {
   if (gameBotBusy) return;
   gameBotBusy = true;
+  adventureConfirmed = false;
   refreshGameBotControls();
   setStatus('wordGameStatus', 'Loading preset…');
   try {
@@ -5703,6 +5957,9 @@ async function selectWordGamePreset() {
 }
 async function startWordGame() {
   if (gameBotBusy) return;
+  if (gameBotState?.imagePerTurn) {
+    if (!window.confirm(imageTurnWarningText() + '\n\nStart a new Illustrated Adventure?')) return;
+  }
   gameBotBusy = true;
   refreshGameBotControls();
   setStatus('wordGameStatus', 'Starting new game…');
@@ -5710,9 +5967,14 @@ async function startWordGame() {
   let started = null;
   try {
     started = await postForm('/api/word-games/start', { preset_id: $('wordGamePresetSelect').value });
-    const state = await postForm('/api/word-games/send', { message: started.starter || '' });
-    applyGameBotState(state);
-    setStatus('wordGameStatus', 'Started ' + (started.presetName || 'new game') + '.');
+    if (started.starter) {
+      const state = await postForm('/api/word-games/send', { message: started.starter });
+      applyGameBotState(state);
+    } else {
+      applyGameBotState(await apiJson('/api/word-games/state', { cache: 'no-store' }));
+    }
+    adventureConfirmed = !!gameBotState?.imagePerTurn;
+    setStatus('wordGameStatus', 'Started ' + (started.presetName || 'new game') + (started.setup ? '. Answer the setup questions below.' : '.'));
   } catch (error) {
     let message = error instanceof Error ? error.message : 'Could not start game.';
     if (started) {
@@ -5732,11 +5994,15 @@ async function sendGameMessage() {
   const input = $('gameBotInput');
   const text = (input?.value || '').trim();
   if (!text) { setStatus('gameBotChatStatus', 'Type a move or reply first.', true); return; }
+  if (gameBotState?.imagePerTurn && !adventureConfirmed) {
+    if (!window.confirm(imageTurnWarningText() + '\n\nContinue and generate 1 image for this turn?')) return;
+    adventureConfirmed = true;
+  }
   gameBotBusy = true;
   refreshGameBotControls();
   const sendBtn = $('gameBotSendBtn');
   if (sendBtn) sendBtn.textContent = 'Sending…';
-  setStatus('gameBotChatStatus', 'Waiting for Game Bot reply…');
+  setStatus('gameBotChatStatus', 'Waiting for Game Bot reply' + (gameBotState?.imagePerTurn ? ' and image…' : '…'));
   try {
     const state = await postForm('/api/word-games/send', { message: text });
     applyGameBotState(state);
@@ -6918,6 +7184,7 @@ std::string ImageViewerServer::build_page(Source source,
          << "<a href=\"/\">Settings</a>"
          << "<a href=\"/camera\">Camera</a>"
          << "<a href=\"/generated\">Generated</a>"
+         << "<a href=\"/adventures\">Adventures</a>"
          << "<a href=\"/uploads\">Uploads</a>"
          << "<a href=\"/video-gallery\">Videos</a>"
          << "<a href=\"/videos\">Video Editor</a>"

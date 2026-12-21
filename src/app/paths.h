@@ -19,6 +19,7 @@ public:
     static constexpr std::string_view kCameraDirectory = "camera";
     static constexpr std::string_view kUploadsDirectory = "uploads";
     static constexpr std::string_view kGeneratedDirectory = "generated";
+    static constexpr std::string_view kAdventuresDirectory = "adventures";
     static constexpr std::string_view kTempDirectory = "temp";
     static constexpr std::string_view kLogsDirectory = "logs";
     static constexpr std::string_view kSettingsFilename = "settings.ini";
@@ -36,6 +37,7 @@ public:
     std::filesystem::path camera_dir() const;
     std::filesystem::path uploads_dir() const;
     std::filesystem::path generated_dir() const;
+    std::filesystem::path adventures_dir() const;
     std::filesystem::path temp_dir() const;
     std::filesystem::path logs_dir() const;
 
@@ -43,6 +45,8 @@ public:
                                             std::string_view extension = ".png") const;
     std::filesystem::path build_output_path(std::string_view prefix = "generated",
                                             std::string_view extension = ".png") const;
+    std::filesystem::path build_adventure_path(std::string_view prefix = "adventure",
+                                               std::string_view extension = ".jpg") const;
 
     bool ensure_directories(std::string& error) const;
 

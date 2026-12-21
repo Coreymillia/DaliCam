@@ -18,11 +18,19 @@ struct WordGamePreset {
     const char* tagline;
     const char* system_prompt;
     const char* starter_prompt;
+    bool image_per_turn{false};
+    const char* setup_message{nullptr};
+};
+
+struct IllustratedReplyParts {
+    std::string visible_text;
+    std::string image_prompt;
 };
 
 const std::vector<WordGamePreset>& word_game_presets();
 const WordGamePreset* find_word_game_preset(std::string_view id);
 const WordGamePreset& default_word_game_preset();
 std::string normalize_word_game_preset_id(std::string_view id);
+IllustratedReplyParts split_illustrated_reply(std::string_view reply);
 
 } // namespace app

@@ -118,6 +118,10 @@ std::filesystem::path Paths::generated_dir() const {
     return root_ / kGeneratedDirectory;
 }
 
+std::filesystem::path Paths::adventures_dir() const {
+    return root_ / kAdventuresDirectory;
+}
+
 std::filesystem::path Paths::temp_dir() const {
     return root_ / kTempDirectory;
 }
@@ -136,6 +140,11 @@ std::filesystem::path Paths::build_output_path(std::string_view prefix,
     return generated_dir() / make_file_name(prefix, extension);
 }
 
+std::filesystem::path Paths::build_adventure_path(std::string_view prefix,
+                                                  std::string_view extension) const {
+    return adventures_dir() / make_file_name(prefix, extension);
+}
+
 bool Paths::ensure_directories(std::string& error) const {
     error.clear();
 
@@ -145,6 +154,7 @@ bool Paths::ensure_directories(std::string& error) const {
         camera_dir(),
         uploads_dir(),
         generated_dir(),
+        adventures_dir(),
         temp_dir(),
         logs_dir(),
     };

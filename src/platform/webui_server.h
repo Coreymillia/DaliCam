@@ -159,6 +159,7 @@ private:
     std::string build_listings_page() const;
     std::string build_chat_state_json() const;
     std::string build_game_bot_state_json() const;
+    std::string build_adventure_gallery_page() const;
     std::string build_chatbot_page() const;
     std::string build_videos_state_json() const;
     std::string build_videos_page() const;
@@ -167,6 +168,7 @@ private:
 
     std::filesystem::path camera_dir_;
     std::filesystem::path generated_dir_;
+    std::filesystem::path adventures_dir_;
     std::filesystem::path uploads_dir_;
     std::filesystem::path settings_path_;
     std::filesystem::path state_path_;

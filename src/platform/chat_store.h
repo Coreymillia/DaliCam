@@ -26,6 +26,8 @@ struct Message {
     std::string role;
     std::string content;
     std::string created_at;
+    std::string image_file;
+    std::string image_error;
 };
 
 struct Session {
