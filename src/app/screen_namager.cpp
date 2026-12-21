@@ -137,6 +137,24 @@ void ScreenManager::request_gallery(bool ai_gallery) {
 void ScreenManager::flush_requested_page() {
     page_switch_scheduled_ = false;
 
+    const bool requested_chat_page =
+        requested_page_ == model::AppPage::Chat || requested_page_ == model::AppPage::WordGame;
+    const bool loaded_chat_page =
+        has_loaded_page_ &&
+        (loaded_page_ == model::AppPage::Chat || loaded_page_ == model::AppPage::WordGame);
+    if (requested_chat_page && loaded_chat_page && current_screen_) {
+        const bool game_mode = requested_page_ == model::AppPage::WordGame;
+        const bool mode_changed = loaded_page_ != requested_page_;
+        loaded_page_ = requested_page_;
+        pending_capture_ = false;
+        pending_gallery_ = false;
+        if (mode_changed) {
+            auto* chat_screen = static_cast<screen::ChatScreen*>(current_screen_.get());
+            chat_screen->switch_to_mode(game_mode, false);
+        }
+        return;
+    }
+
     if (has_loaded_page_ && requested_page_ == loaded_page_) {
         if (loaded_page_ == model::AppPage::Apple && current_screen_) {
             if (pending_gallery_) {

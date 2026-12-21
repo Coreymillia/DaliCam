@@ -35,6 +35,7 @@ public:
     ~ChatScreen() override;
 
     bool handle_key(uint32_t key, bool long_pressed) override;
+    void switch_to_mode(bool game_mode, bool auto_start_new_game = false);
 
 private:
     struct WorkerState;
@@ -43,6 +44,7 @@ private:
     enum class FocusControl {
         Input,
         Image,
+        ModeToggle,
         NewChat,
         ClearChat,
         History,
@@ -68,6 +70,7 @@ private:
     void toggle_voice_mode();
     void new_chat();
     void clear_chat();
+    void toggle_mode();
     void open_history();
     void close_history();
     void refresh_history_popup();
@@ -84,6 +87,7 @@ private:
     static bool is_printable_key(uint32_t key);
     static void worker_timer_cb(lv_timer_t* timer);
     static void back_button_cb(lv_event_t* event);
+    static void mode_button_cb(lv_event_t* event);
     static void new_chat_button_cb(lv_event_t* event);
     static void clear_chat_button_cb(lv_event_t* event);
     static void history_button_cb(lv_event_t* event);
@@ -119,6 +123,8 @@ private:
     std::string pending_session_id_;
     std::string pending_audio_path_;
     lv_obj_t* back_button_{nullptr};
+    lv_obj_t* mode_button_{nullptr};
+    lv_obj_t* mode_caption_label_{nullptr};
     lv_obj_t* new_chat_button_{nullptr};
     lv_obj_t* clear_chat_button_{nullptr};
     lv_obj_t* history_button_{nullptr};

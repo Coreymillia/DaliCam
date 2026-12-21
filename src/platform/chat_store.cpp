@@ -608,6 +608,9 @@ State load_state(const std::filesystem::path& root, std::string& error) {
         else if (key == "selected_session_id") {
             state.selected_session_id = value;
         }
+        else if (key == "selected_game_session_id") {
+            state.selected_game_session_id = value;
+        }
     }
     return state;
 }
@@ -624,6 +627,7 @@ bool save_state(const std::filesystem::path& root, const State& state, std::stri
     }
     output << "selected_personality_id=" << escape_value(state.selected_personality_id) << '\n';
     output << "selected_session_id=" << escape_value(state.selected_session_id) << '\n';
+    output << "selected_game_session_id=" << escape_value(state.selected_game_session_id) << '\n';
     if (!output) {
         error = "failed while writing chat state file";
         return false;

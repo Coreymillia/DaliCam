@@ -49,6 +49,7 @@ struct SessionSummary {
 struct State {
     std::string selected_personality_id;
     std::string selected_session_id;
+    std::string selected_game_session_id;
 };
 
 inline constexpr std::size_t kMaxSessions = 10;
