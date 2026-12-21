@@ -421,6 +421,7 @@ list(APPEND PLATFORM_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/src/app/gemini_video_client.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/app/listing_client.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/app/meta_video_client.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/app/text_clipboard.cpp"
 )
 
 add_library(${PROJECT_NAME}_platform 
@@ -576,6 +577,7 @@ list(REMOVE_ITEM APP_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/src/app/meta_client.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/app/meta_video_client.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/app/openai_client.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/app/text_clipboard.cpp"
 )
 
 file(GLOB_RECURSE LOGGER_SOURCES CONFIGURE_DEPENDS

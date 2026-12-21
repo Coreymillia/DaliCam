@@ -97,6 +97,8 @@ The prompt box is for **optional extra instructions**.
 - Press **Enter** to submit the current prompt.
 - When an image is selected, submitting opens a confirmation with three choices: **Y = edit image** (use the current image plus the prompt), **G = new image** (generate from the prompt and Image Style only, ignoring the selected image), or **N / Esc = cancel**. Prompt wording is never used to decide between editing and generating a new image.
 - Press **Fn+P** to start or stop voice dictation into the prompt box when Voice mode is on and a Gemini API key is configured. The transcript is appended to the prompt text; press **Enter** afterward to generate.
+- Press **Ctrl+V** to paste the in-app clipboard (for example, a prompt copied from the Chatbot with **Ctrl+C**) into the prompt box.
+- Press **Ctrl+X** to clear the prompt box between image generations.
 
 ### Camera FX filters
 
@@ -422,6 +424,7 @@ Voice selection supports all 30 Gemini TTS voices. Both the WebUI and the device
 | Word Game Bot | Sadachbia | Lively |
 | Occam's Razor | Iapetus | Clear |
 | Quanta | Sadaltager | Knowledgeable |
+| Prompt Smith | Rasalgethi | Informative |
 
 Custom chat personas fall back to `Kore` in Auto mode. Selecting a specific voice overrides the persona default until set back to Auto.
 
@@ -434,7 +437,8 @@ Chatbot features:
 - single Voice on/off toggle that persists global Voice mode, stops current speech/recording, and makes no Gemini voice calls while off; volume keys provide output silence without disabling voice
 - **Fn+P** microphone shortcut from the image prompt or Chat text input (start/stop recording; requires Voice mode and a Gemini API key)
 - device Chat keyboard support for Sym symbols, history scrolling with Up/Down, PageUp/PageDown, Home/End, and Tab focus navigation
-- 11 curated chat personas: Neutral, Friendly, Tutor, Detective, Philosopher, Zen, Mythic Oracle, Roast Bot, Word Game Bot, Occam's Razor, and Quanta (a deep quantum-physics persona)
+- 12 curated chat personas: Neutral, Friendly, Tutor, Detective, Philosopher, Zen, Mythic Oracle, Roast Bot, Word Game Bot, Occam's Razor, Quanta (a deep quantum-physics persona), and Prompt Smith (an image-prompt editor)
+- in-app clipboard: **Ctrl+C** on the Chat screen copies the last assistant reply; **Ctrl+V** pastes it into the Chat input or the image prompt box
 - create, edit, delete, and select chat personas from the WebUI
 - select the active Chat Persona from the device Settings screen
 - start a new conversation, restore a previous conversation, continue a saved conversation, or delete a saved conversation
@@ -453,6 +457,8 @@ The on-device Chat screen keeps the persona/model header on the right and uses s
 - **Voice** — toggles global Voice mode on/off and persists the setting; when off, Gemini transcription and TTS are not called for chat, and current recording/playback stops
 
 Keyboard controls: **Fn+Z / Fn+C** (Fn+Left / Fn+Right) focus and cycle the top icons, **Enter** activates the focused icon, **Fn+F / Fn+X** scroll message history, **Tab** also cycles focus, and **Esc** closes the history list or returns to Images. **New Chat, Clear Chat, and Previous Chats are disabled while a DeepSeek reply is in progress or while recording/transcribing.**
+
+Clipboard shortcuts: **Ctrl+C** copies the last assistant reply in the current conversation to the in-app clipboard (or shows `No reply to copy`), and **Ctrl+V** pastes the clipboard into the Chat input. The clipboard is in memory for the current app session; switch to the Image screen and press **Ctrl+V** to paste the copied reply into the image prompt, and **Ctrl+X** to clear the image prompt.
 
 ### Remote capture
 
@@ -527,8 +533,11 @@ Voice mode requires a Gemini API key; text chat can still use any supported Chat
 - Word Game Bot
 - Occam's Razor
 - Quanta
+- Prompt Smith
 
 Quanta is a quantum-physics persona that speaks in quantum-mechanical terms—state vectors, superposition, operators, entanglement, decoherence, quantum fields, and interpretations—while keeping answers rigorous and clearly separating established theory from open questions.
+
+Prompt Smith is an image-prompt editor. Give it a rough idea or an existing prompt and it returns a single refined, paste-ready image prompt (no preamble or Markdown), keeping the subject you described and leaving the Image Style to the separate Image Style selector. If the idea is too vague to refine responsibly, it asks at most two short clarifying questions instead of guessing.
 
 ### Included image styles
 

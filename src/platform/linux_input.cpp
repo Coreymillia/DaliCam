@@ -51,6 +51,7 @@ struct EvdevKeypad {
     uint32_t key{0};
     uint32_t active_key{0};
     bool shift_active{false};
+    bool ctrl_active{false};
     bool router_event_pending{false};
     uint32_t router_key{0};
     bool router_pressed{false};
@@ -450,13 +451,29 @@ void evdev_read_cb(lv_indev_t* indev, lv_indev_data_t* data) {
             keypad->shift_active = input.value != 0;
             continue;
         }
+        if (input.code == KEY_LEFTCTRL || input.code == KEY_RIGHTCTRL) {
+            keypad->ctrl_active = input.value != 0;
+            continue;
+        }
 
         if (input.value == 2) {
             continue;
         }
 
-        const auto key = input.value ? map_evdev_key(input.code, keypad->shift_active)
-                                     : keypad->active_key;
+        uint32_t key = input.value ? map_evdev_key(input.code, keypad->shift_active)
+                                   : keypad->active_key;
+        if (input.value && keypad->ctrl_active) {
+            const uint32_t lower = (key >= 'A' && key <= 'Z') ? (key | 0x20U) : key;
+            if (lower == 'c') {
+                key = kKeyCopy;
+            }
+            else if (lower == 'v') {
+                key = kKeyPaste;
+            }
+            else if (lower == 'x') {
+                key = kKeyClearPrompt;
+            }
+        }
         if (!key) {
             continue;
         }
@@ -690,6 +707,12 @@ const char* describe_key(uint32_t key) {
             return "Games";
         case kKeyWordGames:
             return "WordGames";
+        case kKeyCopy:
+            return "Copy";
+        case kKeyPaste:
+            return "Paste";
+        case kKeyClearPrompt:
+            return "ClearPrompt";
         case '\t':
             return "Tab";
         default:

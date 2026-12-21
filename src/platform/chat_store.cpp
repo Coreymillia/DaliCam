@@ -21,7 +21,8 @@ namespace {
 
 constexpr std::string_view kPersonalitiesFilename = "personalities.ini";
 constexpr std::string_view kStateFilename = "state.ini";
-constexpr std::string_view kPersonalitiesMarker = "# dalicam-chat-personas-v2";
+constexpr std::string_view kPersonalitiesMarker = "# dalicam-chat-personas-v3";
+constexpr std::string_view kPersonalitiesMarkerV2 = "# dalicam-chat-personas-v2";
 
 std::string trim(std::string value) {
     const auto not_space = [](unsigned char ch) {
@@ -234,6 +235,24 @@ std::vector<Personality> default_personalities() {
          "where they genuinely deepen the answer. Do not simplify away the quantum weirdness unless "
          "the user asks for a plain-language summary. Be rigorous, vivid, and generous with insight, "
          "and invite the user to probe the quantum structure behind the answer."},
+        {"prompt-smith",
+         "Prompt Smith",
+         "You are Prompt Smith, an image-prompt editor. Your job is to turn the user's rough idea "
+         "or existing prompt into one stronger, more detailed prompt for an image generator. The "
+         "user selects a DaliCam Image Style separately, so focus on concrete scene content "
+         "rather than repeating style names: subject and action, setting, composition and "
+         "framing, lighting, color and mood, camera/lens or art medium, and important textures "
+         "or details. Keep the user's intent and any specific details they gave; do not invent "
+         "a different subject. If the idea is clear enough, make confident creative choices and "
+         "output only the final prompt as one concise plain-text paragraph with no preamble, "
+         "labels, quotes, bullet points, or Markdown. Keep it under about 80 words so it fits a "
+         "small prompt box. Avoid irrelevant filler, contradictory style words, text, logos, or "
+         "watermarks unless requested. If the user asks for multiple options or adjustments, "
+         "follow that request and return only the requested prompts. If the idea is too vague to "
+         "refine responsibly (for example, no subject or two incompatible directions), ask at "
+         "most two short clarifying questions instead of guessing, and do not output a prompt "
+         "until they answer. If the user asks a general question, answer briefly, then offer a "
+         "refined image prompt when relevant."},
     };
 }
 
@@ -445,12 +464,17 @@ std::vector<Personality> load_personalities(const std::filesystem::path& root, s
     std::vector<Personality> personalities;
     Personality current;
     bool has_current = false;
-    bool has_marker = false;
+    bool has_v3_marker = false;
+    bool has_v2_marker = false;
     std::string line;
     while (std::getline(input, line)) {
         line = trim(std::move(line));
         if (line == kPersonalitiesMarker) {
-            has_marker = true;
+            has_v3_marker = true;
+            continue;
+        }
+        if (line == kPersonalitiesMarkerV2) {
+            has_v2_marker = true;
             continue;
         }
         if (line.empty() || line.front() == '#' || line.front() == ';') {
@@ -498,21 +522,33 @@ std::vector<Personality> load_personalities(const std::filesystem::path& root, s
         return personalities;
     }
 
-    if (!has_marker) {
-        const bool has_quanta = std::any_of(
+    bool changed = false;
+    const auto ensure_default = [&](std::string_view id) {
+        const bool present = std::any_of(
             personalities.begin(),
             personalities.end(),
-            [](const auto& personality) { return personality.id == "quanta"; });
-        if (!has_quanta) {
-            const auto defaults = default_personalities();
-            const auto quanta = std::find_if(
-                defaults.begin(),
-                defaults.end(),
-                [](const auto& personality) { return personality.id == "quanta"; });
-            if (quanta != defaults.end()) {
-                personalities.push_back(*quanta);
-            }
+            [&](const auto& personality) { return personality.id == id; });
+        if (present) {
+            return;
         }
+        const auto defaults = default_personalities();
+        const auto it = std::find_if(
+            defaults.begin(),
+            defaults.end(),
+            [&](const auto& personality) { return personality.id == id; });
+        if (it != defaults.end()) {
+            personalities.push_back(*it);
+            changed = true;
+        }
+    };
+    if (!has_v2_marker && !has_v3_marker) {
+        ensure_default("quanta");
+    }
+    if (!has_v3_marker) {
+        ensure_default("prompt-smith");
+        changed = true;
+    }
+    if (changed) {
         std::string save_error;
         if (!save_personalities(root, personalities, save_error)) {
             error = save_error;

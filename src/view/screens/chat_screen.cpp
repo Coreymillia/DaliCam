@@ -12,6 +12,7 @@
 #include "linux_input.h"
 #include "paths.h"
 #include "settings.h"
+#include "text_clipboard.h"
 #include "theme.h"
 #include "ui_const.h"
 #include "voice_client.h"
@@ -184,7 +185,7 @@ void ChatScreen::build_content(lv_obj_t* content) {
     lv_textarea_set_one_line(input_textarea_, true);
     lv_textarea_set_max_length(input_textarea_, kMaxInputLength);
     lv_textarea_set_placeholder_text(input_textarea_, "Type a message...");
-    auto* input_font = assets().load_standard_font(10, app::StandardFontWeight::Regular);
+    auto* input_font = assets().load_standard_font(13, app::StandardFontWeight::Regular);
     lv_obj_set_style_text_font(input_textarea_, input_font ? input_font : &lv_font_montserrat_10, 0);
     lv_obj_set_style_bg_color(input_textarea_, colors.background, 0);
     lv_obj_set_style_text_color(input_textarea_, colors.text, 0);
@@ -193,8 +194,8 @@ void ChatScreen::build_content(lv_obj_t* content) {
     lv_obj_set_style_border_color(input_textarea_, colors.border, 0);
     lv_obj_set_style_pad_left(input_textarea_, 6, 0);
     lv_obj_set_style_pad_right(input_textarea_, 6, 0);
-    lv_obj_set_style_pad_top(input_textarea_, 2, 0);
-    lv_obj_set_style_pad_bottom(input_textarea_, 2, 0);
+    lv_obj_set_style_pad_top(input_textarea_, 1, 0);
+    lv_obj_set_style_pad_bottom(input_textarea_, 1, 0);
 
     send_button_ = lv_button_create(panel);
     lv_obj_remove_style_all(send_button_);
@@ -632,6 +633,49 @@ bool ChatScreen::handle_key(uint32_t key, bool long_pressed) {
     }
     if (long_pressed) {
         return false;
+    }
+
+    if (key == platform::kKeyCopy) {
+        std::string reply;
+        for (auto it = messages_.rbegin(); it != messages_.rend(); ++it) {
+            if (it->role == "assistant" && !it->content.empty()) {
+                reply = trim(it->content);
+                break;
+            }
+        }
+        if (reply.empty()) {
+            set_status("No reply to copy");
+        }
+        else {
+            app::set_clipboard_text(reply);
+            set_status("Last reply copied");
+        }
+        return true;
+    }
+    if (key == platform::kKeyPaste) {
+        if (history_open_ || clear_confirm_open_) {
+            return true;
+        }
+        const auto& clip = app::clipboard_text();
+        if (clip.empty()) {
+            set_status("Clipboard is empty");
+            return true;
+        }
+        if (input_buffer_.size() < kMaxInputLength) {
+            if (!input_buffer_.empty() && input_buffer_.back() != ' ') {
+                input_buffer_.push_back(' ');
+            }
+            if (input_buffer_.size() < kMaxInputLength) {
+                const auto remaining = kMaxInputLength - input_buffer_.size();
+                input_buffer_.append(clip, 0, std::min(remaining, clip.size()));
+            }
+        }
+        focus_control_ = FocusControl::Input;
+        status_text_.clear();
+        refresh_input();
+        refresh_buttons();
+        refresh_header();
+        return true;
     }
 
     if (history_open_) {

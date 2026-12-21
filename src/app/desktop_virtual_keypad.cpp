@@ -328,6 +328,12 @@ std::string output_key_name(uint32_t key) {
             return "prev";
         case LV_KEY_NEXT:
             return "next";
+        case platform::kKeyCopy:
+            return "copy";
+        case platform::kKeyPaste:
+            return "paste";
+        case platform::kKeyClearPrompt:
+            return "clear-prompt";
         default:
             break;
     }
@@ -516,8 +522,15 @@ void DesktopVirtualKeypad::handle_key(uint8_t key_index) {
     }
 
     if (output != 0) {
-        if (ctrl_active_ && ((output >= 'a' && output <= 'z') || (output >= 'A' && output <= 'Z'))) {
-            output = (output | 0x20U) - 'a' + 1U;
+        const uint32_t lower = (output >= 'A' && output <= 'Z') ? (output | 0x20U) : output;
+        if (ctrl_active_ && lower == 'c') {
+            output = platform::kKeyCopy;
+        }
+        else if (ctrl_active_ && lower == 'v') {
+            output = platform::kKeyPaste;
+        }
+        else if (ctrl_active_ && lower == 'x') {
+            output = platform::kKeyClearPrompt;
         }
         emit_recognized(output);
     }

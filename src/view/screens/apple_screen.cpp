@@ -22,6 +22,7 @@
 #include "camera_preview_session.h"
 #include "prompt_presets.h"
 #include "settings.h"
+#include "text_clipboard.h"
 #include "theme.h"
 #include "voice_client.h"
 
@@ -339,7 +340,7 @@ void AppleScreen::build_content(lv_obj_t* content) {
     lv_obj_set_style_pad_top(prompt_textarea_, 1, 0);
     lv_obj_set_style_pad_bottom(prompt_textarea_, 1, 0);
     lv_obj_set_style_text_color(prompt_textarea_, lv_color_hex(0xB8B8B8), LV_PART_TEXTAREA_PLACEHOLDER);
-    auto* prompt_font = assets().load_standard_font(9, app::StandardFontWeight::Regular);
+    auto* prompt_font = assets().load_standard_font(13, app::StandardFontWeight::Regular);
     lv_obj_set_style_text_font(prompt_textarea_, prompt_font ? prompt_font : &lv_font_montserrat_10, 0);
 
     confirm_label_ = lv_label_create(panel);
@@ -530,6 +531,44 @@ void AppleScreen::hide_generating_overlay() {
 bool AppleScreen::handle_key(uint32_t key, bool long_pressed) {
     if (long_pressed) {
         return false;
+    }
+
+    if (key == platform::kKeyClearPrompt) {
+        if (mode_ == ScreenMode::Prompt && !busy_ && !voice_recording_ && !voice_transcribing_) {
+            prompt_buffer_.clear();
+            focus_ = FocusTarget::Prompt;
+            action_status_ = "Prompt cleared";
+            refresh_prompt_display();
+            refresh_focus_display();
+            refresh_status_display();
+        }
+        return true;
+    }
+
+    if (key == platform::kKeyPaste) {
+        if (mode_ == ScreenMode::Prompt && !busy_ && !voice_recording_ && !voice_transcribing_) {
+            const auto& clip = app::clipboard_text();
+            if (clip.empty()) {
+                action_status_ = "Clipboard is empty";
+            }
+            else {
+                if (prompt_buffer_.size() < kMaxPromptLength) {
+                    if (!prompt_buffer_.empty() && prompt_buffer_.back() != ' ') {
+                        prompt_buffer_.push_back(' ');
+                    }
+                    if (prompt_buffer_.size() < kMaxPromptLength) {
+                        const auto remaining = kMaxPromptLength - prompt_buffer_.size();
+                        prompt_buffer_.append(clip, 0, std::min(remaining, clip.size()));
+                    }
+                }
+                focus_ = FocusTarget::Prompt;
+                action_status_ = "Pasted from clipboard";
+                refresh_prompt_display();
+                refresh_focus_display();
+            }
+            refresh_status_display();
+        }
+        return true;
     }
 
     if (key == platform::kKeyAiGallery) {

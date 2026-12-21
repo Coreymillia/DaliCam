@@ -387,6 +387,20 @@ void DesktopSimulatorFrame::handle_event(const SDL_Event& event, bool& running) 
             if (event.key.repeat) {
                 return;
             }
+            if ((event.key.keysym.mod & KMOD_CTRL) != 0) {
+                if (event.key.keysym.sym == SDLK_c) {
+                    emit_physical_key(static_cast<int32_t>(platform::kKeyCopy), event.type == SDL_KEYDOWN);
+                    return;
+                }
+                if (event.key.keysym.sym == SDLK_v) {
+                    emit_physical_key(static_cast<int32_t>(platform::kKeyPaste), event.type == SDL_KEYDOWN);
+                    return;
+                }
+                if (event.key.keysym.sym == SDLK_x) {
+                    emit_physical_key(static_cast<int32_t>(platform::kKeyClearPrompt), event.type == SDL_KEYDOWN);
+                    return;
+                }
+            }
             const auto control = map_control_key(event.key.keysym.sym);
             if (control != 0) {
                 emit_physical_key(static_cast<int32_t>(control), event.type == SDL_KEYDOWN);

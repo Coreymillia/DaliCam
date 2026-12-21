@@ -263,6 +263,9 @@ inline constexpr std::string_view default_voice_for_personality(std::string_view
     if (personality_id == "quanta") {
         return "Sadaltager";
     }
+    if (personality_id == "prompt-smith") {
+        return "Rasalgethi";
+    }
     return "Kore";
 }
 
