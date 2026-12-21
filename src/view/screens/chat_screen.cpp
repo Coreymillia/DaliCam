@@ -122,10 +122,14 @@ void ChatScreen::build_content(lv_obj_t* content) {
     if (!icon_font) {
         icon_font = &lv_font_montserrat_12;
     }
-    const auto make_icon_button = [&](const char* icon, int x, lv_event_cb_t callback) {
+    const lv_font_t* caption_font = assets().load_standard_font(7, app::StandardFontWeight::Regular);
+    if (!caption_font) {
+        caption_font = &lv_font_montserrat_10;
+    }
+    const auto make_icon_button = [&](const char* icon, const char* caption, int x, lv_event_cb_t callback) {
         auto* button = lv_button_create(panel);
         lv_obj_remove_style_all(button);
-        lv_obj_set_size(button, 22, 18);
+        lv_obj_set_size(button, 32, 28);
         lv_obj_align(button, LV_ALIGN_TOP_LEFT, x, 2);
         lv_obj_set_style_radius(button, 6, 0);
         lv_obj_set_style_bg_color(button, colors.button, 0);
@@ -138,31 +142,36 @@ void ChatScreen::build_content(lv_obj_t* content) {
         lv_label_set_text(label, icon);
         lv_obj_set_style_text_font(label, icon_font, 0);
         lv_obj_set_style_text_color(label, colors.text, 0);
-        lv_obj_center(label);
+        lv_obj_align(label, LV_ALIGN_TOP_MID, 0, 1);
+        auto* caption_label = lv_label_create(button);
+        lv_label_set_text(caption_label, caption);
+        lv_obj_set_style_text_font(caption_label, caption_font, 0);
+        lv_obj_set_style_text_color(caption_label, colors.text, 0);
+        lv_obj_align(caption_label, LV_ALIGN_BOTTOM_MID, 0, -1);
         return button;
     };
 
-    back_button_ = make_icon_button(view::ICON_IMAGE, 4, back_button_cb);
-    new_chat_button_ = make_icon_button(view::ICON_PLUS_CIRCLE, 28, new_chat_button_cb);
-    clear_chat_button_ = make_icon_button(view::ICON_TRASH, 52, clear_chat_button_cb);
-    history_button_ = make_icon_button(view::ICON_HISTORY, 76, history_button_cb);
-    voice_button_ = make_icon_button(view::ICON_MICROPHONE_SLASH, 100, voice_button_cb);
+    back_button_ = make_icon_button(view::ICON_IMAGE, "IMG", 4, back_button_cb);
+    new_chat_button_ = make_icon_button(view::ICON_PLUS_CIRCLE, "NEW", 38, new_chat_button_cb);
+    history_button_ = make_icon_button(view::ICON_HISTORY, "PREV", 72, history_button_cb);
+    clear_chat_button_ = make_icon_button(view::ICON_TRASH, "CLEAR", 106, clear_chat_button_cb);
+    voice_button_ = make_icon_button(view::ICON_MICROPHONE_SLASH, "VOICE", 140, voice_button_cb);
     voice_label_ = lv_obj_get_child(voice_button_, 0);
 
     header_label_ = lv_label_create(panel);
     lv_label_set_text(header_label_, "Chat");
-    lv_obj_set_size(header_label_, 190, 18);
+    lv_obj_set_size(header_label_, 140, 18);
     lv_label_set_long_mode(header_label_, LV_LABEL_LONG_DOT);
     lv_obj_set_style_text_align(header_label_, LV_TEXT_ALIGN_RIGHT, 0);
-    lv_obj_align(header_label_, LV_ALIGN_TOP_RIGHT, -4, 2);
+    lv_obj_align(header_label_, LV_ALIGN_TOP_RIGHT, -4, 3);
     auto* header_font = assets().load_standard_font(9, app::StandardFontWeight::Bold);
     lv_obj_set_style_text_font(header_label_, header_font ? header_font : &lv_font_montserrat_10, 0);
     reactive::bind_theme(header_label_, view_model().dark_mode_subject(), reactive::ThemeRole::Text);
 
     messages_panel_ = lv_obj_create(panel);
     lv_obj_remove_style_all(messages_panel_);
-    lv_obj_set_size(messages_panel_, 312, 86);
-    lv_obj_align(messages_panel_, LV_ALIGN_TOP_MID, 0, 22);
+    lv_obj_set_size(messages_panel_, 312, 76);
+    lv_obj_align(messages_panel_, LV_ALIGN_TOP_MID, 0, 32);
     lv_obj_set_style_radius(messages_panel_, 6, 0);
     lv_obj_set_style_bg_color(messages_panel_, colors.surface, 0);
     lv_obj_set_style_bg_opa(messages_panel_, LV_OPA_COVER, 0);
@@ -216,8 +225,8 @@ void ChatScreen::build_content(lv_obj_t* content) {
 
     history_popup_ = lv_obj_create(panel);
     lv_obj_remove_style_all(history_popup_);
-    lv_obj_set_size(history_popup_, 312, 112);
-    lv_obj_align(history_popup_, LV_ALIGN_TOP_MID, 0, 22);
+    lv_obj_set_size(history_popup_, 312, 104);
+    lv_obj_align(history_popup_, LV_ALIGN_TOP_MID, 0, 32);
     lv_obj_set_style_radius(history_popup_, 6, 0);
     lv_obj_set_style_bg_color(history_popup_, colors.surface, 0);
     lv_obj_set_style_bg_opa(history_popup_, LV_OPA_COVER, 0);
@@ -244,7 +253,7 @@ void ChatScreen::build_content(lv_obj_t* content) {
     history_list_ = lv_obj_create(history_popup_);
     lv_obj_remove_style_all(history_list_);
     lv_obj_set_width(history_list_, LV_PCT(100));
-    lv_obj_set_height(history_list_, 84);
+    lv_obj_set_height(history_list_, 76);
     lv_obj_align(history_list_, LV_ALIGN_TOP_MID, 0, 16);
     lv_obj_set_style_pad_row(history_list_, 2, 0);
     lv_obj_clear_flag(history_list_, LV_OBJ_FLAG_SCROLLABLE);
@@ -579,14 +588,17 @@ void ChatScreen::refresh_buttons() {
         }
         lv_obj_set_style_border_width(button, focused ? 2 : 1, 0);
         lv_obj_set_style_border_color(button, focused ? colors.primary : colors.border, 0);
-        auto* label = lv_obj_get_child(button, 0);
-        if (label) {
-            lv_obj_set_style_text_color(
-                label,
-                icon_color.has_value()
-                    ? *icon_color
-                    : (enabled ? colors.text : colors.text_disabled),
-                0);
+        const auto child_count = lv_obj_get_child_count(button);
+        for (uint32_t child_index = 0; child_index < child_count; ++child_index) {
+            auto* label = lv_obj_get_child(button, child_index);
+            if (label) {
+                lv_obj_set_style_text_color(
+                    label,
+                    icon_color.has_value()
+                        ? *icon_color
+                        : (enabled ? colors.text : colors.text_disabled),
+                    0);
+            }
         }
     };
     style_button(back_button_, focus_control_ == FocusControl::Image, true);
@@ -770,8 +782,8 @@ bool ChatScreen::handle_key(uint32_t key, bool long_pressed) {
             static constexpr std::array<FocusControl, 5> kControls = {
                 FocusControl::Image,
                 FocusControl::NewChat,
-                FocusControl::ClearChat,
                 FocusControl::History,
+                FocusControl::ClearChat,
                 FocusControl::VoiceToggle,
             };
             const auto current = std::find(kControls.begin(), kControls.end(), focus_control_);
@@ -1314,6 +1326,20 @@ void ChatScreen::open_history() {
     const auto chat_root = platform::chat::root_from_settings_path(paths_.settings_file());
     std::string error;
     history_sessions_ = platform::chat::list_sessions(chat_root, error);
+    if (active_word_game_id_.empty()) {
+        history_sessions_.erase(
+            std::remove_if(history_sessions_.begin(),
+                           history_sessions_.end(),
+                           [](const auto& session) { return !session.preset_id.empty(); }),
+            history_sessions_.end());
+    }
+    else {
+        history_sessions_.erase(
+            std::remove_if(history_sessions_.begin(),
+                           history_sessions_.end(),
+                           [&](const auto& session) { return session.preset_id != active_word_game_id_; }),
+            history_sessions_.end());
+    }
     history_selected_index_ = 0;
     if (!session_id_.empty()) {
         for (std::size_t index = 0; index < history_sessions_.size(); ++index) {
@@ -1346,10 +1372,11 @@ void ChatScreen::refresh_history_popup() {
     const auto colors = view::palette(view_model().is_dark_mode());
     lv_obj_clean(history_list_);
     history_rows_.clear();
+    const bool word_game_history = !active_word_game_id_.empty();
     if (history_sessions_.empty()) {
-        lv_label_set_text(history_title_label_, "Previous chats");
+        lv_label_set_text(history_title_label_, word_game_history ? "Previous games" : "Previous chats");
         auto* empty = lv_label_create(history_list_);
-        lv_label_set_text(empty, "No saved chats");
+        lv_label_set_text(empty, word_game_history ? "No saved games" : "No saved chats");
         lv_obj_set_width(empty, LV_PCT(100));
         lv_obj_set_style_text_align(empty, LV_TEXT_ALIGN_CENTER, 0);
         auto* font = assets().load_standard_font(10, app::StandardFontWeight::Regular);
@@ -1360,7 +1387,8 @@ void ChatScreen::refresh_history_popup() {
     }
 
     const std::string history_title =
-        "Previous chats (" + std::to_string(history_sessions_.size()) + ")";
+        std::string(word_game_history ? "Previous games (" : "Previous chats (") +
+        std::to_string(history_sessions_.size()) + ")";
     lv_label_set_text(history_title_label_, history_title.c_str());
     auto* title_font = assets().load_standard_font(9, app::StandardFontWeight::Bold);
     auto* meta_font = assets().load_standard_font(8, app::StandardFontWeight::Regular);

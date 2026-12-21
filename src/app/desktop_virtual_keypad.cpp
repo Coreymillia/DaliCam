@@ -176,9 +176,9 @@ uint32_t fn_key_for(char key) {
         case 'e':
             return platform::kKeySettings;
         case 'u':
-            return SDLK_BRIGHTNESSDOWN;
+            return platform::kKeyGames;
         case 'i':
-            return SDLK_BRIGHTNESSUP;
+            return platform::kKeyWordGames;
         case 'o':
             return platform::kKeyCapture;
         case 'p':
