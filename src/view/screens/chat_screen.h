@@ -67,6 +67,12 @@ private:
     void show_adventure_confirm();
     void hide_adventure_confirm();
     void start_adventure_image(const std::string& prompt,int message_index);
+    void update_selected_chat_image_from_scroll();
+    void refresh_chat_image_selection();
+    void open_image_viewer(int message_index);
+    void close_image_viewer();
+    void show_viewer_image();
+    void step_viewer_image(int delta);
     const app::WordGamePreset* active_word_game_preset() const;
     std::string current_system_prompt() const;
     void begin_recording();
@@ -99,6 +105,8 @@ private:
     static void history_button_cb(lv_event_t* event);
     static void voice_button_cb(lv_event_t* event);
     static void history_row_clicked_cb(lv_event_t* event);
+    static void chat_image_card_cb(lv_event_t* event);
+    static void image_viewer_close_cb(lv_event_t* event);
     static void send_button_cb(lv_event_t* event);
 
     app::Settings& settings_;
@@ -148,6 +156,9 @@ private:
     lv_obj_t* clear_confirm_overlay_{nullptr};
     lv_obj_t* adventure_confirm_overlay_{nullptr};
     lv_obj_t* adventure_confirm_hint_{nullptr};
+    lv_obj_t* image_viewer_overlay_{nullptr};
+    lv_obj_t* image_viewer_canvas_{nullptr};
+    lv_obj_t* image_viewer_caption_{nullptr};
     lv_obj_t* input_textarea_{nullptr};
     lv_obj_t* send_button_{nullptr};
     lv_obj_t* send_label_{nullptr};
@@ -157,11 +168,22 @@ private:
     bool history_open_{false};
     bool clear_confirm_open_{false};
     bool adventure_confirm_open_{false};
+    bool image_viewer_open_{false};
+    int selected_chat_image_index_{-1};
+    int viewer_image_index_{0};
+    std::vector<std::size_t> viewer_image_message_indices_;
+    std::vector<std::uint8_t> image_viewer_buffer_;
     lv_timer_t* worker_timer_{nullptr};
     std::shared_ptr<WorkerState> worker_state_;
     std::shared_ptr<TranscribeState> transcribe_state_;
     std::shared_ptr<SpeakState> speak_state_;
     std::shared_ptr<ImageState> image_state_;
+    struct ChatImageCard {
+        lv_obj_t* card{nullptr};
+        std::size_t message_index{0};
+        std::string image_file;
+    };
+    std::vector<ChatImageCard> chat_image_cards_;
     std::vector<std::vector<uint8_t>> message_image_buffers_;
 };
 

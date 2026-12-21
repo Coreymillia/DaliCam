@@ -389,6 +389,46 @@ void ChatScreen::build_content(lv_obj_t* content) {
                                0);
     lv_obj_set_style_text_color(adventure_footer, colors.text_disabled, 0);
     lv_obj_align(adventure_footer, LV_ALIGN_BOTTOM_MID, 0, -5);
+
+    image_viewer_overlay_ = lv_obj_create(panel);
+    lv_obj_remove_style_all(image_viewer_overlay_);
+    lv_obj_set_size(image_viewer_overlay_, LV_PCT(100), LV_PCT(100));
+    lv_obj_align(image_viewer_overlay_, LV_ALIGN_TOP_LEFT, 0, 0);
+    lv_obj_set_style_bg_color(image_viewer_overlay_, lv_color_black(), 0);
+    lv_obj_set_style_bg_opa(image_viewer_overlay_, LV_OPA_COVER, 0);
+    lv_obj_clear_flag(image_viewer_overlay_, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(image_viewer_overlay_, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(image_viewer_overlay_, image_viewer_close_cb, LV_EVENT_CLICKED, this);
+    lv_obj_add_flag(image_viewer_overlay_, LV_OBJ_FLAG_HIDDEN);
+
+    image_viewer_buffer_.assign(320U * 140U * 4U, 0);
+    image_viewer_canvas_ = lv_canvas_create(image_viewer_overlay_);
+    lv_obj_set_size(image_viewer_canvas_, 320, 140);
+    lv_obj_align(image_viewer_canvas_, LV_ALIGN_TOP_LEFT, 0, 0);
+    lv_canvas_set_buffer(image_viewer_canvas_,
+                         image_viewer_buffer_.data(),
+                         320,
+                         140,
+                         LV_COLOR_FORMAT_ARGB8888);
+    lv_canvas_fill_bg(image_viewer_canvas_, lv_color_black(), LV_OPA_COVER);
+    lv_obj_add_flag(image_viewer_canvas_, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(image_viewer_canvas_, image_viewer_close_cb, LV_EVENT_CLICKED, this);
+
+    image_viewer_caption_ = lv_label_create(image_viewer_overlay_);
+    lv_label_set_text(image_viewer_caption_, "");
+    lv_obj_set_width(image_viewer_caption_, LV_PCT(100));
+    lv_label_set_long_mode(image_viewer_caption_, LV_LABEL_LONG_CLIP);
+    lv_obj_set_style_text_align(image_viewer_caption_, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_style_bg_color(image_viewer_caption_, lv_color_black(), 0);
+    lv_obj_set_style_bg_opa(image_viewer_caption_, LV_OPA_60, 0);
+    lv_obj_set_style_text_color(image_viewer_caption_, lv_color_white(), 0);
+    auto* viewer_font = assets().load_standard_font(8, app::StandardFontWeight::Regular);
+    lv_obj_set_style_text_font(image_viewer_caption_,
+                               viewer_font ? viewer_font : &lv_font_montserrat_10,
+                               0);
+    lv_obj_set_style_pad_hor(image_viewer_caption_, 4, 0);
+    lv_obj_set_style_pad_ver(image_viewer_caption_, 1, 0);
+    lv_obj_align(image_viewer_caption_, LV_ALIGN_BOTTOM_MID, 0, 0);
 }
 
 void ChatScreen::load_chat_context() {
@@ -576,6 +616,7 @@ void ChatScreen::switch_to_mode(bool game_mode, bool auto_start_new_game) {
     }
     cancel_speaking();
     close_history();
+    close_image_viewer();
     hide_clear_confirm();
     hide_adventure_confirm();
     input_buffer_.clear();
@@ -753,6 +794,123 @@ void ChatScreen::start_adventure_image(const std::string& prompt, int message_in
     }).detach();
 }
 
+void ChatScreen::update_selected_chat_image_from_scroll() {
+    if (chat_image_cards_.empty() || !messages_panel_ || !lv_obj_is_valid(messages_panel_)) {
+        selected_chat_image_index_ = -1;
+        return;
+    }
+    lv_area_t panel_area{};
+    lv_obj_get_coords(messages_panel_, &panel_area);
+    const int center_y = (panel_area.y1 + panel_area.y2) / 2;
+    int best_index = -1;
+    int best_distance = 100000000;
+    for (const auto& entry : chat_image_cards_) {
+        if (!entry.card || !lv_obj_is_valid(entry.card)) {
+            continue;
+        }
+        lv_area_t card_area{};
+        lv_obj_get_coords(entry.card, &card_area);
+        const int card_center = (card_area.y1 + card_area.y2) / 2;
+        const int distance = card_center >= center_y ? card_center - center_y
+                                                     : center_y - card_center;
+        if (distance < best_distance) {
+            best_distance = distance;
+            best_index = static_cast<int>(entry.message_index);
+        }
+    }
+    selected_chat_image_index_ = best_index;
+}
+
+void ChatScreen::refresh_chat_image_selection() {
+    const auto colors = view::palette(view_model().is_dark_mode());
+    for (const auto& entry : chat_image_cards_) {
+        if (!entry.card || !lv_obj_is_valid(entry.card)) {
+            continue;
+        }
+        const bool selected =
+            selected_chat_image_index_ >= 0 &&
+            static_cast<std::size_t>(selected_chat_image_index_) == entry.message_index;
+        lv_obj_set_style_border_color(entry.card, colors.primary, 0);
+        lv_obj_set_style_border_opa(entry.card, selected ? LV_OPA_COVER : LV_OPA_0, 0);
+    }
+}
+
+void ChatScreen::open_image_viewer(int message_index) {
+    viewer_image_message_indices_.clear();
+    for (std::size_t index = 0; index < messages_.size(); ++index) {
+        const auto& message = messages_[index];
+        if (message.role != "assistant" || message.image_file.empty()) {
+            continue;
+        }
+        const auto path = paths_.adventures_dir() / message.image_file;
+        std::error_code exists_error;
+        if (std::filesystem::is_regular_file(path, exists_error) && !exists_error) {
+            viewer_image_message_indices_.push_back(index);
+        }
+    }
+    if (viewer_image_message_indices_.empty() || !image_viewer_overlay_) {
+        return;
+    }
+    viewer_image_index_ = static_cast<int>(viewer_image_message_indices_.size()) - 1;
+    for (std::size_t i = 0; i < viewer_image_message_indices_.size(); ++i) {
+        if (message_index >= 0 &&
+            static_cast<std::size_t>(message_index) == viewer_image_message_indices_[i]) {
+            viewer_image_index_ = static_cast<int>(i);
+            break;
+        }
+    }
+    show_viewer_image();
+    image_viewer_open_ = true;
+    lv_obj_move_foreground(image_viewer_overlay_);
+    lv_obj_remove_flag(image_viewer_overlay_, LV_OBJ_FLAG_HIDDEN);
+}
+
+void ChatScreen::close_image_viewer() {
+    image_viewer_open_ = false;
+    if (image_viewer_overlay_ && lv_obj_is_valid(image_viewer_overlay_)) {
+        lv_obj_add_flag(image_viewer_overlay_, LV_OBJ_FLAG_HIDDEN);
+    }
+}
+
+void ChatScreen::show_viewer_image() {
+    if (viewer_image_message_indices_.empty()) {
+        close_image_viewer();
+        return;
+    }
+    const int count = static_cast<int>(viewer_image_message_indices_.size());
+    viewer_image_index_ %= count;
+    if (viewer_image_index_ < 0) {
+        viewer_image_index_ += count;
+    }
+    const auto message_index = viewer_image_message_indices_[static_cast<std::size_t>(viewer_image_index_)];
+    const auto& message = messages_[message_index];
+    const auto image_path = paths_.adventures_dir() / message.image_file;
+    std::string render_error;
+    if (app::render_letterboxed_preview(image_path, 320, 140, image_viewer_buffer_, render_error) &&
+        image_viewer_canvas_) {
+        lv_canvas_set_buffer(image_viewer_canvas_,
+                             image_viewer_buffer_.data(),
+                             320,
+                             140,
+                             LV_COLOR_FORMAT_ARGB8888);
+        lv_obj_invalidate(image_viewer_canvas_);
+    }
+    if (image_viewer_caption_) {
+        const std::string caption = std::to_string(viewer_image_index_ + 1) + "/" +
+                                    std::to_string(count) +
+                                    "  Fn+Z/C prev/next  Esc close";
+        lv_label_set_text(image_viewer_caption_, caption.c_str());
+    }
+}
+
+void ChatScreen::step_viewer_image(int delta) {
+    if (viewer_image_message_indices_.empty()) {
+        return;
+    }
+    viewer_image_index_ += delta;
+    show_viewer_image();
+}
+
 void ChatScreen::refresh_header() {
     if (!header_label_) {
         return;
@@ -821,6 +979,8 @@ void ChatScreen::refresh_messages() {
                            : 0;
     auto* body_font = assets().load_standard_font(10, app::StandardFontWeight::Regular);
     auto* error_font = assets().load_standard_font(8, app::StandardFontWeight::Regular);
+    chat_image_cards_.clear();
+    selected_chat_image_index_ = -1;
     message_image_buffers_.clear();
     message_image_buffers_.reserve(messages_.size());
     std::size_t image_count = 0;
@@ -876,10 +1036,18 @@ void ChatScreen::refresh_messages() {
                         lv_obj_remove_style_all(image_card);
                         lv_obj_set_size(image_card, LV_PCT(100), LV_SIZE_CONTENT);
                         lv_obj_clear_flag(image_card, LV_OBJ_FLAG_SCROLLABLE);
+                        lv_obj_add_flag(image_card, LV_OBJ_FLAG_CLICKABLE);
                         lv_obj_set_style_radius(image_card, 5, 0);
                         lv_obj_set_style_bg_color(image_card, lv_color_black(), 0);
                         lv_obj_set_style_bg_opa(image_card, LV_OPA_COVER, 0);
                         lv_obj_set_style_pad_all(image_card, 2, 0);
+                        lv_obj_set_style_border_width(image_card, 2, 0);
+                        lv_obj_set_style_border_color(image_card, colors.primary, 0);
+                        lv_obj_set_style_border_opa(image_card, LV_OPA_0, 0);
+                        lv_obj_add_event_cb(image_card, chat_image_card_cb, LV_EVENT_CLICKED, this);
+                        lv_obj_set_user_data(
+                            image_card,
+                            reinterpret_cast<void*>(static_cast<std::uintptr_t>(index + 1)));
                         auto* canvas = lv_canvas_create(image_card);
                         lv_obj_set_size(canvas, kChatImageWidth, kChatImageHeight);
                         lv_canvas_set_buffer(canvas,
@@ -888,6 +1056,18 @@ void ChatScreen::refresh_messages() {
                                              kChatImageHeight,
                                              LV_COLOR_FORMAT_ARGB8888);
                         lv_obj_center(canvas);
+                        auto* view_badge = lv_label_create(image_card);
+                        lv_label_set_text(view_badge, "VIEW");
+                        lv_obj_set_style_bg_color(view_badge, lv_color_black(), 0);
+                        lv_obj_set_style_bg_opa(view_badge, LV_OPA_60, 0);
+                        lv_obj_set_style_text_color(view_badge, lv_color_white(), 0);
+                        lv_obj_set_style_text_font(view_badge,
+                                                   error_font ? error_font : &lv_font_montserrat_10,
+                                                   0);
+                        lv_obj_set_style_pad_hor(view_badge, 3, 0);
+                        lv_obj_align(view_badge, LV_ALIGN_BOTTOM_RIGHT, -2, -2);
+                        chat_image_cards_.push_back(
+                            ChatImageCard{image_card, index, message.image_file});
                     }
                     else {
                         message_image_buffers_.pop_back();
@@ -917,6 +1097,8 @@ void ChatScreen::refresh_messages() {
     }
     lv_obj_update_layout(messages_panel_);
     lv_obj_scroll_to_y(messages_panel_, LV_COORD_MAX, LV_ANIM_OFF);
+    update_selected_chat_image_from_scroll();
+    refresh_chat_image_selection();
 }
 
 void ChatScreen::refresh_input() {
@@ -1009,6 +1191,22 @@ bool ChatScreen::handle_key(uint32_t key, bool long_pressed) {
     }
     if (long_pressed) {
         return false;
+    }
+
+    if (image_viewer_open_) {
+        if (key == LV_KEY_ESC || key == LV_KEY_ENTER || key == '\r' || key == '\n' || key == ' ') {
+            close_image_viewer();
+            return true;
+        }
+        if (key == LV_KEY_LEFT || key == LV_KEY_UP || key == platform::kKeyPageUp) {
+            step_viewer_image(-1);
+            return true;
+        }
+        if (key == LV_KEY_RIGHT || key == LV_KEY_DOWN || key == platform::kKeyPageDown) {
+            step_viewer_image(1);
+            return true;
+        }
+        return true;
     }
 
     if (key == platform::kKeyCopy) {
@@ -1139,12 +1337,16 @@ bool ChatScreen::handle_key(uint32_t key, bool long_pressed) {
                                      0,
                                      key == platform::kKeyPageUp ? step : -step,
                                      LV_ANIM_OFF);
+            update_selected_chat_image_from_scroll();
+            refresh_chat_image_selection();
             return true;
         }
         if (key == LV_KEY_HOME || key == LV_KEY_END) {
             lv_obj_scroll_to_y(messages_panel_,
                                key == LV_KEY_HOME ? 0 : LV_COORD_MAX,
                                LV_ANIM_OFF);
+            update_selected_chat_image_from_scroll();
+            refresh_chat_image_selection();
             return true;
         }
     }
@@ -1215,6 +1417,8 @@ bool ChatScreen::handle_key(uint32_t key, bool long_pressed) {
                                      0,
                                      key == LV_KEY_UP ? 28 : -28,
                                      LV_ANIM_OFF);
+            update_selected_chat_image_from_scroll();
+            refresh_chat_image_selection();
         }
         return true;
     }
@@ -1232,6 +1436,11 @@ bool ChatScreen::handle_key(uint32_t key, bool long_pressed) {
     }
 
     if (key == LV_KEY_ENTER || key == '\r' || key == '\n') {
+        if (trim(input_buffer_).empty() && selected_chat_image_index_ >= 0 &&
+            !chat_image_cards_.empty()) {
+            open_image_viewer(selected_chat_image_index_);
+            return true;
+        }
         begin_send();
         return true;
     }
@@ -1645,6 +1854,7 @@ void ChatScreen::new_chat() {
     }
     cancel_speaking();
     close_history();
+    close_image_viewer();
     hide_clear_confirm();
     hide_adventure_confirm();
     adventure_confirmed_ = false;
@@ -1672,6 +1882,7 @@ void ChatScreen::clear_chat() {
     }
     cancel_speaking();
     close_history();
+    close_image_viewer();
     hide_clear_confirm();
     hide_adventure_confirm();
     adventure_confirmed_ = false;
@@ -1860,6 +2071,7 @@ void ChatScreen::load_selected_history() {
         return;
     }
     cancel_speaking();
+    close_image_viewer();
     session_id_ = session->id;
     session_title_ = session->title;
     messages_ = session->messages;
@@ -2256,6 +2468,29 @@ void ChatScreen::mode_button_cb(lv_event_t* event) {
         return;
     }
     screen->toggle_mode();
+}
+
+void ChatScreen::chat_image_card_cb(lv_event_t* event) {
+    auto* screen = static_cast<ChatScreen*>(lv_event_get_user_data(event));
+    if (!screen) {
+        return;
+    }
+    auto* target = static_cast<lv_obj_t*>(lv_event_get_target(event));
+    if (!target) {
+        return;
+    }
+    const auto encoded = reinterpret_cast<std::uintptr_t>(lv_obj_get_user_data(target));
+    if (encoded == 0) {
+        return;
+    }
+    screen->open_image_viewer(static_cast<int>(encoded - 1));
+}
+
+void ChatScreen::image_viewer_close_cb(lv_event_t* event) {
+    auto* screen = static_cast<ChatScreen*>(lv_event_get_user_data(event));
+    if (screen) {
+        screen->close_image_viewer();
+    }
 }
 
 void ChatScreen::new_chat_button_cb(lv_event_t* event) {

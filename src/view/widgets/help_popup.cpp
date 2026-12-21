@@ -50,16 +50,16 @@ constexpr std::array<HelpRow, 8> kChatRows = {{
     {"Fn+O / Fn+P", "Capture / Voice mic"},
     {"Fn+Q / Fn+J", "WebUI QR / Screenshot"},
     {"Fn+S / Fn+D", "Volume down / up"},
-    {"Fn+Z/C · Enter", "Top icons / Send"},
-    {"Fn+F/X · Esc", "Scroll / Images"},
+    {"Fn+Z/C · Enter", "Top icons / Send / View"},
+    {"Fn+F/X · Esc", "Scroll / Close viewer"},
 }};
 
 constexpr std::array<HelpRow, 8> kWordGameRows = {{
-    {"Enter", "Send action / message"},
+    {"Enter", "Send / view selected photo"},
     {"Fn+P", "Voice input (if on)"},
     {"Fn+Z/C", "Cycle top icons"},
     {"Fn+F/X", "Scroll story"},
-    {"Up / Down", "Scroll story"},
+    {"Up / Down", "Scroll / select photo"},
     {"Fn+I", "Open word game"},
     {"Fn+H", "Toggle help"},
     {"Esc", "Back to images"},
