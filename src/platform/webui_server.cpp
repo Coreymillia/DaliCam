@@ -2638,6 +2638,19 @@ bool ImageViewerServer::handle_client(int client_fd) {
                                  json_error_body(image_reason));
             }
         }
+        std::string source_image_ref;
+        if (preset->requires_start_image) {
+            source_image_ref = trim(field("source_image"));
+            const app::Paths app_paths(settings_path_.parent_path());
+            if (source_image_ref.empty()) {
+                return send_text(client_fd, 400, "Bad Request", "application/json",
+                                 json_error_body("Upload a starting photo first."));
+            }
+            if (!app::resolve_adventure_source_path(app_paths, source_image_ref)) {
+                return send_text(client_fd, 400, "Bad Request", "application/json",
+                                 json_error_body("Starting photo not found. Upload it again."));
+            }
+        }
 
         settings.word_game_preset = preset->id;
         std::string save_error;
@@ -2658,6 +2671,7 @@ bool ImageViewerServer::handle_client(int client_fd) {
         session.preset_id = preset->id;
         session.created_at = platform::chat::make_message_timestamp();
         session.updated_at = session.created_at;
+        session.source_image = source_image_ref;
         if (preset->setup_message != nullptr) {
             platform::chat::Message setup;
             setup.role = "assistant";
@@ -2690,7 +2704,47 @@ bool ImageViewerServer::handle_client(int client_fd) {
              << ",\"presetName\":\"" << json_escape(preset->name) << "\""
              << ",\"sessionId\":\"" << json_escape(session.id) << "\""
              << ",\"setup\":" << (preset->setup_message != nullptr ? "true" : "false")
-             << ",\"starter\":\"" << json_escape(preset->starter_prompt) << "\"}";
+             << ",\"starter\":\"" << json_escape(preset->starter_prompt) << "\""
+             << ",\"sourceImage\":\"" << json_escape(session.source_image) << "\"}";
+        return send_text(client_fd, 200, "OK", "application/json", body.str());
+    }
+
+    if (request.method == "POST" && path == "/api/word-games/source-image") {
+        const auto content_type = header_value(request, "Content-Type").value_or("");
+        const auto filename = header_value(request, "X-Filename").value_or("");
+        const auto extension = upload_extension(content_type, filename);
+        if (extension.empty()) {
+            return send_text(client_fd, 415, "Unsupported Media Type", "application/json",
+                             json_error_body("Please upload a PNG or JPEG image."));
+        }
+        if (request.body.empty()) {
+            return send_text(client_fd, 400, "Bad Request", "application/json",
+                             json_error_body("Image upload is empty."));
+        }
+        std::error_code filesystem_error;
+        std::filesystem::create_directories(uploads_dir_, filesystem_error);
+        if (filesystem_error) {
+            return send_text(client_fd, 500, "Internal Server Error", "application/json",
+                             json_error_body("Unable to create uploads directory."));
+        }
+        const auto upload_path = uploads_dir_ / unique_upload_name("photo", extension);
+        std::ofstream file(upload_path, std::ios::binary);
+        if (!file) {
+            return send_text(client_fd, 500, "Internal Server Error", "application/json",
+                             json_error_body("Unable to create upload file."));
+        }
+        file.write(request.body.data(), static_cast<std::streamsize>(request.body.size()));
+        if (!file) {
+            return send_text(client_fd, 500, "Internal Server Error", "application/json",
+                             json_error_body("Unable to write upload file."));
+        }
+        file.flush();
+        file.close();
+        const auto ref = app::make_adventure_source_ref("uploads", upload_path.filename().string());
+        std::ostringstream body;
+        body << "{\"ok\":true,\"sourceImage\":\"" << json_escape(ref) << "\""
+             << ",\"filename\":\"" << json_escape(upload_path.filename().string()) << "\""
+             << ",\"imageUrl\":\"/uploads/raw/" << json_escape(url_encode(upload_path.filename().string())) << "\"}";
         return send_text(client_fd, 200, "OK", "application/json", body.str());
     }
 
@@ -2824,6 +2878,15 @@ bool ImageViewerServer::handle_client(int client_fd) {
             }
             session = std::move(fresh);
         }
+        std::optional<std::filesystem::path> source_image_path;
+        if (preset->requires_start_image) {
+            const app::Paths app_paths(settings_path_.parent_path());
+            source_image_path = app::resolve_adventure_source_path(app_paths, session->source_image);
+            if (!source_image_path) {
+                return send_text(client_fd, 400, "Bad Request", "application/json",
+                                 json_error_body("Starting photo is missing. Upload a new photo and start a new Photo Adventure."));
+            }
+        }
         std::vector<app::ChatTurn> history;
         std::size_t total_chars = 0;
         for (auto it = session->messages.rbegin();
@@ -2873,7 +2936,8 @@ bool ImageViewerServer::handle_client(int client_fd) {
                                                                     parts.image_prompt,
                                                                     session->id,
                                                                     preset->id,
-                                                                    preset->name);
+                                                                    preset->name,
+                                                                    source_image_path);
             if (image_result.ok) {
                 image_file = image_result.filename;
             }
@@ -4639,6 +4703,8 @@ std::string ImageViewerServer::build_game_bot_state_json() const {
         << ",\"presetId\":\"" << json_escape(preset->id) << "\""
         << ",\"presetName\":\"" << json_escape(preset->name) << "\""
         << ",\"imagePerTurn\":" << (preset->image_per_turn ? "true" : "false")
+        << ",\"requiresStartImage\":" << (preset->requires_start_image ? "true" : "false")
+        << ",\"sessionSourceImage\":\"" << json_escape(session ? session->source_image : std::string()) << "\""
         << ",\"imageProvider\":\"" << json_escape(image_config.provider_name) << "\""
         << ",\"imageProviderId\":\"" << json_escape(image_config.provider_id) << "\""
         << ",\"imageModel\":\"" << json_escape(image_config.model) << "\""
@@ -5706,6 +5772,8 @@ main{padding:16px 20px;max-width:980px;margin:0 auto;display:grid;gap:14px;}
 @media (max-width: 640px){.row{grid-template-columns:1fr;}}
 label{display:block;font-weight:600;margin-bottom:6px;}
 select,textarea{width:100%;box-sizing:border-box;background:#0d0d0d;color:#eee;border:1px solid #444;border-radius:8px;padding:10px;font:inherit;}
+input[type=file]{color:#ddd;margin-top:4px;}
+.source-preview{display:block;max-width:240px;max-height:150px;margin-top:10px;border-radius:8px;border:1px solid #2f2f2f;background:#000;object-fit:contain;}
 textarea{resize:vertical;}
 button,a.button{border:none;border-radius:8px;padding:10px 14px;font:inherit;text-decoration:none;display:inline-block;}
 button{background:#2d7dff;color:#fff;cursor:pointer;}
@@ -5755,6 +5823,13 @@ code{background:#222;padding:2px 6px;border-radius:4px;}
     }
     html << R"HTML(</select></div>
 <div id="wordGameDescription" class="small" style="margin-top:8px"></div>
+<div id="sourceImagePanel" hidden style="margin-top:10px">
+<label for="sourceImageFile">Starting photo (required for Photo Adventure)</label>
+<input id="sourceImageFile" type="file" accept="image/png,image/jpeg">
+<div class="actions" style="margin-top:8px"><button id="sourceImageUploadBtn" type="button">Upload starting photo</button>
+<span id="sourceImageStatus" class="status"></span></div>
+<img id="sourceImagePreview" class="source-preview" alt="Starting photo preview" hidden>
+</div>
 <div id="gameBotImageWarning" class="message warn" hidden style="margin-top:10px"></div>
 <div class="actions"><button id="wordGameStartBtn" type="button">Play new game</button>
 <a class="button" href="/adventures">Adventure Gallery</a>
@@ -5845,6 +5920,7 @@ const $ = id => document.getElementById(id);
 let gameBotState = null;
 let gameBotBusy = false;
 let adventureConfirmed = false;
+let selectedSourceImage = '';
 function esc(value) { return String(value == null ? '' : value).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
 function setStatus(id, message, isError) { const el = $(id); if (!el) return; el.textContent = message || ''; el.className = 'status' + (isError ? ' error' : ''); }
 async function apiJson(url, options) {
@@ -5860,23 +5936,35 @@ async function postForm(url, fields) {
   return apiJson(url, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body });
 }
 function imageTurnWarningText() {
-  return 'Illustrated Adventure generates 1 image per gameplay turn using ' +
+  const presetName = gameBotState?.presetName || 'Illustrated Adventure';
+  let text = presetName + ' generates 1 image per gameplay turn using ' +
     (gameBotState?.imageProvider || 'the selected provider') + ' ' +
-    (gameBotState?.imageModel || '') + ' (' + (gameBotState?.imageCostNote || 'approximate cost') +
-    '). Setup questions do not generate images. Approximate only — confirm current pricing with your provider.';
+    (gameBotState?.imageModel || '') + ' (' + (gameBotState?.imageCostNote || 'approximate cost') + ').';
+  if (gameBotState?.requiresStartImage) {
+    text += ' Your starting photo is used as the visual reference every turn; image-editing pricing may differ.';
+  }
+  text += ' Setup questions do not generate images. Approximate only — confirm current pricing with your provider.';
+  return text;
 }
 function refreshGameBotControls() {
   const hasKey = !!(gameBotState && gameBotState.apiKeyConfigured);
   const imageReady = !gameBotState?.imagePerTurn || !!gameBotState?.imageAllowed;
   const ready = hasKey && imageReady;
+  const requiresStartImage = !!gameBotState?.requiresStartImage;
+  const needsNewSource = requiresStartImage && !selectedSourceImage;
+  const needsSessionSource = requiresStartImage && !(gameBotState?.sessionSourceImage);
   const startBtn = $('wordGameStartBtn');
   const sendBtn = $('gameBotSendBtn');
   const input = $('gameBotInput');
   const presetSelect = $('wordGamePresetSelect');
-  if (startBtn) startBtn.disabled = gameBotBusy || !ready;
-  if (sendBtn) sendBtn.disabled = gameBotBusy || !ready;
+  const uploadBtn = $('sourceImageUploadBtn');
+  const sourceFile = $('sourceImageFile');
+  if (startBtn) startBtn.disabled = gameBotBusy || !ready || needsNewSource;
+  if (sendBtn) sendBtn.disabled = gameBotBusy || !ready || needsSessionSource;
   if (input) input.disabled = gameBotBusy;
   if (presetSelect) presetSelect.disabled = gameBotBusy;
+  if (uploadBtn) uploadBtn.disabled = gameBotBusy;
+  if (sourceFile) sourceFile.disabled = gameBotBusy;
 }
 function renderGameBotMessages() {
   const box = $('gameBotMessages');
@@ -5913,16 +6001,25 @@ function applyGameBotState(next) {
   const preset = gamePresets[gameBotState.presetId];
   const description = $('wordGameDescription');
   if (description) description.textContent = preset ? preset.tagline : '';
+  const sourcePanel = $('sourceImagePanel');
+  if (sourcePanel) sourcePanel.hidden = !gameBotState.requiresStartImage;
   const warning = $('gameBotImageWarning');
   if (warning) {
     if (gameBotState.imagePerTurn) {
       warning.hidden = false;
       warning.textContent = gameBotState.imageAllowed
         ? imageTurnWarningText()
-        : 'Illustrated Adventure is not ready: ' + (gameBotState.imageBlockedReason || 'check image generation settings.');
+        : (gameBotState.presetName || 'This adventure') + ' is not ready: ' + (gameBotState.imageBlockedReason || 'check image generation settings.');
     } else {
       warning.hidden = true;
       warning.textContent = '';
+    }
+  }
+  if (gameBotState.requiresStartImage && !selectedSourceImage) {
+    if (gameBotState.sessionSourceImage) {
+      setStatus('sourceImageStatus', 'Starting photo attached to this saved game.');
+    } else {
+      setStatus('sourceImageStatus', 'Upload a starting photo before starting a new Photo Adventure.');
     }
   }
   const title = $('gameBotTitle');
@@ -5952,6 +6049,12 @@ async function selectWordGamePreset() {
   if (gameBotBusy) return;
   gameBotBusy = true;
   adventureConfirmed = false;
+  selectedSourceImage = '';
+  const preview = $('sourceImagePreview');
+  if (preview) { preview.hidden = true; preview.src = ''; }
+  const sourceFile = $('sourceImageFile');
+  if (sourceFile) sourceFile.value = '';
+  setStatus('sourceImageStatus', '');
   refreshGameBotControls();
   setStatus('wordGameStatus', 'Loading preset…');
   try {
@@ -5965,10 +6068,48 @@ async function selectWordGamePreset() {
     refreshGameBotControls();
   }
 }
+async function uploadSourceImage() {
+  if (gameBotBusy) return;
+  const fileInput = $('sourceImageFile');
+  const file = fileInput?.files?.[0];
+  if (!file) { setStatus('sourceImageStatus', 'Choose a starting photo first.', true); return; }
+  gameBotBusy = true;
+  refreshGameBotControls();
+  setStatus('sourceImageStatus', 'Uploading starting photo…');
+  try {
+    const response = await fetch('/api/word-games/source-image', {
+      method: 'POST',
+      headers: { 'Content-Type': file.type || 'application/octet-stream', 'X-Filename': file.name || 'photo' },
+      body: file
+    });
+    let payload = {};
+    try { payload = await response.json(); } catch (_error) {}
+    if (!response.ok || payload.ok === false) throw new Error(payload.error || ('Upload failed (' + response.status + ').'));
+    selectedSourceImage = payload.sourceImage || '';
+    const preview = $('sourceImagePreview');
+    if (preview) {
+      preview.src = payload.imageUrl || '';
+      preview.hidden = !payload.imageUrl;
+    }
+    setStatus('sourceImageStatus', 'Starting photo ready.');
+  } catch (error) {
+    selectedSourceImage = '';
+    const preview = $('sourceImagePreview');
+    if (preview) { preview.hidden = true; preview.src = ''; }
+    setStatus('sourceImageStatus', error instanceof Error ? error.message : 'Upload failed.', true);
+  } finally {
+    gameBotBusy = false;
+    refreshGameBotControls();
+  }
+}
 async function startWordGame() {
   if (gameBotBusy) return;
+  if (gameBotState?.requiresStartImage && !selectedSourceImage) {
+    setStatus('sourceImageStatus', 'Upload a starting photo before starting a new Photo Adventure.', true);
+    return;
+  }
   if (gameBotState?.imagePerTurn) {
-    if (!window.confirm(imageTurnWarningText() + '\n\nStart a new Illustrated Adventure?')) return;
+    if (!window.confirm(imageTurnWarningText() + '\n\nStart a new ' + (gameBotState.presetName || 'game') + '?')) return;
   }
   gameBotBusy = true;
   refreshGameBotControls();
@@ -5976,12 +6117,23 @@ async function startWordGame() {
   setStatus('gameBotChatStatus', '');
   let started = null;
   try {
-    started = await postForm('/api/word-games/start', { preset_id: $('wordGamePresetSelect').value });
+    started = await postForm('/api/word-games/start', {
+      preset_id: $('wordGamePresetSelect').value,
+      source_image: selectedSourceImage || ''
+    });
     if (started.starter) {
       const state = await postForm('/api/word-games/send', { message: started.starter });
       applyGameBotState(state);
     } else {
       applyGameBotState(await apiJson('/api/word-games/state', { cache: 'no-store' }));
+    }
+    if (gameBotState?.requiresStartImage) {
+      selectedSourceImage = '';
+      const preview = $('sourceImagePreview');
+      if (preview) { preview.hidden = true; preview.src = ''; }
+      const sourceFile = $('sourceImageFile');
+      if (sourceFile) sourceFile.value = '';
+      refreshGameBotControls();
     }
     adventureConfirmed = !!gameBotState?.imagePerTurn;
     setStatus('wordGameStatus', 'Started ' + (started.presetName || 'new game') + (started.setup ? '. Answer the setup questions below.' : '.'));
@@ -6029,6 +6181,7 @@ async function sendGameMessage() {
 }
 $('wordGamePresetSelect')?.addEventListener('change', selectWordGamePreset);
 $('wordGameStartBtn')?.addEventListener('click', startWordGame);
+$('sourceImageUploadBtn')?.addEventListener('click', uploadSourceImage);
 $('gameBotSendBtn')?.addEventListener('click', sendGameMessage);
 $('gameBotClearInputBtn')?.addEventListener('click', () => { const input = $('gameBotInput'); if (input) { input.value = ''; input.focus(); } });
 $('gameBotInput')?.addEventListener('keydown', event => {

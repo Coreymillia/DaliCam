@@ -10,6 +10,7 @@
 #include "chat_store.h"
 
 #include <atomic>
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -31,7 +32,10 @@ public:
                app::AssetManager& assets,
                app::Settings& settings,
                const app::Paths& paths,
-               std::string word_game_preset_id = {});
+               std::string word_game_preset_id = {},
+               std::string initial_source_image = {},
+               std::function<void()> request_capture_callback = {},
+               bool allow_auto_capture = true);
     ~ChatScreen() override;
 
     bool handle_key(uint32_t key, bool long_pressed) override;
@@ -63,6 +67,8 @@ private:
     void finish_send(const app::ChatCompletionResult& result);
     void start_word_game_starter();
     void ensure_adventure_setup_message();
+    void create_photo_adventure_session(const std::string& source_ref);
+    void request_adventure_capture();
     void refresh_adventure_image_config();
     void show_adventure_confirm();
     void hide_adventure_confirm();
@@ -113,6 +119,11 @@ private:
     const app::Paths& paths_;
     std::string requested_word_game_preset_id_;
     std::string active_word_game_id_;
+    std::string initial_source_image_;
+    std::string source_image_;
+    std::function<void()> request_capture_callback_;
+    bool allow_auto_capture_{true};
+    bool request_capture_after_load_{false};
     bool auto_start_word_game_{false};
     std::string input_buffer_;
     std::string status_text_;

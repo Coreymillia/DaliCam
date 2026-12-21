@@ -35,6 +35,50 @@ std::string trim_copy(std::string_view value) {
 
 } // namespace
 
+std::string make_adventure_source_ref(std::string_view source, std::string_view filename) {
+    if (source.empty() || filename.empty()) {
+        return {};
+    }
+    return std::string(source) + ":" + std::string(filename);
+}
+
+bool parse_adventure_source_ref(std::string_view ref,
+                                std::string& source,
+                                std::string& filename) {
+    source.clear();
+    filename.clear();
+    const auto separator = ref.find(':');
+    if (separator == std::string_view::npos) {
+        return false;
+    }
+    source = std::string(ref.substr(0, separator));
+    filename = std::string(ref.substr(separator + 1));
+    if ((source != "camera" && source != "uploads") || filename.empty()) {
+        return false;
+    }
+    if (std::filesystem::path(filename).filename().string() != filename) {
+        return false;
+    }
+    return true;
+}
+
+std::optional<std::filesystem::path> resolve_adventure_source_path(
+    const Paths& paths,
+    std::string_view ref) {
+    std::string source;
+    std::string filename;
+    if (!parse_adventure_source_ref(ref, source, filename)) {
+        return std::nullopt;
+    }
+    const auto path = source == "camera" ? paths.camera_dir() / filename
+                                         : paths.uploads_dir() / filename;
+    std::error_code exists_error;
+    if (!std::filesystem::is_regular_file(path, exists_error) || exists_error) {
+        return std::nullopt;
+    }
+    return path;
+}
+
 AdventureImageConfig adventure_image_config(const Settings& settings) {
     AdventureImageConfig config;
     config.provider = Settings::provider_from_setting(settings.generation_provider);
@@ -81,17 +125,26 @@ bool adventure_image_available(const Settings& settings, std::string& reason) {
     return true;
 }
 
-AdventureImageResult generate_adventure_image(const Settings& settings,
-                                              const Paths& paths,
-                                              std::string_view prompt,
-                                              std::string_view session_id,
-                                              std::string_view preset_id,
-                                              std::string_view preset_label) {
+AdventureImageResult generate_adventure_image(
+    const Settings& settings,
+    const Paths& paths,
+    std::string_view prompt,
+    std::string_view session_id,
+    std::string_view preset_id,
+    std::string_view preset_label,
+    const std::optional<std::filesystem::path>& source_image_path) {
     AdventureImageResult output;
     std::string reason;
     if (!adventure_image_available(settings, reason)) {
         output.message = reason;
         return output;
+    }
+    if (source_image_path) {
+        std::error_code source_error;
+        if (!std::filesystem::is_regular_file(*source_image_path, source_error) || source_error) {
+            output.message = "Starting photo is missing.";
+            return output;
+        }
     }
 
     std::error_code filesystem_error;
@@ -107,9 +160,16 @@ AdventureImageResult generate_adventure_image(const Settings& settings,
     }
 
     const auto config = adventure_image_config(settings);
-    std::string full_prompt = trim_copy(prompt);
+    const std::string scene_prompt = trim_copy(prompt);
+    std::string full_prompt = scene_prompt;
     if (full_prompt.empty()) {
         full_prompt = "An illustrated choose-your-own-adventure scene";
+    }
+    if (source_image_path) {
+        full_prompt += "\n\nUse the attached starting photo as the visual reference: "
+                       "preserve its setting, main subject, architecture, lighting, color palette, "
+                       "and atmosphere as much as possible while illustrating this moment. "
+                       "Do not include text, captions, logos, UI, or watermarks.";
     }
     const auto output_path = paths.build_adventure_path("adventure", ".jpg");
     const ImageGenerationResult result =
@@ -118,25 +178,28 @@ AdventureImageResult generate_adventure_image(const Settings& settings,
                                             config.model,
                                             full_prompt,
                                             output_path,
-                                            paths.temp_dir())
+                                            paths.temp_dir(),
+                                            source_image_path)
             : (config.provider == GenerationProvider::Meta
                    ? generate_meta_image_request(config.api_key,
                                                  config.model,
                                                  full_prompt,
                                                  output_path,
-                                                 paths.temp_dir())
+                                                 paths.temp_dir(),
+                                                 source_image_path)
                    : generate_gemini_image_request(config.api_key,
                                                    config.model,
                                                    full_prompt,
                                                    output_path,
-                                                   paths.temp_dir()));
+                                                   paths.temp_dir(),
+                                                   source_image_path));
     if (!result.ok) {
         output.message = result.message.empty() ? "Image generation failed." : result.message;
         return output;
     }
 
     platform::image_metadata::ImageMetadata metadata;
-    metadata.prompt = full_prompt;
+    metadata.prompt = scene_prompt.empty() ? full_prompt : scene_prompt;
     metadata.full_prompt = full_prompt;
     metadata.provider = config.provider_id;
     metadata.model = config.model;

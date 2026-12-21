@@ -132,7 +132,11 @@ std::string serialize_session(const Session& session) {
         out << "preset_id=" << escape_value(session.preset_id) << '\n';
     }
     out << "created_at=" << escape_value(session.created_at) << '\n';
-    out << "updated_at=" << escape_value(session.updated_at) << "\n\n";
+    out << "updated_at=" << escape_value(session.updated_at) << '\n';
+    if (!session.source_image.empty()) {
+        out << "source_image=" << escape_value(session.source_image) << '\n';
+    }
+    out << '\n';
     for (const auto& message : session.messages) {
         out << "[message]\n";
         out << "role=" << escape_value(message.role) << '\n';
@@ -772,6 +776,9 @@ std::optional<Session> load_session(const std::filesystem::path& root,
             }
             else if (key == "updated_at") {
                 session.updated_at = value;
+            }
+            else if (key == "source_image") {
+                session.source_image = value;
             }
         }
         else if (section == "message") {

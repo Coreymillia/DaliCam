@@ -89,18 +89,35 @@ ChatScreen::ChatScreen(viewmodel::BaseViewModel& view_model_ref,
                        app::AssetManager& assets_ref,
                        app::Settings& settings,
                        const app::Paths& paths,
-                       std::string word_game_preset_id)
+                       std::string word_game_preset_id,
+                       std::string initial_source_image,
+                       std::function<void()> request_capture_callback,
+                       bool allow_auto_capture)
     : BaseScreen(view_model_ref, assets_ref),
       settings_(settings),
       paths_(paths),
-      requested_word_game_preset_id_(std::move(word_game_preset_id)) {
+      requested_word_game_preset_id_(std::move(word_game_preset_id)),
+      initial_source_image_(std::move(initial_source_image)),
+      request_capture_callback_(std::move(request_capture_callback)),
+      allow_auto_capture_(allow_auto_capture) {
     init();
     worker_timer_ = lv_timer_create(worker_timer_cb, 120, this);
     load_chat_context();
     const auto* initial_preset = active_word_game_preset();
     const bool should_auto_start = auto_start_word_game_;
     auto_start_word_game_ = false;
-    if (initial_preset && initial_preset->setup_message != nullptr) {
+    if (initial_preset && initial_preset->requires_start_image &&
+        !initial_source_image_.empty()) {
+        create_photo_adventure_session(initial_source_image_);
+        initial_source_image_.clear();
+    }
+    else if (initial_preset && initial_preset->requires_start_image &&
+             source_image_.empty()) {
+        if (allow_auto_capture_ && request_capture_callback_) {
+            request_capture_after_load_ = true;
+        }
+    }
+    else if (initial_preset && initial_preset->setup_message != nullptr) {
         ensure_adventure_setup_message();
     }
     view_model().set_header_status(active_word_game_preset() ? "GAME BOT" : "CHAT");
@@ -109,7 +126,8 @@ ChatScreen::ChatScreen(viewmodel::BaseViewModel& view_model_ref,
     refresh_input();
     refresh_buttons();
     refresh_focus();
-    if (should_auto_start && !(initial_preset && initial_preset->setup_message != nullptr)) {
+    if (should_auto_start && !(initial_preset && initial_preset->setup_message != nullptr) &&
+        !request_capture_after_load_) {
         start_word_game_starter();
     }
 }
@@ -489,6 +507,7 @@ void ChatScreen::load_chat_context() {
     session_id_.clear();
     session_title_ = "New Chat";
     messages_.clear();
+    source_image_.clear();
     auto_start_word_game_ = false;
 
     if (requested_preset) {
@@ -547,6 +566,7 @@ void ChatScreen::load_chat_context() {
             if (session) {
                 session_title_ = session->title;
                 messages_ = session->messages;
+                source_image_ = session->source_image;
                 if (messages_.empty()) {
                     auto_start_word_game_ = true;
                 }
@@ -578,6 +598,7 @@ void ChatScreen::load_chat_context() {
             if (session) {
                 session_title_ = session->title;
                 messages_ = session->messages;
+                source_image_ = session->source_image;
             }
             else {
                 session_id_.clear();
@@ -633,8 +654,13 @@ void ChatScreen::switch_to_mode(bool game_mode, bool auto_start_new_game) {
     load_chat_context();
     const bool should_auto_start = auto_start_new_game && auto_start_word_game_;
     auto_start_word_game_ = false;
-    if (const auto* preset = active_word_game_preset();
-        preset && preset->setup_message != nullptr) {
+    const auto* mode_preset = active_word_game_preset();
+    if (mode_preset && mode_preset->requires_start_image && source_image_.empty()) {
+        if (allow_auto_capture_ && request_capture_callback_) {
+            request_capture_after_load_ = true;
+        }
+    }
+    else if (mode_preset && mode_preset->setup_message != nullptr) {
         ensure_adventure_setup_message();
     }
     view_model().set_header_status(active_word_game_preset() ? "GAME BOT" : "CHAT");
@@ -685,6 +711,9 @@ void ChatScreen::ensure_adventure_setup_message() {
     if (!preset || preset->setup_message == nullptr || !messages_.empty() || session_id_.empty()) {
         return;
     }
+    if (preset->requires_start_image && source_image_.empty()) {
+        return;
+    }
     platform::chat::Message setup;
     setup.role = "assistant";
     setup.content = preset->setup_message;
@@ -712,14 +741,59 @@ void ChatScreen::ensure_adventure_setup_message() {
         platform::chat::history_limit_bytes(settings_.chat_history_limit_mb));
 }
 
+void ChatScreen::create_photo_adventure_session(const std::string& source_ref) {
+    const auto* preset = active_word_game_preset();
+    if (!preset) {
+        return;
+    }
+    const auto chat_root = platform::chat::root_from_settings_path(paths_.settings_file());
+    std::string store_error;
+    (void) platform::chat::ensure_directories(chat_root, store_error);
+    platform::chat::Session fresh;
+    fresh.id = platform::chat::make_session_id();
+    fresh.title = preset->name;
+    fresh.preset_id = preset->id;
+    fresh.created_at = platform::chat::make_message_timestamp();
+    fresh.updated_at = fresh.created_at;
+    fresh.source_image = source_ref;
+    if (!platform::chat::save_session(
+            chat_root,
+            fresh,
+            store_error,
+            platform::chat::history_limit_bytes(settings_.chat_history_limit_mb))) {
+        set_status(store_error.empty() ? "Could not start Photo Adventure"
+                                       : "Photo Adventure failed: " + store_error);
+        return;
+    }
+    session_id_ = fresh.id;
+    session_title_ = fresh.title;
+    source_image_ = source_ref;
+    messages_.clear();
+    save_selected_session_state(session_id_);
+    ensure_adventure_setup_message();
+}
+
+void ChatScreen::request_adventure_capture() {
+    if (!request_capture_callback_) {
+        set_status("Camera capture is unavailable");
+        return;
+    }
+    request_capture_after_load_ = false;
+    request_capture_callback_();
+}
+
 void ChatScreen::show_adventure_confirm() {
     if (!adventure_confirm_overlay_) {
         return;
     }
     if (adventure_confirm_hint_) {
-        const std::string hint = std::string("1 paid image per turn via ") +
-                                 image_provider_name_ + " " + image_model_ +
-                                 ". Provider charges may apply.";
+        std::string hint = std::string("1 paid image per turn via ") +
+                           image_provider_name_ + " " + image_model_ + ".";
+        if (const auto* preset = active_word_game_preset();
+            preset && preset->requires_start_image) {
+            hint += " Uses your starting photo as reference.";
+        }
+        hint += " Provider charges may apply.";
         lv_label_set_text(adventure_confirm_hint_, hint.c_str());
     }
     hide_clear_confirm();
@@ -750,6 +824,8 @@ void ChatScreen::start_adventure_image(const std::string& prompt, int message_in
     const auto chat_root = platform::chat::root_from_settings_path(paths_copy.settings_file());
     const auto preset_id = std::string(preset->id);
     const auto preset_label = std::string(preset->name);
+    const auto source_ref = source_image_;
+    const bool requires_source = preset->requires_start_image;
     std::thread([state,
                  settings_copy,
                  paths_copy,
@@ -757,14 +833,34 @@ void ChatScreen::start_adventure_image(const std::string& prompt, int message_in
                  session_id,
                  preset_id,
                  preset_label,
+                 source_ref,
+                 requires_source,
                  prompt,
                  message_index]() {
-        auto result = app::generate_adventure_image(settings_copy,
-                                                    paths_copy,
-                                                    prompt,
-                                                    session_id,
-                                                    preset_id,
-                                                    preset_label);
+        app::AdventureImageResult result;
+        if (requires_source) {
+            const auto source_path = app::resolve_adventure_source_path(paths_copy, source_ref);
+            if (!source_path) {
+                result.message = "Starting photo is missing.";
+            }
+            else {
+                result = app::generate_adventure_image(settings_copy,
+                                                       paths_copy,
+                                                       prompt,
+                                                       session_id,
+                                                       preset_id,
+                                                       preset_label,
+                                                       source_path);
+            }
+        }
+        else {
+            result = app::generate_adventure_image(settings_copy,
+                                                   paths_copy,
+                                                   prompt,
+                                                   session_id,
+                                                   preset_id,
+                                                   preset_label);
+        }
         std::string store_error;
         auto session = platform::chat::load_session(chat_root, session_id, store_error);
         if (session && message_index >= 0 &&
@@ -958,8 +1054,13 @@ void ChatScreen::refresh_messages() {
     if (messages_.empty()) {
         auto* empty = lv_label_create(messages_panel_);
         if (const auto* preset = active_word_game_preset()) {
-            const std::string hint = std::string("Game Bot: ") + preset->name +
-                                     "\nPress NEW to start a new game, or type a move.";
+            std::string hint = std::string("Game Bot: ") + preset->name;
+            if (preset->requires_start_image && source_image_.empty()) {
+                hint += "\nPress NEW to take a starting photo.";
+            }
+            else {
+                hint += "\nPress NEW to start a new game, or type a move.";
+            }
             lv_label_set_text(empty, hint.c_str());
         }
         else {
@@ -1858,6 +1959,11 @@ void ChatScreen::new_chat() {
     hide_clear_confirm();
     hide_adventure_confirm();
     adventure_confirmed_ = false;
+    if (const auto* preset = active_word_game_preset();
+        preset && preset->requires_start_image && request_capture_callback_) {
+        request_adventure_capture();
+        return;
+    }
     std::string error;
     if (!create_new_session(error)) {
         set_status(error.empty() ? "Could not start a new chat" : "New chat failed: " + error);
@@ -1897,6 +2003,23 @@ void ChatScreen::clear_chat() {
                 return;
             }
         }
+    }
+    if (const auto* preset = active_word_game_preset();
+        preset && preset->requires_start_image && request_capture_callback_) {
+        session_id_.clear();
+        session_title_ = "New Chat";
+        messages_.clear();
+        source_image_.clear();
+        save_selected_session_state({});
+        input_buffer_.clear();
+        status_text_.clear();
+        refresh_header();
+        refresh_messages();
+        refresh_input();
+        refresh_buttons();
+        refresh_focus();
+        request_adventure_capture();
+        return;
     }
     std::string error;
     const bool created = create_new_session(error);
@@ -2075,6 +2198,7 @@ void ChatScreen::load_selected_history() {
     session_id_ = session->id;
     session_title_ = session->title;
     messages_ = session->messages;
+    source_image_ = session->source_image;
     if (const auto* preset = app::find_word_game_preset(session->preset_id)) {
         active_word_game_id_ = preset->id;
     }
@@ -2124,6 +2248,15 @@ void ChatScreen::start_word_game_starter() {
     if (!preset) {
         return;
     }
+    if (preset->requires_start_image && source_image_.empty()) {
+        if (request_capture_callback_) {
+            request_adventure_capture();
+        }
+        else {
+            set_status("Press NEW to take a starting photo");
+        }
+        return;
+    }
     if (preset->setup_message != nullptr) {
         ensure_adventure_setup_message();
         refresh_header();
@@ -2156,6 +2289,11 @@ void ChatScreen::begin_send() {
         std::string reason;
         if (!app::adventure_image_available(settings_, reason)) {
             set_status(reason);
+            return;
+        }
+        if (active_preset->requires_start_image &&
+            (!app::resolve_adventure_source_path(paths_, source_image_))) {
+            set_status("Starting photo missing; press NEW to take one");
             return;
         }
         if (!adventure_confirmed_) {
@@ -2336,6 +2474,12 @@ void ChatScreen::finish_send(const app::ChatCompletionResult& result) {
 void ChatScreen::worker_timer_cb(lv_timer_t* timer) {
     auto* screen = static_cast<ChatScreen*>(lv_timer_get_user_data(timer));
     if (!screen) {
+        return;
+    }
+
+    if (screen->request_capture_after_load_) {
+        screen->request_capture_after_load_ = false;
+        screen->request_adventure_capture();
         return;
     }
 

@@ -37,6 +37,7 @@ struct Session {
     std::string preset_id;
     std::string created_at;
     std::string updated_at;
+    std::string source_image;
     std::vector<Message> messages;
 };
 

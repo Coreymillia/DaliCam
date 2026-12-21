@@ -16,6 +16,7 @@
 #include <cstdint>
 
 #include <memory>
+#include <string>
 
 namespace app {
 
@@ -38,6 +39,7 @@ public:
     void show_word_game_screen();
     void request_page(model::AppPage page);
     void request_capture();
+    void request_game_capture();
     void request_gallery(bool ai_gallery);
     void flush_requested_page();
     bool handle_key(uint32_t key, bool long_pressed);
@@ -60,6 +62,9 @@ private:
     bool pending_capture_ = false;
     bool pending_gallery_ = false;
     bool pending_gallery_ai_ = false;
+    bool pending_game_capture_ = false;
+    bool skip_auto_game_capture_ = false;
+    std::string pending_game_capture_source_;
 };
 
 } // namespace app

@@ -6,6 +6,7 @@
 
 #include "screen_manager.h"
 
+#include "adventure_image.h"
 #include "apple_screen.h"
 #include "butter_screen.h"
 #include "chat_screen.h"
@@ -60,7 +61,28 @@ void ScreenManager::start() {
 }
 
 void ScreenManager::show_apple_screen() {
-    load_screen(std::make_unique<screen::AppleScreen>(view_model_, assets_, settings_, paths_));
+    auto apple = std::make_unique<screen::AppleScreen>(
+        view_model_,
+        assets_,
+        settings_,
+        paths_,
+        [this](const std::filesystem::path& path) {
+            pending_game_capture_ = false;
+            skip_auto_game_capture_ = false;
+            pending_game_capture_source_ =
+                app::make_adventure_source_ref("camera", path.filename().string());
+            view_model_.show_word_game_page();
+        },
+        [this]() {
+            pending_game_capture_ = false;
+            skip_auto_game_capture_ = true;
+            pending_game_capture_source_.clear();
+            view_model_.show_word_game_page();
+        });
+    if (pending_game_capture_) {
+        apple->start_game_capture();
+    }
+    load_screen(std::move(apple));
     loaded_page_ = model::AppPage::Apple;
     has_loaded_page_ = true;
 }
@@ -78,8 +100,22 @@ void ScreenManager::show_chat_screen() {
 }
 
 void ScreenManager::show_word_game_screen() {
+    std::string initial_source;
+    if (!pending_game_capture_source_.empty()) {
+        initial_source = std::move(pending_game_capture_source_);
+        pending_game_capture_source_.clear();
+    }
+    const bool allow_auto_capture = !skip_auto_game_capture_;
+    skip_auto_game_capture_ = false;
     load_screen(std::make_unique<screen::ChatScreen>(
-        view_model_, assets_, settings_, paths_, settings_.word_game_preset));
+        view_model_,
+        assets_,
+        settings_,
+        paths_,
+        settings_.word_game_preset,
+        std::move(initial_source),
+        [this]() { request_game_capture(); },
+        allow_auto_capture));
     loaded_page_ = model::AppPage::WordGame;
     has_loaded_page_ = true;
 }
@@ -105,6 +141,12 @@ void ScreenManager::request_page(model::AppPage page) {
     }
 
     page_switch_scheduled_ = lv_async_call(flush_requested_page_async, this) == LV_RESULT_OK;
+}
+
+void ScreenManager::request_game_capture() {
+    pending_game_capture_ = true;
+    pending_game_capture_source_.clear();
+    view_model_.show_apple_page();
 }
 
 void ScreenManager::request_capture() {

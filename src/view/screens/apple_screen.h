@@ -10,6 +10,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -31,10 +32,13 @@ public:
     AppleScreen(viewmodel::BaseViewModel& view_model,
                 app::AssetManager& assets,
                 app::Settings& settings,
-                const app::Paths& paths);
+                const app::Paths& paths,
+                std::function<void(const std::filesystem::path&)> game_capture_confirm_callback = {},
+                std::function<void()> game_capture_cancel_callback = {});
     ~AppleScreen() override;
 
     bool handle_key(uint32_t key, bool long_pressed) override;
+    void start_game_capture();
 
 private:
     struct TranscribeState;
@@ -65,6 +69,7 @@ private:
         Capture,
         GenerateFromSelection,
         DeleteGalleryImage,
+        GameStartPhoto,
     };
 
     struct GalleryItem {
@@ -172,6 +177,10 @@ private:
     std::uint32_t filter_frame_seed_{0};
     std::unique_ptr<platform::camera::PreviewSession> preview_session_;
     std::filesystem::path pending_confirm_source_path_;
+    std::filesystem::path last_saved_capture_path_;
+    std::function<void(const std::filesystem::path&)> game_capture_confirm_callback_;
+    std::function<void()> game_capture_cancel_callback_;
+    bool game_capture_mode_{false};
     std::string action_status_;
     GalleryKind gallery_kind_{GalleryKind::Ai};
     ConfirmAction confirm_action_{ConfirmAction::None};

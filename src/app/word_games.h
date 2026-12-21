@@ -19,6 +19,7 @@ struct WordGamePreset {
     const char* system_prompt;
     const char* starter_prompt;
     bool image_per_turn{false};
+    bool requires_start_image{false};
     const char* setup_message{nullptr};
 };
 

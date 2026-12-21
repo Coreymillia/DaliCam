@@ -182,10 +182,14 @@ struct AppleScreen::TranscribeState {
 AppleScreen::AppleScreen(viewmodel::BaseViewModel& view_model,
                          app::AssetManager& assets,
                          app::Settings& settings,
-                         const app::Paths& paths)
+                         const app::Paths& paths,
+                         std::function<void(const std::filesystem::path&)> game_capture_confirm_callback,
+                         std::function<void()> game_capture_cancel_callback)
     : BaseScreen(view_model, assets),
       settings_(settings),
       paths_(paths),
+      game_capture_confirm_callback_(std::move(game_capture_confirm_callback)),
+      game_capture_cancel_callback_(std::move(game_capture_cancel_callback)),
       prompt_buffer_(),
       preview_session_(std::make_unique<platform::camera::PreviewSession>()) {
     init();
@@ -528,6 +532,22 @@ void AppleScreen::hide_generating_overlay() {
     }
 }
 
+void AppleScreen::start_game_capture() {
+    game_capture_mode_ = true;
+    confirm_action_ = ConfirmAction::None;
+    action_status_.clear();
+    show_preview_mode();
+    if (!preview_session_ || !preview_session_->running()) {
+        return;
+    }
+    if (!capture_live_preview_frame()) {
+        action_status_ = "Warming up...";
+        refresh_status_display();
+    }
+    action_status_ = "Take photo";
+    refresh_status_display();
+}
+
 bool AppleScreen::handle_key(uint32_t key, bool long_pressed) {
     if (long_pressed) {
         return false;
@@ -589,6 +609,10 @@ bool AppleScreen::handle_key(uint32_t key, bool long_pressed) {
             if (live_preview_frame_.empty() || live_preview_width_ <= 0 || live_preview_height_ <= 0) {
                 action_status_ = "Warming up...";
                 refresh_status_display();
+            }
+            else if (game_capture_mode_) {
+                confirm_action_ = ConfirmAction::GameStartPhoto;
+                show_capture_confirm_mode();
             }
             else if (save_preview_frame_to_gallery()) {
                 action_status_ = "Photo saved";
@@ -717,6 +741,23 @@ bool AppleScreen::handle_key(uint32_t key, bool long_pressed) {
         }
 
         if (is_yes_key(key)) {
+            if (confirm_action_ == ConfirmAction::GameStartPhoto) {
+                if (!save_preview_frame_to_gallery()) {
+                    action_status_ = "Save failed";
+                    refresh_status_display();
+                    show_preview_mode();
+                    return true;
+                }
+                pending_confirm_source_path_.clear();
+                confirm_action_ = ConfirmAction::None;
+                game_capture_mode_ = false;
+                action_status_.clear();
+                const auto callback = game_capture_confirm_callback_;
+                if (callback) {
+                    callback(last_saved_capture_path_);
+                }
+                return true;
+            }
             if (confirm_action_ == ConfirmAction::GenerateFromSelection) {
                 if (pending_confirm_source_path_.empty()) {
                     action_status_ = "No selected photo available";
@@ -791,6 +832,15 @@ bool AppleScreen::handle_key(uint32_t key, bool long_pressed) {
             confirm_action_ = ConfirmAction::None;
             action_status_.clear();
             refresh_status_display();
+            if (action == ConfirmAction::GameStartPhoto) {
+                game_capture_mode_ = false;
+                show_prompt_mode();
+                const auto callback = game_capture_cancel_callback_;
+                if (callback) {
+                    callback();
+                }
+                return true;
+            }
             if (action == ConfirmAction::DeleteGalleryImage) {
                 open_gallery(gallery_kind_);
                 return true;
@@ -801,6 +851,15 @@ bool AppleScreen::handle_key(uint32_t key, bool long_pressed) {
 
         if (is_no_key(key)) {
             const auto action = confirm_action_;
+            if (action == ConfirmAction::GameStartPhoto) {
+                pending_confirm_source_path_.clear();
+                confirm_action_ = ConfirmAction::None;
+                game_capture_mode_ = true;
+                action_status_.clear();
+                show_preview_mode();
+                (void) capture_live_preview_frame();
+                return true;
+            }
             if (action == ConfirmAction::Capture) {
                 if (!save_preview_frame_to_gallery()) {
                     LOG_WARN("failed to save live preview frame to gallery");
@@ -838,9 +897,17 @@ bool AppleScreen::handle_key(uint32_t key, bool long_pressed) {
         }
 
         if (key == LV_KEY_ESC) {
+            const bool was_game_capture = game_capture_mode_;
             confirm_action_ = ConfirmAction::None;
+            game_capture_mode_ = false;
             action_status_.clear();
             show_prompt_mode();
+            if (was_game_capture) {
+                const auto callback = game_capture_cancel_callback_;
+                if (callback) {
+                    callback();
+                }
+            }
             return true;
         }
 
@@ -850,7 +917,11 @@ bool AppleScreen::handle_key(uint32_t key, bool long_pressed) {
                 refresh_status_display();
                 return true;
             }
-            confirm_action_ = ConfirmAction::Capture;
+            confirm_action_ = game_capture_mode_ ? ConfirmAction::GameStartPhoto
+                                                 : ConfirmAction::Capture;
+            if (game_capture_mode_) {
+                action_status_.clear();
+            }
             show_capture_confirm_mode();
             return true;
         }
@@ -1520,6 +1591,10 @@ void AppleScreen::show_capture_confirm_mode() {
             label_text = "Delete selected image? Y / N";
             action_status_ = "Press Y to delete or N to cancel";
         }
+        else if (confirm_action_ == ConfirmAction::GameStartPhoto) {
+            label_text = "Use this photo? Y = use   N = retake   Esc = cancel";
+            action_status_ = "Use this photo?";
+        }
         lv_label_set_text(confirm_label_, label_text);
         lv_obj_remove_flag(confirm_label_, LV_OBJ_FLAG_HIDDEN);
     }
@@ -1684,6 +1759,7 @@ bool AppleScreen::save_preview_frame_to_gallery() {
         return false;
     }
 
+    last_saved_capture_path_ = saved_path;
     set_preview_image(saved_path);
     return true;
 }

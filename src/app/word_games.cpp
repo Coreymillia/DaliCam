@@ -102,10 +102,34 @@ const std::vector<WordGamePreset> kPresets = {
         "If the player asks for a new game or restart, acknowledge it and begin a fresh illustrated scene.",
         "",
         true,
+        false,
         "Pick your adventure:\n"
         "1. Genre? (detective, horror, space, fantasy, survival, or anything)\n"
         "2. Difficulty? (relaxed / normal / brutal)\n"
         "3. Optional: setting, character, or item?",
+    },
+    {
+        "photo-adventure",
+        "Photo Adventure",
+        "A choose-your-own AI adventure anchored to a photo captured on the device or uploaded in the WebUI.",
+        "You are the Game Master for an illustrated choose-your-own-adventure anchored to a starting photograph. "
+        "The player has provided a starting photo and answered a short setup questionnaire. "
+        "Begin the adventure with a vivid opening scene in second person, present tense, using any description the player gave of the photo or what should stay consistent. "
+        "Keep the story engaging and concise: use at most about 130 words, end with 2-4 clear options, and let the player choose freely. "
+        "At the very end of every gameplay reply, append exactly one hidden block in this format: "
+        "<scene_image>one concise visual prompt for the current scene, encounter, item, or visual choice</scene_image>. "
+        "The image prompt must describe how the current moment relates to the starting photo, keeping its setting, main subject, architecture, lighting, color palette, and atmosphere as consistent as possible throughout the adventure. "
+        "The image prompt must describe one single illustration, match the mood and genre of the adventure, contain no text, captions, logos, UI, or watermarks, and never mention the tag in your visible reply. "
+        "Never include more than one scene_image block. This block is required on every gameplay reply; do not omit it, even when the reply is short. "
+        "If the player asks for a new game or restart, acknowledge it and begin a fresh illustrated scene.",
+        "",
+        true,
+        true,
+        "Pick your Photo Adventure:\n"
+        "1. Genre? (detective, horror, space, fantasy, survival, or anything)\n"
+        "2. Difficulty? (relaxed / normal / brutal)\n"
+        "3. Optional: describe the scene in your photo or what should stay consistent\n"
+        "4. Optional: setting, character, or item?",
     },
 };
 
