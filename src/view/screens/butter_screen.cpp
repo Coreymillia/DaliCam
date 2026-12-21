@@ -375,13 +375,6 @@ void ButterScreen::build_content(lv_obj_t* content) {
     lv_textarea_set_placeholder_text(deepseek_key_textarea_, "Paste DeepSeek key (chat only)");
     lv_textarea_set_cursor_pos(deepseek_key_textarea_, LV_TEXTAREA_CURSOR_LAST);
 
-    personality_row_ = make_row("Image Style");
-    personality_dropdown_ = lv_dropdown_create(personality_row_);
-    style_control(personality_dropdown_);
-    const auto personality_options = personality_dropdown_options();
-    lv_dropdown_set_options(personality_dropdown_, personality_options.c_str());
-    lv_obj_add_event_cb(personality_dropdown_, personality_dropdown_changed_cb, LV_EVENT_VALUE_CHANGED, this);
-
     chat_personality_row_ = make_row("Chat Persona");
     chat_personality_dropdown_ = lv_dropdown_create(chat_personality_row_);
     style_control(chat_personality_dropdown_);
@@ -399,6 +392,13 @@ void ButterScreen::build_content(lv_obj_t* content) {
     const auto voice_options = voice_dropdown_options();
     lv_dropdown_set_options(voice_dropdown_, voice_options.c_str());
     lv_obj_add_event_cb(voice_dropdown_, voice_dropdown_changed_cb, LV_EVENT_VALUE_CHANGED, this);
+
+    personality_row_ = make_row("Image Style");
+    personality_dropdown_ = lv_dropdown_create(personality_row_);
+    style_control(personality_dropdown_);
+    const auto personality_options = personality_dropdown_options();
+    lv_dropdown_set_options(personality_dropdown_, personality_options.c_str());
+    lv_obj_add_event_cb(personality_dropdown_, personality_dropdown_changed_cb, LV_EVENT_VALUE_CHANGED, this);
 
     word_game_group_row_ = make_row("> Word Games");
     word_game_group_label_ = lv_obj_get_child(word_game_group_row_, 0);
@@ -1275,10 +1275,10 @@ void ButterScreen::focus_previous() {
         FocusField::ChatPersonality,
         FocusField::VoiceMode,
         FocusField::Voice,
+        FocusField::Personality,
         FocusField::WordGameGroup,
         FocusField::WordGamePreset,
         FocusField::WordGamePlay,
-        FocusField::Personality,
         FocusField::CameraFilter,
         FocusField::Screensaver,
         FocusField::ScreensaverTimeout,
@@ -1312,10 +1312,10 @@ void ButterScreen::focus_next() {
         FocusField::ChatPersonality,
         FocusField::VoiceMode,
         FocusField::Voice,
+        FocusField::Personality,
         FocusField::WordGameGroup,
         FocusField::WordGamePreset,
         FocusField::WordGamePlay,
-        FocusField::Personality,
         FocusField::CameraFilter,
         FocusField::Screensaver,
         FocusField::ScreensaverTimeout,
