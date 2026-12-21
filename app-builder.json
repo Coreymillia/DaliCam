@@ -1,7 +1,7 @@
 {
   "app_name": "DaliCam",
   "package_name": "dalicam",
-  "version": "0.1.8",
+  "version": "0.1.9",
   "description": "CardputerZero AI camera, image, video, and chatbot workflow app with Gemini, OpenAI, Meta, and DeepSeek chat models",
   "store": {
     "summary": "Device-first AI camera, gallery, FX, screensaver, and Online Listings app for CardputerZero",
