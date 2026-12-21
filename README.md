@@ -13,7 +13,7 @@ DaliCam currently provides:
 - prompt-driven image generation and editing
 - **Image Style** preset selection (artist, cultural-style, and Reality Lab looks), including a custom style workflow
 - model selection for Gemini, OpenAI, and Meta image models
-- galleries for camera photos, generated images, and uploads
+- galleries for camera photos, generated images, and uploads, plus a WebUI **Adventure Gallery** for Game Bot illustrations
 - a WebUI for settings and image management
 - image upload from the browser for testing and comparison
 - remote capture from the WebUI
@@ -137,6 +137,8 @@ The device has two gallery modes:
 - **AI Gallery** — generated images
 - **Photo Gallery** — camera captures and uploaded images
 
+Game Bot adventure illustrations from **Illustrated Adventure** and **Photo Adventure** are **not** added to the device AI Gallery. They appear inline in Game Bot chats and are browsable in the WebUI **Adventure Gallery** (`/adventures`). Photo Adventure starting photos stay in the normal camera or uploads gallery.
+
 Gallery controls:
 
 - **F** or **Up**: move to the previous image
@@ -166,27 +168,27 @@ From live preview, pressing **Enter** opens the capture confirmation before cont
 
 The settings screen uses a compact scrollable row layout with collapsible sections:
 
-- **API Keys** — collapsible group for Provider, API key, and Model (summary shows provider and whether a key is set)
-- **Chat & Voice** — collapsible group for Chat provider/model, DeepSeek key, Chat persona, Voice mode, and Voice
-- **Provider** — Gemini, OpenAI, or Meta
-- **API key** — for the selected provider (Gemini, OpenAI, or Meta); each provider keeps its own saved key
-- **Model** — for the selected provider
-- **Chat provider** — Gemini, OpenAI, Meta, or DeepSeek (chat-only; DeepSeek is not an image provider)
-- **Chat model** — text model used by the Chatbot for the selected chat provider
-- **DeepSeek key** — DeepSeek API key for chat only (chat-only provider; separate from image providers)
+- **API Keys** — collapsible group containing:
+  - **Provider** — Gemini, OpenAI, or Meta
+  - **API key** — for the selected provider; each provider keeps its own saved key
+  - **Model** — for the selected provider
+- **Chat & Voice** — collapsible group containing:
+  - **Chat provider** — Gemini, OpenAI, Meta, or DeepSeek (chat-only; DeepSeek is not an image provider)
+  - **Chat model** — text model used by the Chatbot for the selected chat provider
+  - **DeepSeek key** — DeepSeek API key for chat only (separate from image providers)
+  - **Chat Persona** — conversational persona used by the Chatbot (how it should talk)
+  - **Voice mode** — Off/On for on-device voice input and spoken replies (**requires a Gemini API key**)
+  - **Voice** — Auto (chat persona voice) or one of 30 Gemini voice names (Gemini key required)
 - **Image Style** — image generation style preset (what the image should look like)
-- **Chat Persona** — conversational persona used by the Chatbot (how it should talk)
+- **Word Games** — collapsed group for choosing a preset game (**Brutal Survival**, **Relaxing Mystery**, **Detective Case**, **Word Duel**, **Illustrated Adventure**, or **Photo Adventure**) and launching it with **Play**, **Enter**, or **Fn+I**. The collapsed row shows the currently selected game name.
 - **FX Filter** — default live camera filter (Original, Solarize, Neon Edge, Thermal, Comic, Game Boy, VHS, Glitch, Noir, Bloom)
-- **Voice mode** — Off/On for on-device voice input and spoken replies (**requires a Gemini API key**)
-- **Voice** — Auto (chat persona voice) or one of 30 Gemini voice names (Gemini key required)
 - **Screensaver** — Off, AI, Camera, Mixed, Scope, Rain, Orbit, Pulse, CRT, Tetriminos, Plasma, or Fractal. **Off** disables all screensavers, including the Chatbot idle Scope.
 - **Timeout** — 30 seconds through 3 minutes in 30-second steps
 - **WebUI QR** — shows the WebUI URL and password status; opens the QR overlay with the WebUI QR code
 - **QR Codes** — opens a full-screen overlay with QR codes for the WebUI, eBay store, YouTube channel, and GitHub repository, plus the WebUI password hint
-- **Word Games** — collapsed group for choosing a preset game (Brutal Survival, Relaxing Mystery, Detective Case, or Word Duel) and launching it with **Play**, **Enter**, or **Fn+I**
 - **Games** — opens **Tetris vs CPU** (also available with the **Fn+U** global hotkey)
 
-Up/Down moves between rows (skipping collapsed sections), Enter/Right opens a section or opens QR codes, Left collapses a section, Left/Right changes values, typing edits the active API or DeepSeek key, Backspace deletes characters, Enter saves on normal rows, and Esc returns. Global device hotkeys: **Fn+B** opens Chatbot, **Fn+E** opens Settings, **Fn+A** opens the AI Gallery, **Fn+W** opens the Photo/Capture Gallery, **Fn+O** opens camera capture, **Fn+Q** opens the WebUI QR popup, **Fn+H** toggles context-sensitive shortcut help, **Fn+P** toggles voice recording, **Fn+J** takes a screenshot, **Fn+S/Fn+D** adjust volume, **Fn+U** opens the Games screen, **Fn+I** opens the selected Word Game, and **Fn+K** remains the Home key. Select **QR Codes** and press Enter/Right (or click it) to open the QR overlay; press Esc/Back or click the backdrop to close it. Use **Chat** on the main toolbar to toggle into the on-device Chatbot screen; the Chatbot/Game Bot screen has a compact top icon row with tiny labels: **IMG** (or Esc) returns to the image workflow, **GAME / CHAT** switches live between Chatbot Persona mode and Game Bot mode, **NEW** starts a fresh chat or game session, **PREV** opens the saved list for the current mode to switch conversations, **CLEAR** deletes the current conversation after confirmation, and **VOICE** toggles voice replies. The top-bar status shows **CHAT** or **GAME BOT** so the active mode is always visible. Use **Fn+Z / Fn+C** (Fn+Left / Fn+Right) to focus and cycle the top icons, **Enter** to activate one, **Fn+F / Fn+X** to scroll messages, and **Fn+P** to toggle microphone recording when Voice mode is on. **Fn+P** starts and stops microphone recording directly from any natural-language text window (the image prompt box or Chat text input); when recording in Chat, stopping automatically transcribes, sends the message, and speaks the reply.
+Up/Down moves between rows (skipping collapsed sections), Enter/Right opens a section or opens QR codes, Left collapses a section, Left/Right changes values, typing edits the active API or DeepSeek key, Backspace deletes characters, Enter saves on normal rows, and Esc returns. Global device hotkeys: **Fn+B** opens Chatbot, **Fn+E** opens Settings, **Fn+A** opens the AI Gallery, **Fn+W** opens the Photo/Capture Gallery, **Fn+O** opens camera capture, **Fn+Q** opens the WebUI QR popup, **Fn+H** toggles context-sensitive shortcut help, **Fn+P** toggles microphone recording, **Fn+J** takes a screenshot, **Fn+S/Fn+D** adjust volume, **Fn+U** opens the Games screen, **Fn+I** opens the selected Word Game, and **Fn+K** remains the Home key. Select **QR Codes** and press Enter/Right (or click it) to open the QR overlay; press Esc/Back or click the backdrop to close it. **Fn+P** starts and stops microphone recording directly from any natural-language text window (the image prompt box or Chat/Game Bot text input); when recording in Chat, stopping automatically transcribes, sends the message, and speaks the reply. For the on-device Chat/Game Bot toolbar, mode toggle, saved-session list, image viewer, and keyboard controls, see **Device Chat / Game Bot screen controls** below.
 
 ### Games
 
@@ -196,24 +198,69 @@ Before starting, the device start menu lets you choose the starting level (1–1
 
 Controls and start-menu defaults can be changed in the WebUI **Games** page; the device start menu also lets you adjust them for each game. Game settings are stored in the `[games]` section of `settings.ini`.
 
-### Word Games & Stories
+### Word Games & Stories / Game Bot
 
-Word Games & Stories are preset game-master prompts that use the same text chat readout, input, voice, and saved-conversation flow as the normal Chatbot. They are intentionally kept out of the main toolbar and collapsed in Settings so they stay out of the way. Six presets are included:
+Word Games & Stories use the same text chat readout, input, voice, and saved-conversation layout as the normal Chatbot, but run in a detached **Game Bot** mode. They are kept out of the main toolbar and collapsed in Settings so they stay out of the way.
+
+Six presets are included:
 
 - **Brutal Survival** — a hard, consequence-driven choose-your-own-adventure where bad choices can end the run
 - **Relaxing Mystery** — a calm, curious exploration of a strange world with no fail state
 - **Detective Case** — a fair-play mystery with clues, suspects, and a solution you can deduce
 - **Word Duel** — a brisk, fair word-chain game with strict rules and scoring
 - **Illustrated Adventure** — a choose-your-own AI adventure with one generated illustration per gameplay turn
-- **Photo Adventure** — the same illustrated adventure flow anchored to a starting photo captured on the device or uploaded in the WebUI
+- **Photo Adventure** — the illustrated adventure flow anchored to a starting photo captured on the device or uploaded in the WebUI
 
-On the device, open **Settings → Word Games**, expand the group, choose **Game**, and press **Play** (or press **Enter** on the Play row). The selected game is saved in `word_game_preset` under `[games]` in `settings.ini`. Press **Fn+I** from any screen to open the last selected word game directly, or tap the **GAME / CHAT** top toggle to switch between Chatbot Persona mode and Game Bot mode without leaving the screen. The top-bar status shows **CHAT** or **GAME BOT**; **PREV** lists only saved sessions for the current mode (**Previous chats** or **Previous games**), so regular chats and story sessions do not mix. Chatbot and game sessions keep separate selections in `chat/state.ini`, so switching to Game Bot never overwrites or hijacks your Chatbot persona or selected conversation. Toggling into an empty game mode shows a start hint without auto-sending; **NEW** starts a fresh game and sends its opening prompt, while **NEW** in Chat mode starts a blank regular chat. To return to ordinary chat, use **Fn+B** or the **CHAT** toggle. The **Word Game Bot** entry under **Chat → Personas** is a separate regular chatbot personality; the story presets above live under **Settings → Word Games** and on the WebUI **Games** page.
+#### Device Game Bot quick start
 
-**Illustrated Adventure** starts with a short Game Bot questionnaire asking for genre, difficulty, and optional setting/character/item, and generates **at most one image per gameplay reply** using the image generation provider/model from Settings. The setup questionnaire itself does not generate an image. Each image prompt is produced by the adventure reply, with no Image Style preset forced; the game can be detective, horror, space travel, fantasy, survival, or anything the user describes. On the device, the image confirmation dialog names the image provider/model and warns that each turn generates one paid image; **Enter** continues and **Esc** cancels. Compact inline thumbnails (with a **VIEW** badge) remain in the Game Bot chat list so the chat layout stays small; tapping a thumbnail opens it full-screen. While scrolling, the image nearest the center of the message viewport gets a highlighted border; with an empty input, **Enter** opens that selected image full-screen. In the full-screen viewer, **Fn+Z / Fn+C** (or Left/Right, Up/Down) moves to the previous/next image in the session, and **Esc** or a tap closes the viewer back to the chat. Images are saved to `adventures/` (alongside `generated/`, `input/`, and `temp/`) and are never auto-retried if generation fails. Illustrated Adventure requires the existing **Allow text-only generation** setting and the selected image provider API key. The WebUI shows approximate image cost notes (**Meta ~$0.01/image**, **Gemini ~$0.02–$0.04/image**, **OpenAI ~$0.04+/image**) and asks for confirmation; these are approximate only and users should verify current provider pricing.
+1. Open **Settings → Word Games**, expand the group, choose **Game**, and press **Play** (or press **Enter** on the Play row). The selected game is saved in `word_game_preset` under `[games]` in `settings.ini`.
+2. Press **Fn+I** from any screen to open the selected game directly, or tap the **GAME / CHAT** top toggle while on the Chat screen to switch between Chatbot Persona mode and Game Bot mode.
+3. Use **NEW** for a fresh game, **PREV** for saved sessions of the active game, **CLEAR** to delete/restart, and **GAME / CHAT** to return to ordinary Chatbot mode. **Fn+B** also opens ordinary Chatbot mode.
+4. **Word Game Bot** under **Chat Persona** (device Settings → Chat & Voice, or the WebUI Chatbot page) is a separate regular chatbot personality. The six Game Bot presets live under **Settings → Word Games** and the WebUI **Games** page.
 
-**Photo Adventure** requires a starting photo before the setup questionnaire. On the device, starting a new Photo Adventure opens the normal camera preview; once captured, the frozen preview is shown with **Use this photo? Y = use / N = retake / Esc = cancel**. Confirming saves the photo to the normal camera gallery and returns automatically to Game Bot with the photo attached and the questionnaire ready. The photo is not shown again in the chat and no new gallery is created; the session stores a reference to the captured camera photo. On the WebUI, the Game Bot panel shows a **Starting photo** upload control and preview; **Play new game** stays disabled until a photo is uploaded, and the uploaded image is saved in the normal uploads gallery. Every gameplay turn uses the same original starting photo as the image reference, with instructions to preserve its setting, main subject, architecture, lighting, color palette, and atmosphere as much as possible, while still generating exactly one image per turn. The survey includes an optional question to describe the photo or what should stay consistent so the text game master can reference the scene. If the starting photo is later missing, the game reports it clearly instead of generating unattached images.
+What happens when a new game starts:
 
-On the WebUI, open **Games** and use the detached **Game Bot** panel. Pick a game or story from the preset dropdown, then press **Play new game** to create a fresh story session and send its opening prompt, or continue the saved session shown in the panel. Game Bot uses its own preset, messages, and selection and never redirects to or modifies Chatbot; the WebUI Chatbot page now shows only regular persona chats. Illustrated Adventure replies show generated images inline in the Game Bot messages, and a separate **Adventure Gallery** page (`/adventures`) lists the saved images with their prompts and provider/model metadata. The selected Game Bot preset is still the one used by the device **Fn+I** shortcut, and game sessions remain shared with the device Game Bot mode.
+- **Classic text presets** (Brutal Survival, Relaxing Mystery, Detective Case, Word Duel): pressing **Play/Fn+I** on a fresh session starts the game and sends its opening prompt to the chat provider. If you enter an empty classic game through the mode toggle, it shows a start hint without auto-sending; press **NEW** or type a move to begin.
+- **Illustrated Adventure**: a fresh session shows the setup questionnaire and does not generate an image. Your reply to the questionnaire starts the adventure and produces the opening illustration.
+- **Photo Adventure**: a fresh session opens the camera capture flow first. In camera preview, press **Enter** or **Fn+O** to freeze the frame, then choose **Y = use / N = retake / Esc = cancel**. Confirming saves the photo to the normal camera gallery and returns automatically to Game Bot with the photo attached and the questionnaire ready. Canceling returns to Game Bot without looping back into the camera. The source photo is not shown in the chat and is not added to a new gallery.
+
+#### Illustrated Adventure
+
+- Starts with a short Game Bot questionnaire asking for genre, difficulty, and an optional setting/character/item. The questionnaire itself generates **no image**.
+- Each gameplay reply generates **at most one image per turn** using the Generation provider/model/key from Settings. The text Chat provider can be different (for example DeepSeek chat with Meta images).
+- The adventure reply supplies a hidden `<scene_image>` image prompt; no Image Style preset is forced, so the adventure itself decides the look.
+- On the device, the first send shows a confirmation naming the image provider/model and warning that each turn generates one paid image. **Enter** continues; **Esc** cancels.
+- Requires the existing **Allow text-only generation** setting and the selected image provider API key.
+- Generated images are saved in `~/.local/share/DaliCam/adventures/` with metadata sidecars in `adventures/.meta/`.
+- The WebUI shows approximate image cost notes (**Meta ~$0.01/image**, **Gemini ~$0.02–$0.04/image**, **OpenAI ~$0.04+/image**) and asks for confirmation. These are approximate only; confirm current pricing with your provider.
+
+#### Photo Adventure
+
+- Requires a starting photo before the questionnaire.
+- On the device, the flow uses the normal camera preview/capture described above and returns to Game Bot after confirmation. The captured source photo is stored in the normal camera gallery.
+- On the WebUI Games page, select **Photo Adventure**, upload a **Starting photo** (PNG/JPEG), preview it, then press **Play new game**. Uploading saves the source photo in the normal **Uploads** gallery; **Play new game** stays disabled until a photo is uploaded.
+- Every gameplay turn uses the **same original starting photo** as the image reference, with instructions to preserve its setting, main subject, architecture, lighting, color palette, and atmosphere as much as possible.
+- The survey adds an optional question to describe the photo or what should stay consistent, so the text game master can reference the scene. The questionnaire still generates no image.
+- The source reference is stored in the game session so reopening the session works later. If the source photo is deleted or missing, the game reports a clear error instead of generating unattached images.
+- Paid-image confirmation, one-image-per-turn limits, no automatic retries, and `Allow text-only generation` requirements match Illustrated Adventure.
+
+#### Game Bot illustration viewer (device)
+
+- Compact inline image cards with a **VIEW** badge remain inside the Game Bot message list, keeping the chat layout small.
+- Tap/click any thumbnail to open it full-screen; or scroll with Up/Down or **Fn+F/Fn+X** until the desired image is nearest the viewport center (it gets a highlighted border), then press **Enter** with an empty input to open it.
+- In the full-screen viewer, **Fn+Z / Fn+C** (or Left/Right, Up/Down) moves previous/next through the current session's images. **Esc** or a tap closes the viewer back to the chat without changing gameplay state.
+- The viewer does not auto-open when an image finishes generating, and failed image turns show an error message rather than silently retrying.
+
+#### WebUI Game Bot
+
+On the WebUI, open **Games** (`/games`) and use the detached **Game Bot** panel. Game Bot keeps its own preset, messages, and saved session selection and never redirects to or modifies Chatbot; the WebUI **Chatbot** page shows only regular persona chats and sessions.
+
+- Pick a preset from the dropdown and press **Play new game** to create a fresh session. Game Bot remains on the Games page instead of redirecting to Chatbot.
+- **Illustrated Adventure** starts with its setup message and no image. **Photo Adventure** shows the Starting photo upload panel and requires an upload before Play.
+- Illustrated and Photo Adventure show the image provider/model, one-image-per-turn notice, approximate cost warning, and explicit confirmation before starting and before the first send in a resumed image adventure.
+- Generated illustrations appear inline in Game Bot messages. Failed turns show an inline image error.
+- The selected Game Bot preset syncs with the device `word_game_preset` / **Fn+I** shortcut, and saved game sessions are shared with the device.
+- Generated adventure illustrations are browsable in the WebUI-only **Adventure Gallery** at `/adventures`, linked from Games, Settings, and gallery headers. Starting photos stay in the normal Camera/Uploads galleries and are not mixed into the Adventure Gallery.
 
 ### Screensaver
 
@@ -245,7 +292,8 @@ The WebUI home page contains:
 - collapsible **API keys & models**, **Custom image style**, **Storage & limits**, and **WebUI access** sections
 - **Storage cleanup** controls for thumbnail cache and temporary files
 - **Online Listings** button for the separate listing workspace
-- **Games** button for Tetris settings/key remapping and Word Games & Stories presets
+- **Games** button for the detached Game Bot (Word Games & Stories presets) and Tetris settings/key remapping
+- **Open adventure gallery** button for the WebUI Game Bot illustration gallery (`/adventures`)
 
 ### WebUI Games page
 
@@ -256,7 +304,7 @@ Open **Games** from the top navigation on the Home page (or `/games`). This page
   - **Starting level (1–15)** and **Game speed** (Slow, Normal, Fast) become the defaults shown in the device start menu.
   - The collapsible **Controls (remap keys)** section lets you remap Move left, Move right, Soft drop, Hard drop, Rotate clockwise, Rotate counter-clockwise, and Hold piece to different letters, digits, or special keys (Space, arrows, Enter, Tab). Each action must use a different key.
   - Changes save to the `[games]` section of `settings.ini`.
-- **Adventure Gallery** link for browsing images generated by Illustrated Adventure, saved in the dedicated `adventures/` folder.
+- **Adventure Gallery** link for browsing illustrations generated by **Illustrated Adventure** and **Photo Adventure**, saved in the dedicated `adventures/` folder with prompt/provider/model/game metadata. Starting photos remain in the normal Camera/Uploads galleries.
 
 
 ### WebUI prompt box
@@ -285,11 +333,12 @@ The WebUI Home/Settings page includes a **Storage & limits** section:
 
 The WebUI uses gallery pages instead of simple viewer pages.
 
-There are three gallery pages:
+There are four gallery pages:
 
 - Camera gallery
 - Generated gallery
 - Uploads gallery
+- Adventure Gallery (`/adventures`) — WebUI-only gallery for Game Bot illustrations from Illustrated Adventure and Photo Adventure. It shows the image, file name, size, provider, model, game preset, and prompt; starting photos are not mixed in.
 
 Each gallery shows the latest/selected image with its date at the top, then a compact **month → day** browser:
 
@@ -386,6 +435,8 @@ Saved clips appear in the **Video Gallery** page linked from the DaliCam home pa
 
 The **Chatbot** is available from the **Chatbot** button on the DaliCam Home page (`/chatbot`) and from the **Chat** button on the device main toolbar. Text chat works on both the device and in the WebUI and uses the selected **Chat provider**, matching API key, and chat model. Device voice mode is optional and adds microphone transcription and spoken replies; it uses Gemini for both speech-to-text and text-to-speech, so **voice mode only works with a Gemini API key** (even if text chat uses OpenAI, Meta, or DeepSeek). On the device, press **Fn+P** in the Chat text input or image prompt box to start/stop microphone recording.
 
+The WebUI Chatbot page and device CHAT mode are strictly regular persona chats. Word Games & Stories (Game Bot) are detached on the WebUI **Games** page and device **GAME BOT** mode; they keep separate session selections so playing a game never overwrites or continues a Chatbot conversation.
+
 Chat models:
 
 - **Gemini** — `gemini-3.5-flash-lite` (default), `gemini-4-hydrogen`
@@ -448,23 +499,35 @@ Chatbot features:
 - create, edit, delete, and select chat personas from the WebUI
 - select the active Chat Persona from the device Settings screen
 - start a new conversation, restore a previous conversation, continue a saved conversation, or delete a saved conversation
-- one shared conversation history between the device and WebUI
+- regular Chatbot conversations are shared between the device and WebUI, while Game Bot sessions are shared separately in the detached Game Bot flow
 
-**Chat history limits:** DaliCam keeps up to **10 saved chat sessions** and a configurable chat-history size limit (default **1 GB / 1024 MB**, set in WebUI **Settings → Storage & limits**; set 0 for no size cap). When either limit is exceeded, the oldest chat history/session is automatically removed so chat storage stays bounded. **Generated and captured images are never auto-deleted**; generated images have a configurable warning threshold instead (default 1024 MB).
+**Chat history limits:** DaliCam keeps up to **10 saved sessions total** across regular Chatbot chats and Game Bot games, plus a configurable chat-history size limit (default **1 GB / 1024 MB**, set in WebUI **Settings → Storage & limits**; set 0 for no size cap). When either limit is exceeded, the oldest saved session/history is automatically removed so chat storage stays bounded. Regular chat sessions and game sessions use separate selected-session IDs in `chat/state.ini`. **Generated, captured, uploaded, and adventure images are never auto-deleted**; generated images in `generated/` have a configurable warning threshold (default 1024 MB), while Game Bot adventure illustrations in `adventures/` are not included in that generated-image counter.
 
-### Device Chat screen controls
+### Device Chat / Game Bot screen controls
 
-The on-device Chat screen keeps the persona/model header on the right and uses small icon buttons on the left:
+The on-device Chat and Game Bot screens share one toolbar and one conversation layout. The title bar shows **CHAT** in Chatbot Persona mode or **GAME BOT** in Game Bot mode.
 
-- **Image** — return to the image workflow
-- **New Chat** — start a fresh saved conversation while keeping previous chats in history
-- **Clear Chat** — asks for confirmation, deletes the current saved conversation, and starts a blank chat
-- **Previous Chats** — opens a collapsible dropdown list of saved conversations (shared with the WebUI); Up/Down selects, Enter loads, Esc closes. Loading cancels any current speech playback first.
-- **Voice** — toggles global Voice mode on/off and persists the setting; when off, Gemini transcription and TTS are not called for chat, and current recording/playback stops
+Top toolbar controls (left to right):
 
-Keyboard controls: **Fn+Z / Fn+C** (Fn+Left / Fn+Right) focus and cycle the top icons, **Enter** activates the focused icon, **Fn+F / Fn+X** scroll message history, **Tab** also cycles focus, and **Esc** closes the history list, closes the image viewer, or returns to Images. With an empty Chat/Game Bot input and at least one generated image, **Enter** opens the selected inline image full-screen; inside the viewer, **Fn+Z / Fn+C** moves between images and **Esc** returns to the chat. **New Chat, Clear Chat, and Previous Chats are disabled while a DeepSeek reply is in progress or while recording/transcribing.**
+- **IMG** — return to the image workflow (or press **Esc**)
+- **GAME / CHAT** — switch between Chatbot Persona mode and Game Bot mode in place. In Chat mode the button caption reads **GAME**; in Game Bot mode it reads **CHAT**. Switching never changes or overwrites the selected Chat persona or regular conversation.
+- **NEW** — start a fresh session for the current mode. In **CHAT** mode this creates a blank regular chat. In **GAME** mode it starts a new game: classic text presets send their opening prompt, **Illustrated Adventure** shows its setup questionnaire, and **Photo Adventure** opens the camera capture flow.
+- **PREV** — open the saved session list for the current mode: **Previous chats** lists only regular persona chats; **Previous games** lists only saved sessions for the active game preset. Up/Down selects, Enter loads, and Esc closes. Loading cancels current speech playback.
+- **CLEAR** — asks for confirmation, deletes the current saved session, and starts fresh for the current mode (blank chat, new game, or Photo Adventure camera capture).
+- **VOICE** — toggles global Voice mode on/off and persists the setting; when off, Gemini transcription and TTS are not called for chat, and current recording/playback stops.
 
-Clipboard shortcuts: **Ctrl+C** copies the last assistant reply in the current conversation to the in-app clipboard (or shows `No reply to copy`), and **Ctrl+V** pastes the clipboard into the Chat input. The clipboard is in memory for the current app session; switch to the Image screen and press **Ctrl+V** to paste the copied reply into the image prompt, and **Ctrl+X** to clear the image prompt.
+Game Bot mode also keeps its own saved session selection in `chat/state.ini` (`selected_game_session_id`) separate from the regular Chatbot selection (`selected_session_id`).
+
+Keyboard controls:
+
+- **Fn+Z / Fn+C** (Fn+Left / Fn+Right) focus and cycle the top icons; **Tab** also cycles focus; **Enter** activates the focused icon.
+- **Fn+F / Fn+X** (or Up/Down, PageUp/PageDown, Home/End) scroll message history.
+- In Game Bot chats with generated illustrations, scrolling highlights the image nearest the center of the message viewport. With an empty input, **Enter** opens that selected image full-screen.
+- Inside the full-screen image viewer: **Fn+Z / Fn+C** or Left/Right/Up/Down moves previous/next through the current session's images; **Esc** or a tap closes the viewer back to the chat.
+- **Esc** closes the history list, close-confirm dialogs, the paid-image confirmation, or the image viewer, or returns to the Image screen when no overlay is open.
+- **NEW, CLEAR, PREV, and GAME/CHAT mode switching** are disabled while a reply or image is being generated, while recording, or while transcribing.
+
+Clipboard shortcuts: **Ctrl+C** copies the last assistant reply in the current conversation to the in-app clipboard (or shows `No reply to copy`), **Ctrl+V** pastes the clipboard into the Chat/Game Bot input or the image prompt box, and **Ctrl+X** clears the image prompt box. The clipboard is in memory for the current app session.
 
 ### Remote capture
 
@@ -601,6 +664,8 @@ Typical paths:
 - `~/.local/share/DaliCam/input/uploads/` — browser-uploaded images
 - `~/.local/share/DaliCam/generated/` — Gemini/OpenAI/Meta output images (never auto-deleted)
 - `~/.local/share/DaliCam/generated/.meta/` — lightweight generation metadata sidecars for new images
+- `~/.local/share/DaliCam/adventures/` — Game Bot illustrations from Illustrated Adventure and Photo Adventure (never auto-deleted; not counted in the `generated/` warning threshold)
+- `~/.local/share/DaliCam/adventures/.meta/` — adventure illustration metadata sidecars (prompt, provider, model, game preset, session reference)
 - `~/.local/share/DaliCam/videos/` — downloaded video clips and `jobs.ini` job state
 - `~/.local/share/DaliCam/temp/` — temporary render/voice/API files and derived thumbnail cache (`temp/thumbnails/`); cleanable from WebUI Storage settings
 - `~/.local/share/DaliCam/logs/` — runtime logs
@@ -608,8 +673,8 @@ Typical paths:
 - `~/.local/share/DaliCam/listings/personalities.ini` — saved listing styles (file name kept for compatibility)
 - `~/.local/share/DaliCam/listings/state.ini` — active listing image, custom instructions, and last draft
 - `~/.local/share/DaliCam/chat/personalities.ini` — saved Chat Personas (file name kept for compatibility)
-- `~/.local/share/DaliCam/chat/state.ini` — selected Chat Persona and active conversation
-- `~/.local/share/DaliCam/chat/sessions/` — saved Chatbot conversations (10 sessions; configurable size cap, default 1 GB; oldest history auto-pruned)
+- `~/.local/share/DaliCam/chat/state.ini` — selected Chat Persona, active regular chat (`selected_session_id`), and active Game Bot session (`selected_game_session_id`)
+- `~/.local/share/DaliCam/chat/sessions/` — saved Chatbot and Game Bot sessions (10 sessions total; configurable size cap, default 1 GB; oldest history auto-pruned). Game sessions store their `preset_id`, generated-image filenames and prompts, and Photo Adventure `source_image` references to photos in the normal Camera/Uploads galleries.
 
 ## Installation
 
@@ -641,10 +706,10 @@ Adjust the target host and credentials for your device.
 
 DaliCam keeps user data outside the package itself, so normal package updates should preserve:
 
-- saved settings and WebUI password
-- captured images
-- generated images
-- uploaded images
+- saved settings, Chat Personas, WebUI password, and saved Chatbot/Game Bot sessions
+- captured images (including Photo Adventure starting photos)
+- generated images and Game Bot adventure illustrations
+- uploaded images (including WebUI Photo Adventure starting photos)
 
 If you want a full reset, remove the `~/.local/share/DaliCam/` data directory on the device.
 
