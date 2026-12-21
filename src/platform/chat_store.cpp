@@ -141,6 +141,9 @@ std::string serialize_session(const Session& session) {
         if (!message.image_file.empty()) {
             out << "image_file=" << escape_value(message.image_file) << '\n';
         }
+        if (!message.image_prompt.empty()) {
+            out << "image_prompt=" << escape_value(message.image_prompt) << '\n';
+        }
         if (!message.image_error.empty()) {
             out << "image_error=" << escape_value(message.image_error) << '\n';
         }
@@ -783,6 +786,9 @@ std::optional<Session> load_session(const std::filesystem::path& root,
             }
             else if (key == "image_file") {
                 current_message.image_file = value;
+            }
+            else if (key == "image_prompt") {
+                current_message.image_prompt = value;
             }
             else if (key == "image_error") {
                 current_message.image_error = value;

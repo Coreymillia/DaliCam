@@ -11,6 +11,7 @@
 #include <cctype>
 #include <cerrno>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
@@ -49,28 +50,89 @@ std::string shell_quote(std::string_view value) {
 
 std::string escape_json(std::string_view value) {
     std::string escaped;
-    escaped.reserve(value.size() + 8);
-    for (const char character : value) {
-        switch (character) {
-            case '\\':
-                escaped.append("\\\\");
-                break;
-            case '"':
-                escaped.append("\\\"");
-                break;
-            case '\n':
-                escaped.append("\\n");
-                break;
-            case '\r':
-                escaped.append("\\r");
-                break;
-            case '\t':
-                escaped.append("\\t");
-                break;
-            default:
-                escaped.push_back(character);
-                break;
+    escaped.reserve(value.size() + 16);
+    const auto append_unicode_escape = [&](std::uint32_t codepoint) {
+        char buffer[8]{};
+        if (codepoint >= 0xD800 && codepoint <= 0xDFFF || codepoint > 0x10FFFF) {
+            codepoint = 0xFFFD;
         }
+        if (codepoint <= 0xFFFF) {
+            std::snprintf(buffer, sizeof(buffer), "\\u%04X", codepoint);
+            escaped.append(buffer);
+            return;
+        }
+        codepoint -= 0x10000;
+        const std::uint32_t high = 0xD800 + ((codepoint >> 10) & 0x3FF);
+        const std::uint32_t low = 0xDC00 + (codepoint & 0x3FF);
+        std::snprintf(buffer, sizeof(buffer), "\\u%04X", high);
+        escaped.append(buffer);
+        std::snprintf(buffer, sizeof(buffer), "\\u%04X", low);
+        escaped.append(buffer);
+    };
+    for (std::size_t index = 0; index < value.size();) {
+        const unsigned char first = static_cast<unsigned char>(value[index]);
+        if (first < 0x80) {
+            const char character = static_cast<char>(first);
+            switch (character) {
+                case '\\': escaped.append("\\\\"); break;
+                case '"': escaped.append("\\\""); break;
+                case '\b': escaped.append("\\b"); break;
+                case '\f': escaped.append("\\f"); break;
+                case '\n': escaped.append("\\n"); break;
+                case '\r': escaped.append("\\r"); break;
+                case '\t': escaped.append("\\t"); break;
+                default:
+                    if (first < 0x20 || first == 0x7F) {
+                        append_unicode_escape(first);
+                    }
+                    else {
+                        escaped.push_back(character);
+                    }
+                    break;
+            }
+            ++index;
+            continue;
+        }
+        std::size_t length = 0;
+        std::uint32_t codepoint = 0;
+        if (first >= 0xC2 && first <= 0xDF) {
+            length = 2;
+            codepoint = first & 0x1F;
+        }
+        else if (first >= 0xE0 && first <= 0xEF) {
+            length = 3;
+            codepoint = first & 0x0F;
+        }
+        else if (first >= 0xF0 && first <= 0xF4) {
+            length = 4;
+            codepoint = first & 0x07;
+        }
+        bool valid = length != 0 && index + length <= value.size();
+        if (valid) {
+            for (std::size_t i = 1; i < length; ++i) {
+                const unsigned char next = static_cast<unsigned char>(value[index + i]);
+                if ((next & 0xC0) != 0x80) {
+                    valid = false;
+                    break;
+                }
+                codepoint = (codepoint << 6) | (next & 0x3F);
+            }
+        }
+        if (valid) {
+            if ((length == 2 && codepoint < 0x80) ||
+                (length == 3 && (codepoint < 0x800 ||
+                                 (codepoint >= 0xD800 && codepoint <= 0xDFFF))) ||
+                (length == 4 && (codepoint < 0x10000 || codepoint > 0x10FFFF))) {
+                valid = false;
+            }
+        }
+        if (!valid) {
+            append_unicode_escape(0xFFFD);
+            ++index;
+            continue;
+        }
+        append_unicode_escape(codepoint);
+        index += length;
     }
     return escaped;
 }

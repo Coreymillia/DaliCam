@@ -2175,14 +2175,22 @@ void ChatScreen::begin_send() {
     pending_session_id_ = session_id_;
     pending_message_ = message_text;
 
+    const bool illustrated_history =
+        active_preset && active_preset->image_per_turn;
     std::vector<app::ChatTurn> history;
     std::size_t total_chars = 0;
     for (auto it = messages_.rbegin(); it != messages_.rend() && history.size() < 30; ++it) {
-        if (!history.empty() && total_chars + it->content.size() > 24000) {
+        std::string history_content = it->content;
+        if (illustrated_history && it->role == "assistant" && !it->image_prompt.empty()) {
+            history_content += "\n<scene_image>";
+            history_content += it->image_prompt;
+            history_content += "</scene_image>";
+        }
+        if (!history.empty() && total_chars + history_content.size() > 24000) {
             break;
         }
-        history.push_back(app::ChatTurn{it->role, it->content});
-        total_chars += it->content.size();
+        total_chars += history_content.size();
+        history.push_back(app::ChatTurn{it->role, std::move(history_content)});
     }
     std::reverse(history.begin(), history.end());
     history.push_back(app::ChatTurn{"user", message_text});
@@ -2282,6 +2290,9 @@ void ChatScreen::finish_send(const app::ChatCompletionResult& result) {
     assistant_message.role = "assistant";
     assistant_message.content = visible_reply;
     assistant_message.created_at = now;
+    if (generates_image) {
+        assistant_message.image_prompt = scene_image_prompt;
+    }
     session->messages.push_back(std::move(assistant_message));
     if (session->title.empty() || session->title == "New Chat") {
         session->title = finish_preset ? std::string(finish_preset->name)

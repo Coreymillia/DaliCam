@@ -151,6 +151,9 @@ int hex_digit(char ch) {
 }
 
 void append_utf8(std::string& output, std::uint32_t codepoint) {
+    if ((codepoint >= 0xD800 && codepoint <= 0xDFFF) || codepoint > 0x10FFFF) {
+        codepoint = 0xFFFD;
+    }
     if (codepoint <= 0x7F) {
         output.push_back(static_cast<char>(codepoint));
     }

@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdint>
 #include <string>
 #include <string_view>
 
@@ -97,6 +98,7 @@ const std::vector<WordGamePreset> kPresets = {
         "<scene_image>one concise visual prompt for the current scene, encounter, item, or visual choice</scene_image>. "
         "The image prompt must describe one single illustration that matches the mood and genre of the adventure, keeps characters and places visually consistent across turns, and contains no text, captions, logos, UI, or watermarks. "
         "Never include more than one scene_image block, and do not mention the tag in your visible reply. "
+        "This block is required on every gameplay reply; do not omit it, even when the reply is short. "
         "If the player asks for a new game or restart, acknowledge it and begin a fresh illustrated scene.",
         "",
         true,
@@ -106,6 +108,112 @@ const std::vector<WordGamePreset> kPresets = {
         "3. Optional: setting, character, or item?",
     },
 };
+
+bool decode_utf8_at(std::string_view value,
+                    std::size_t index,
+                    std::uint32_t& codepoint,
+                    std::size_t& length) {
+    if (index >= value.size()) {
+        return false;
+    }
+    const unsigned char first = static_cast<unsigned char>(value[index]);
+    if (first < 0x80) {
+        codepoint = first;
+        length = 1;
+        return true;
+    }
+    if (first >= 0xC2 && first <= 0xDF) {
+        length = 2;
+        codepoint = first & 0x1F;
+    }
+    else if (first >= 0xE0 && first <= 0xEF) {
+        length = 3;
+        codepoint = first & 0x0F;
+    }
+    else if (first >= 0xF0 && first <= 0xF4) {
+        length = 4;
+        codepoint = first & 0x07;
+    }
+    else {
+        return false;
+    }
+    if (index + length > value.size()) {
+        return false;
+    }
+    for (std::size_t i = 1; i < length; ++i) {
+        const unsigned char next = static_cast<unsigned char>(value[index + i]);
+        if ((next & 0xC0) != 0x80) {
+            return false;
+        }
+        codepoint = (codepoint << 6) | (next & 0x3F);
+    }
+    if ((length == 2 && codepoint < 0x80) ||
+        (length == 3 && (codepoint < 0x800 ||
+                         (codepoint >= 0xD800 && codepoint <= 0xDFFF))) ||
+        (length == 4 && (codepoint < 0x10000 || codepoint > 0x10FFFF))) {
+        return false;
+    }
+    return true;
+}
+
+std::string sanitize_utf8_text(std::string_view value, bool keep_newlines) {
+    std::string output;
+    output.reserve(value.size());
+    for (std::size_t i = 0; i < value.size();) {
+        const unsigned char first = static_cast<unsigned char>(value[i]);
+        if (first < 0x80) {
+            if (first == '\n' && keep_newlines) {
+                output.push_back('\n');
+            }
+            else if (first == '\n' || first == '\r' || first == '\t') {
+                output.push_back(' ');
+            }
+            else if (first >= 0x20 && first != 0x7F) {
+                output.push_back(static_cast<char>(first));
+            }
+            ++i;
+            continue;
+        }
+        std::uint32_t codepoint = 0;
+        std::size_t length = 0;
+        if (decode_utf8_at(value, i, codepoint, length)) {
+            output.append(value.substr(i, length));
+            i += length;
+        }
+        else {
+            output.push_back('?');
+            ++i;
+        }
+    }
+    return output;
+}
+
+std::string truncate_utf8(std::string_view value, std::size_t max_bytes) {
+    if (value.size() <= max_bytes) {
+        return std::string(value);
+    }
+    std::size_t end = max_bytes;
+    while (end > 0 && (static_cast<unsigned char>(value[end]) & 0xC0) == 0x80) {
+        --end;
+    }
+    if (end > 0 && (static_cast<unsigned char>(value[end - 1]) & 0x80) != 0) {
+        // If the byte before the cut starts a multi-byte sequence that was not
+        // accounted for, back up to its leading byte and exclude it.
+        std::size_t lead = end - 1;
+        while (lead > 0 && (static_cast<unsigned char>(value[lead]) & 0xC0) == 0x80) {
+            --lead;
+        }
+        const unsigned char lead_byte = static_cast<unsigned char>(value[lead]);
+        std::size_t expected = 1;
+        if ((lead_byte & 0xE0) == 0xC0) expected = 2;
+        else if ((lead_byte & 0xF0) == 0xE0) expected = 3;
+        else if ((lead_byte & 0xF8) == 0xF0) expected = 4;
+        if (lead + expected > end) {
+            end = lead;
+        }
+    }
+    return std::string(value.substr(0, end));
+}
 
 } // namespace
 
@@ -175,9 +283,10 @@ IllustratedReplyParts split_illustrated_reply(std::string_view reply) {
         cursor = close + kCloseTag.size();
     }
 
-    parts.visible_text = trim_copy(visible);
+    parts.visible_text = trim_copy(sanitize_utf8_text(visible, true));
+    parts.image_prompt = trim_copy(sanitize_utf8_text(parts.image_prompt, true));
     if (parts.image_prompt.empty()) {
-        parts.image_prompt = parts.visible_text.substr(0, 500);
+        parts.image_prompt = trim_copy(truncate_utf8(parts.visible_text, 500));
     }
     if (parts.image_prompt.empty()) {
         parts.image_prompt = "An illustrated choose-your-own-adventure scene";

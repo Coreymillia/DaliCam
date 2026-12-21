@@ -27,6 +27,7 @@ struct Message {
     std::string content;
     std::string created_at;
     std::string image_file;
+    std::string image_prompt;
     std::string image_error;
 };
 

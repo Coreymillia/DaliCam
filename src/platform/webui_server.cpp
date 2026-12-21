@@ -2829,11 +2829,18 @@ bool ImageViewerServer::handle_client(int client_fd) {
         for (auto it = session->messages.rbegin();
              it != session->messages.rend() && history.size() < 30;
              ++it) {
-            if (!history.empty() && total_chars + it->content.size() > 24000) {
+            std::string history_content = it->content;
+            if (preset->image_per_turn && it->role == "assistant" &&
+                !it->image_prompt.empty()) {
+                history_content += "\n<scene_image>";
+                history_content += it->image_prompt;
+                history_content += "</scene_image>";
+            }
+            if (!history.empty() && total_chars + history_content.size() > 24000) {
                 break;
             }
-            history.push_back(app::ChatTurn{it->role, it->content});
-            total_chars += it->content.size();
+            total_chars += history_content.size();
+            history.push_back(app::ChatTurn{it->role, std::move(history_content)});
         }
         std::reverse(history.begin(), history.end());
         history.push_back(app::ChatTurn{"user", message_text});
@@ -2853,11 +2860,13 @@ bool ImageViewerServer::handle_client(int client_fd) {
         }
         const auto now = platform::chat::make_message_timestamp();
         std::string visible_reply = completion.reply;
+        std::string image_prompt;
         std::string image_file;
         std::string image_error;
         if (preset->image_per_turn) {
             auto parts = app::split_illustrated_reply(completion.reply);
             visible_reply = std::move(parts.visible_text);
+            image_prompt = std::move(parts.image_prompt);
             const app::Paths paths(settings_path_.parent_path());
             const auto image_result = app::generate_adventure_image(settings,
                                                                     paths,
@@ -2884,6 +2893,7 @@ bool ImageViewerServer::handle_client(int client_fd) {
         assistant_message.content = visible_reply;
         assistant_message.created_at = now;
         assistant_message.image_file = image_file;
+        assistant_message.image_prompt = image_prompt;
         assistant_message.image_error = image_error;
         session->messages.push_back(std::move(assistant_message));
         if (session->title.empty() || session->title == "New Chat") {
