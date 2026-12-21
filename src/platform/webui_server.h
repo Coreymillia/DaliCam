@@ -158,6 +158,7 @@ private:
     std::string build_listings_state_json() const;
     std::string build_listings_page() const;
     std::string build_chat_state_json() const;
+    std::string build_game_bot_state_json() const;
     std::string build_chatbot_page() const;
     std::string build_videos_state_json() const;
     std::string build_videos_page() const;
