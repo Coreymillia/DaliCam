@@ -45,12 +45,13 @@ public:
 
     void notify_activity();
     bool active() const;
+    bool enabled() const;
+    bool start();
     void wake();
 
 private:
     void build_overlay();
     void activate();
-    bool chatbot_screen_active() const;
     std::string effective_mode() const;
     std::uint32_t effective_timeout_ms() const;
     void collect_slides();
@@ -95,7 +96,6 @@ private:
     FractalScreensaver fractal_;
     AudioReactor audio_reactor_;
     bool audio_reactor_warned_{false};
-    bool active_chat_scope_{false};
     std::uint32_t last_activity_ms_{0};
     bool active_{false};
     bool mixed_showing_camera_{false};

@@ -18,6 +18,9 @@ enum class ScreensaverAnimation {
     None,
     Scope,
     Rain,
+    MatrixGreen,
+    MatrixAmber,
+    Face,
     Orbit,
     Pulse,
     Crt,
@@ -34,7 +37,6 @@ ScreensaverAnimation screensaver_animation_from_mode(std::string_view mode);
 void render_screensaver_animation(ScreensaverAnimation animation,
                                   std::vector<std::uint16_t>& pixels,
                                   float seconds,
-                                  const AudioSpectrum* audio = nullptr,
-                                  bool chat_scope_eyes = false);
+                                  const AudioSpectrum* audio = nullptr);
 
 } // namespace app

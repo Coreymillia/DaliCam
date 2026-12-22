@@ -150,7 +150,7 @@ void fill_key(SDL_Renderer* renderer, size_t index, uint32_t color, uint8_t alph
 uint32_t fn_key_for(char key) {
     switch (key) {
         case '1':
-            return SDLK_F1;
+            return platform::kKeyScreensaver;
         case '2':
             return SDLK_F2;
         case '3':
@@ -334,6 +334,8 @@ std::string output_key_name(uint32_t key) {
             return "paste";
         case platform::kKeyClearPrompt:
             return "clear-prompt";
+        case platform::kKeyScreensaver:
+            return "screensaver";
         default:
             break;
     }

@@ -198,10 +198,36 @@ private:
         }
 
         if (screensaver_.active()) {
+            if (key == platform::kKeyScreensaver && long_pressed) {
+                return true;
+            }
             screensaver_.wake();
             return true;
         }
         screensaver_.notify_activity();
+
+        if (key == platform::kKeyScreensaver) {
+            if (!long_pressed) {
+                toast_->hide();
+                if (help_popup_->visible()) {
+                    help_popup_->hide();
+                }
+                if (webui_qr_popup_->visible()) {
+                    webui_qr_popup_->hide();
+                }
+                if (!screensaver_.enabled()) {
+                    toast_->show("Screensaver is off",
+                                 view::widgets::ToastTone::Warning,
+                                 2200);
+                }
+                else if (!screensaver_.start()) {
+                    toast_->show("Screensaver unavailable",
+                                 view::widgets::ToastTone::Warning,
+                                 2200);
+                }
+            }
+            return true;
+        }
 
         if (key == platform::kKeyChatbot || key == platform::kKeySettings ||
             key == platform::kKeyAiGallery || key == platform::kKeyCaptureGallery ||

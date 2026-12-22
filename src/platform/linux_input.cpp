@@ -387,6 +387,8 @@ uint32_t map_evdev_key(uint16_t code, bool shift_active) {
             return kKeyPageUp;
         case KEY_PAGEDOWN:
             return kKeyPageDown;
+        case KEY_F1:
+            return kKeyScreensaver;
         case KEY_F12:
             return kKeyMic;
         case KEY_PLAYPAUSE:
@@ -713,6 +715,8 @@ const char* describe_key(uint32_t key) {
             return "Paste";
         case kKeyClearPrompt:
             return "ClearPrompt";
+        case kKeyScreensaver:
+            return "Screensaver";
         case '\t':
             return "Tab";
         default:

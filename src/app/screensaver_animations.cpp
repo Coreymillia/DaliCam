@@ -170,83 +170,6 @@ void draw_filled_ellipse(std::uint16_t* pixels,
     }
 }
 
-void draw_chat_scope_eyes(std::uint16_t* pixels,
-                          const ThemeColors& theme,
-                          float seconds,
-                          float level,
-                          bool live) {
-    const ScreenRgb bg = rgb_from_hex(theme.background);
-    const ScreenRgb accent = rgb_from_hex(theme.accent);
-    const ScreenRgb text = rgb_from_hex(theme.text);
-    const std::uint16_t bg565 = to_rgb565(bg);
-    const std::uint16_t accent565 = to_rgb565(accent);
-    const std::uint16_t text565 = to_rgb565(text);
-
-    const float blink_cycle = std::fmod(seconds, 3.6f);
-    float blink = 0.0f;
-    if (blink_cycle > 3.34f) {
-        const float t = (blink_cycle - 3.34f) / 0.26f;
-        blink = std::sin(std::clamp(t, 0.0f, 1.0f) * 3.14159265f);
-    }
-    float open_scale = 1.0f - blink * 0.90f;
-    if (live) {
-        open_scale *= 1.0f + 0.16f * std::clamp(level, 0.0f, 1.0f);
-    }
-    const float eye_y = 47.0f;
-    const float base_ry = 13.5f * open_scale;
-    const float drift_x = std::sin(seconds * 0.55f) * 2.5f;
-    const float drift_y = std::sin(seconds * 0.41f) * 1.2f;
-    const float dart_x = live ? std::sin(seconds * 8.5f) * (1.0f + 3.0f * level) : 0.0f;
-    const float look_y = drift_y - (live ? 1.5f * level : 0.0f);
-    const float pupil_offset_x = drift_x + dart_x;
-
-    for (int eye = 0; eye < 2; ++eye) {
-        const int cx = eye == 0 ? 121 : 199;
-        const int cy = static_cast<int>(eye_y);
-        const float rx = 21.0f;
-        const int irx = static_cast<int>(std::lround(rx));
-        const int iry = std::max(1, static_cast<int>(std::lround(base_ry)));
-        const int halo = live ? 3 : 2;
-        draw_filled_ellipse(pixels,
-                            cx,
-                            cy,
-                            irx + halo,
-                            iry + halo,
-                            scaled_color565(accent, live ? 0.34f : 0.18f));
-        draw_filled_ellipse(pixels, cx, cy, irx, iry, bg565);
-        if (iry > 2) {
-            draw_ellipse_outline(pixels, cx, cy, irx, iry, accent565);
-            if (irx > 4 && iry > 4) {
-                draw_ellipse_outline(pixels,
-                                     cx,
-                                     cy,
-                                     irx - 1,
-                                     iry - 1,
-                                     scaled_color565(accent, 0.62f));
-            }
-        }
-        else {
-            draw_line(pixels, cx - irx, cy, cx + irx, cy, accent565);
-        }
-        if (iry >= 4) {
-            const int pupil_rx = std::max(2, irx / 3);
-            const int pupil_ry = std::max(2, static_cast<int>(std::lround(iry * 0.55f)));
-            const int max_dx = std::max(0, irx - pupil_rx - 3);
-            const int max_dy = std::max(0, iry - pupil_ry - 2);
-            const int px = cx + std::clamp(static_cast<int>(std::lround(pupil_offset_x)),
-                                           -max_dx,
-                                           max_dx);
-            const int py = cy + std::clamp(static_cast<int>(std::lround(look_y)),
-                                           -max_dy,
-                                           max_dy);
-            draw_filled_ellipse(pixels, px, py, pupil_rx, pupil_ry, text565);
-            const int highlight_x = px - std::max(1, pupil_rx / 2);
-            const int highlight_y = py - std::max(1, pupil_ry / 2);
-            put_pixel(pixels, highlight_x, highlight_y, scaled_color565(accent, 0.95f));
-        }
-    }
-}
-
 void fill_screen(std::uint16_t* pixels, std::uint16_t color) {
     std::fill(pixels, pixels + kScreenWidth * kScreenHeight, color);
 }
@@ -254,8 +177,7 @@ void fill_screen(std::uint16_t* pixels, std::uint16_t color) {
 void draw_scope(std::uint16_t* pixels,
                 const ThemeColors& theme,
                 float seconds,
-                const AudioSpectrum* audio,
-                bool chat_scope_eyes) {
+                const AudioSpectrum* audio) {
     const ScreenRgb bg = rgb_from_hex(theme.background);
     const ScreenRgb accent = rgb_from_hex(theme.accent);
     const ScreenRgb text = rgb_from_hex(theme.text);
@@ -270,7 +192,7 @@ void draw_scope(std::uint16_t* pixels,
         draw_line(pixels, x, 0, x, kScreenHeight - 1, grid_color);
     }
 
-    const int base_y = chat_scope_eyes ? 112 : kScreenHeight / 2;
+    const int base_y = kScreenHeight / 2;
     draw_line(pixels,
               0,
               base_y,
@@ -282,8 +204,7 @@ void draw_scope(std::uint16_t* pixels,
     if (live) {
         const std::uint16_t main_color = to_rgb565(accent);
         const std::uint16_t glow_color = scaled_color565(accent, 0.30f);
-        const float amplitude =
-            static_cast<float>(kScreenHeight) * (chat_scope_eyes ? 0.29f : 0.42f);
+        const float amplitude = static_cast<float>(kScreenHeight) * 0.42f;
         int prev_y = base_y;
         for (int x = 0; x < kScreenWidth; ++x) {
             const float t = static_cast<float>(x) / static_cast<float>(kScreenWidth - 1);
@@ -318,11 +239,10 @@ void draw_scope(std::uint16_t* pixels,
             float phase;
             ScreenRgb color;
         };
-        const float amplitude_scale = chat_scope_eyes ? 0.62f : 1.0f;
         const std::array<WaveLayer, 3> layers{{
-            {68.0f * amplitude_scale, 1.25f, 1.7f, 0.0f, accent},
-            {44.0f * amplitude_scale, 2.1f, -2.2f, 1.3f, text},
-            {26.0f * amplitude_scale, 3.1f, 2.8f, 2.6f, subdued},
+            {68.0f, 1.25f, 1.7f, 0.0f, accent},
+            {44.0f, 2.1f, -2.2f, 1.3f, text},
+            {26.0f, 3.1f, 2.8f, 2.6f, subdued},
         }};
 
         constexpr float kPi = 3.14159265f;
@@ -369,10 +289,6 @@ void draw_scope(std::uint16_t* pixels,
                   kScreenHeight - 1,
                   scaled_color565(accent, 0.09f));
     }
-
-    if (chat_scope_eyes) {
-        draw_chat_scope_eyes(pixels, theme, seconds, live ? audio->level : 0.0f, live);
-    }
 }
 
 void draw_rain(std::uint16_t* pixels, const ThemeColors& theme, float seconds) {
@@ -417,6 +333,373 @@ void draw_rain(std::uint16_t* pixels, const ThemeColors& theme, float seconds) {
                 put_pixel(pixels, x + 1, y, color565);
             }
         }
+    }
+}
+
+void draw_rounded_rect_filled(std::uint16_t* pixels,
+                              int x,
+                              int y,
+                              int w,
+                              int h,
+                              int radius,
+                              std::uint16_t color) {
+    if (w <= 0 || h <= 0) {
+        return;
+    }
+    const int r = std::clamp(radius, 0, std::min(w, h) / 2);
+    for (int yy = 0; yy < h; ++yy) {
+        int dy = 0;
+        if (yy < r) {
+            dy = r - yy;
+        }
+        else if (yy >= h - r) {
+            dy = yy - (h - 1 - r);
+        }
+        int inset = 0;
+        if (dy > 0) {
+            const float remaining =
+                static_cast<float>(r * r - dy * dy);
+            const float span = remaining > 0.0f ? std::sqrt(remaining) : 0.0f;
+            inset = std::max(0, r - static_cast<int>(std::lround(span)));
+        }
+        if (inset * 2 >= w) {
+            continue;
+        }
+        draw_line(pixels, x + inset, y + yy, x + w - 1 - inset, y + yy, color);
+    }
+}
+
+constexpr std::array<std::array<std::uint8_t, 7>, 16> kMatrixGlyphs = {{
+    {{0x0E, 0x11, 0x01, 0x02, 0x04, 0x08, 0x1F}},
+    {{0x1F, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x1F}},
+    {{0x04, 0x0E, 0x15, 0x04, 0x0A, 0x11, 0x11}},
+    {{0x1F, 0x01, 0x02, 0x04, 0x08, 0x10, 0x1F}},
+    {{0x11, 0x1F, 0x15, 0x11, 0x11, 0x0A, 0x04}},
+    {{0x0A, 0x1F, 0x1F, 0x0E, 0x04, 0x04, 0x00}},
+    {{0x1F, 0x11, 0x01, 0x02, 0x04, 0x04, 0x04}},
+    {{0x0E, 0x11, 0x11, 0x0E, 0x11, 0x11, 0x0E}},
+    {{0x04, 0x0E, 0x15, 0x15, 0x0E, 0x04, 0x00}},
+    {{0x1F, 0x04, 0x04, 0x04, 0x04, 0x04, 0x1F}},
+    {{0x11, 0x11, 0x0A, 0x04, 0x0A, 0x11, 0x11}},
+    {{0x1F, 0x00, 0x0E, 0x00, 0x0E, 0x00, 0x1F}},
+    {{0x15, 0x15, 0x0E, 0x04, 0x0E, 0x15, 0x15}},
+    {{0x0E, 0x11, 0x10, 0x1E, 0x10, 0x11, 0x0E}},
+    {{0x1F, 0x10, 0x1E, 0x10, 0x10, 0x10, 0x1F}},
+    {{0x11, 0x0A, 0x04, 0x1F, 0x04, 0x0A, 0x11}},
+}};
+
+void draw_matrix_glyph(std::uint16_t* pixels,
+                       int x,
+                       int y,
+                       int glyph_index,
+                       std::uint16_t color) {
+    const auto& glyph =
+        kMatrixGlyphs[static_cast<std::size_t>(glyph_index) % kMatrixGlyphs.size()];
+    for (int row = 0; row < 7; ++row) {
+        const std::uint8_t bits = glyph[static_cast<std::size_t>(row)];
+        for (int column = 0; column < 5; ++column) {
+            if ((bits & (1u << (4 - column))) != 0u) {
+                put_pixel(pixels, x + column, y + row, color);
+            }
+        }
+    }
+}
+
+void draw_matrix(std::uint16_t* pixels,
+                 std::uint32_t background_hex,
+                 std::uint32_t trail_hex,
+                 std::uint32_t head_hex,
+                 float seconds,
+                 const AudioSpectrum* audio,
+                 bool reactive) {
+    const ScreenRgb background = rgb_from_hex(background_hex);
+    const ScreenRgb trail = rgb_from_hex(trail_hex);
+    const ScreenRgb head = rgb_from_hex(head_hex);
+    fill_screen(pixels, to_rgb565(background));
+
+    constexpr int kCellWidth = 6;
+    constexpr int kCellHeight = 8;
+    constexpr int kColumns = kScreenWidth / kCellWidth;
+    constexpr int kRows = kScreenHeight / kCellHeight;
+
+    const float level =
+        reactive && audio ? std::clamp(audio->level, 0.0f, 1.0f) : 0.0f;
+    const bool live = reactive && audio && audio->active && level > 0.02f;
+
+    for (int column = 0; column < kColumns; ++column) {
+        const float h1 = hash01(column * 13 + 1);
+        const float h2 = hash01(column * 7 + 3);
+        const float h3 = hash01(column * 5 + 5);
+        const float band = reactive && audio
+                               ? std::clamp(audio->bands[static_cast<std::size_t>(column) %
+                                                        kAudioBandCount],
+                                            0.0f,
+                                            1.0f)
+                               : 0.0f;
+        const float speed = 4.5f + h2 * 8.0f;
+        float trail_length = 8.0f + h3 * 12.0f;
+        if (reactive) {
+            trail_length += band * 7.0f + level * 3.0f;
+        }
+        const float range = static_cast<float>(kRows) + trail_length;
+        const float head_position =
+            std::fmod(seconds * speed + h1 * range, range);
+        const int head_row = static_cast<int>(std::floor(head_position));
+        const int trail_cells = std::max(1, static_cast<int>(trail_length));
+        const float column_gain =
+            reactive ? (0.72f + 0.34f * band + (live ? 0.22f * level : 0.0f)) : 1.0f;
+        const int x = column * kCellWidth;
+
+        for (int step = 0; step < trail_cells; ++step) {
+            const int row = head_row - step;
+            if (row < 0 || row >= kRows) {
+                continue;
+            }
+            const float ratio = 1.0f - static_cast<float>(step) / trail_length;
+            ScreenRgb color;
+            float brightness = 1.0f;
+            if (step == 0) {
+                color = head;
+                brightness = 0.92f + (live ? 0.08f * level : 0.0f);
+            }
+            else if (step < 3) {
+                color = trail;
+                brightness = 0.78f + ratio * 0.2f;
+            }
+            else {
+                color = trail;
+                brightness = 0.10f + ratio * ratio * 0.66f;
+            }
+            const std::uint16_t color565 =
+                scaled_color565(color, brightness * column_gain);
+            const float mutation_rate = 1.6f + h2 * 2.4f;
+            const int tick = static_cast<int>(
+                std::floor(seconds * mutation_rate + h1 * 9.0f + h3 * 5.0f));
+            const int glyph = (column * 7 + row * 13 + tick * 5) %
+                              static_cast<int>(kMatrixGlyphs.size());
+            draw_matrix_glyph(pixels,
+                              x,
+                              row * kCellHeight,
+                              glyph,
+                              color565);
+        }
+    }
+}
+
+struct FaceEmotion {
+    float smile;
+    float brow_left;
+    float brow_right;
+    float brow_tilt;
+    float eye_open;
+    float gaze_x;
+    float gaze_y;
+    float pupil_scale;
+    float wave_amp;
+};
+
+constexpr std::array<FaceEmotion, 6> kFaceEmotions = {{
+    // Calm
+    {4.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 1.0f, 1.0f},
+    // Happy
+    {7.5f, 1.5f, 1.5f, 0.4f, 0.9f, 0.0f, 0.0f, 1.0f, 1.25f},
+    // Curious
+    {1.5f, 4.5f, 0.5f, 0.8f, 1.12f, 4.0f, -1.0f, 1.05f, 0.9f},
+    // Surprised
+    {0.0f, 5.0f, 5.0f, 0.5f, 1.28f, 0.0f, -1.0f, 0.8f, 0.55f},
+    // Sleepy
+    {2.5f, -1.0f, -1.0f, -0.4f, 0.52f, 0.0f, 2.0f, 1.15f, 0.7f},
+    // Grumpy
+    {-4.5f, -2.0f, -2.0f, -2.0f, 0.82f, 0.0f, 1.0f, 1.0f, 0.75f},
+}};
+
+float lerp_float(float from, float to, float amount) {
+    return from + (to - from) * amount;
+}
+
+void draw_face(std::uint16_t* pixels, float seconds, const AudioSpectrum* audio) {
+    const ScreenRgb background{8, 7, 5};
+    const ScreenRgb shell{44, 32, 20};
+    const ScreenRgb shell_edge{88, 64, 38};
+    const ScreenRgb accent{216, 162, 74};
+    const ScreenRgb screen_background{9, 14, 11};
+    const ScreenRgb phosphor{244, 231, 207};
+    fill_screen(pixels, to_rgb565(background));
+
+    const float level = audio ? std::clamp(audio->level, 0.0f, 1.0f) : 0.0f;
+    const bool live = audio && audio->active && level > 0.02f;
+
+    // Blend between idle emotions so expression changes do not snap.
+    constexpr float kEmotionDuration = 6.5f;
+    constexpr float kEmotionBlend = 1.0f;
+    const float emotion_clock =
+        std::fmod(seconds, kEmotionDuration * static_cast<float>(kFaceEmotions.size()));
+    const int emotion_index =
+        static_cast<int>(emotion_clock / kEmotionDuration) %
+        static_cast<int>(kFaceEmotions.size());
+    const int previous_index =
+        (emotion_index + static_cast<int>(kFaceEmotions.size()) - 1) %
+        static_cast<int>(kFaceEmotions.size());
+    const float emotion_local = std::fmod(emotion_clock, kEmotionDuration);
+    const float blend = std::clamp(emotion_local / kEmotionBlend, 0.0f, 1.0f);
+    const float smooth_blend = blend * blend * (3.0f - 2.0f * blend);
+    const auto& from = kFaceEmotions[static_cast<std::size_t>(previous_index)];
+    const auto& to = kFaceEmotions[static_cast<std::size_t>(emotion_index)];
+    const FaceEmotion emotion{
+        lerp_float(from.smile, to.smile, smooth_blend),
+        lerp_float(from.brow_left, to.brow_left, smooth_blend),
+        lerp_float(from.brow_right, to.brow_right, smooth_blend),
+        lerp_float(from.brow_tilt, to.brow_tilt, smooth_blend),
+        lerp_float(from.eye_open, to.eye_open, smooth_blend),
+        lerp_float(from.gaze_x, to.gaze_x, smooth_blend),
+        lerp_float(from.gaze_y, to.gaze_y, smooth_blend),
+        lerp_float(from.pupil_scale, to.pupil_scale, smooth_blend),
+        lerp_float(from.wave_amp, to.wave_amp, smooth_blend),
+    };
+
+    // CRT monitor silhouette with a small antenna and feet.
+    draw_line(pixels, 160, 24, 160, 13, scaled_color565(shell_edge, 0.9f));
+    const float led_pulse = live
+                                ? 0.55f + 0.45f * level
+                                : 0.35f + 0.35f * (0.5f + 0.5f * std::sin(seconds * 1.8f));
+    draw_filled_ellipse(pixels, 160, 11, 2, 2, scaled_color565(accent, led_pulse));
+    draw_filled_rect(pixels, 96, 151, 36, 6, scaled_color565(shell, 1.05f));
+    draw_filled_rect(pixels, 188, 151, 36, 6, scaled_color565(shell, 1.05f));
+    draw_rounded_rect_filled(pixels, 60, 24, 200, 128, 16, to_rgb565(shell));
+    draw_rounded_rect_filled(pixels, 63, 27, 194, 122, 14, scaled_color565(shell, 1.12f));
+    draw_rounded_rect_filled(pixels, 74, 36, 172, 106, 10, scaled_color565(accent, 0.62f));
+    draw_rounded_rect_filled(pixels, 77, 39, 166, 100, 8, to_rgb565(screen_background));
+    draw_filled_ellipse(pixels, 251, 142, 2, 2, scaled_color565(accent, live ? 0.9f : 0.55f));
+
+    // Faint CRT scanlines inside the screen.
+    const std::uint16_t scanline = scaled_color565(accent, 0.07f);
+    for (int y = 41; y < 139; y += 4) {
+        draw_line(pixels, 79, y, 240, y, scanline);
+    }
+
+    const float blink_cycle = std::fmod(seconds, 4.2f);
+    float blink = 0.0f;
+    if (blink_cycle > 3.92f) {
+        const float t = (blink_cycle - 3.92f) / 0.28f;
+        blink = std::sin(std::clamp(t, 0.0f, 1.0f) * 3.14159265f);
+    }
+    const float open_scale =
+        emotion.eye_open * (1.0f - blink * 0.92f) * (1.0f + 0.12f * level);
+    const float gaze_x = emotion.gaze_x + std::sin(seconds * 0.42f) * 3.2f +
+                         std::sin(seconds * 1.7f) * 0.6f +
+                         (live ? std::sin(seconds * 7.5f) * 1.2f * level : 0.0f);
+    const float gaze_y =
+        emotion.gaze_y + std::sin(seconds * 0.31f) * 1.4f - 1.0f * level;
+
+    constexpr int kEyeY = 79;
+    for (int eye = 0; eye < 2; ++eye) {
+        const int cx = eye == 0 ? 125 : 195;
+        const int rx = 14;
+        const int ry = std::max(1, static_cast<int>(std::lround(10.5f * open_scale)));
+        const int halo = 3;
+        draw_filled_ellipse(pixels,
+                            cx,
+                            kEyeY,
+                            rx + halo,
+                            ry + halo,
+                            scaled_color565(accent, 0.16f + 0.22f * level));
+        if (ry > 2) {
+            draw_filled_ellipse(pixels,
+                                cx,
+                                kEyeY,
+                                rx,
+                                ry,
+                                scaled_color565(phosphor, 0.86f + 0.14f * level));
+            const int pupil_rx = std::max(
+                2,
+                static_cast<int>(std::lround(static_cast<float>(rx) / 3.0f * emotion.pupil_scale)));
+            const int pupil_ry = std::max(
+                2,
+                static_cast<int>(std::lround(ry * 0.56f * emotion.pupil_scale)));
+            const int max_dx = std::max(0, rx - pupil_rx - 3);
+            const int max_dy = std::max(0, ry - pupil_ry - 2);
+            const int px = cx + std::clamp(static_cast<int>(std::lround(gaze_x)),
+                                           -max_dx,
+                                           max_dx);
+            const int py = kEyeY + std::clamp(static_cast<int>(std::lround(gaze_y)),
+                                              -max_dy,
+                                              max_dy);
+            draw_filled_ellipse(pixels,
+                                px,
+                                py,
+                                pupil_rx,
+                                pupil_ry,
+                                to_rgb565(screen_background));
+            put_pixel(pixels,
+                      px - std::max(1, pupil_rx / 2),
+                      py - std::max(1, pupil_ry / 2),
+                      scaled_color565(phosphor, 0.95f));
+        }
+        else {
+            draw_line(pixels, cx - rx, kEyeY, cx + rx, kEyeY, to_rgb565(phosphor));
+        }
+    }
+
+    // Eyebrows carry the idle emotion and lift while audio is playing.
+    const int left_brow_y =
+        64 - static_cast<int>(std::lround(emotion.brow_left + 3.0f * level));
+    const int right_brow_y =
+        64 - static_cast<int>(std::lround(emotion.brow_right + 3.0f * level));
+    const int tilt = static_cast<int>(std::lround(emotion.brow_tilt));
+    const std::uint16_t brow_color = scaled_color565(accent, 0.78f + 0.18f * level);
+    draw_line(pixels, 112, left_brow_y + 1, 137, left_brow_y - tilt, brow_color);
+    draw_line(pixels, 183, right_brow_y - tilt, 208, right_brow_y + 1, brow_color);
+
+    constexpr int kMouthX = 160;
+    constexpr int kMouthY = 115;
+    constexpr float kMouthHalfWidth = 38.0f;
+    constexpr float kPi = 3.14159265f;
+    const int mouth_left = kMouthX - static_cast<int>(kMouthHalfWidth);
+    const int mouth_right = kMouthX + static_cast<int>(kMouthHalfWidth);
+    const std::uint16_t mouth_color =
+        scaled_color565(phosphor, live ? 0.88f + 0.12f * level : 0.86f);
+    const std::uint16_t mouth_glow =
+        scaled_color565(accent, live ? 0.24f + 0.14f * level : 0.20f);
+
+    auto draw_mouth_segment = [&](int x0, int y0, int x1, int y1) {
+        draw_line(pixels, x0, y0 - 1, x1, y1 - 1, mouth_glow);
+        draw_line(pixels, x0, y0 + 1, x1, y1 + 1, mouth_glow);
+        draw_line(pixels, x0, y0, x1, y1, mouth_color);
+    };
+
+    int previous_x = mouth_left;
+    int previous_y = kMouthY;
+    for (int x = mouth_left; x <= mouth_right; ++x) {
+        const float t = static_cast<float>(x - kMouthX) / kMouthHalfWidth;
+        const float smile_curve = emotion.smile * (1.0f - t * t);
+        float y_value = static_cast<float>(kMouthY);
+        if (live) {
+            // Match the Scope waveform mouth: live output waveform when audio plays.
+            const float ft =
+                (t * 0.5f + 0.5f) * static_cast<float>(kAudioWaveformPoints - 1);
+            const std::size_t i0 = static_cast<std::size_t>(std::clamp(
+                static_cast<int>(ft), 0, static_cast<int>(kAudioWaveformPoints - 1)));
+            const std::size_t i1 =
+                std::min(i0 + 1, static_cast<std::size_t>(kAudioWaveformPoints - 1));
+            const float frac = ft - static_cast<float>(i0);
+            const float sample =
+                audio->waveform[i0] * (1.0f - frac) + audio->waveform[i1] * frac;
+            y_value += smile_curve * 0.25f + sample * 14.0f;
+        }
+        else {
+            // Fallback animated wave, shaped by the current idle emotion.
+            const float wave =
+                std::sin(t * 2.0f * kPi * 1.25f + seconds * 1.7f) * 2.0f * emotion.wave_amp +
+                std::sin(t * 2.0f * kPi * 2.1f - seconds * 2.1f + 1.3f) *
+                    0.85f * emotion.wave_amp;
+            y_value += smile_curve + wave;
+        }
+        const int y = std::clamp(static_cast<int>(std::lround(y_value)), 102, 136);
+        if (x > mouth_left) {
+            draw_mouth_segment(previous_x, previous_y, x, y);
+        }
+        previous_x = x;
+        previous_y = y;
     }
 }
 
@@ -731,8 +1014,10 @@ void draw_plasma(std::uint16_t* pixels, float seconds) {
 } // namespace
 
 bool is_procedural_screensaver_mode(std::string_view mode) {
-    return mode == "scope" || mode == "rain" || mode == "orbit" || mode == "pulse" ||
-           mode == "crt" || mode == "tetriminos" || mode == "plasma" || mode == "fractal";
+    return mode == "scope" || mode == "rain" || mode == "matrix" ||
+           mode == "matrix-amber" || mode == "face" || mode == "orbit" ||
+           mode == "pulse" || mode == "crt" || mode == "tetriminos" ||
+           mode == "plasma" || mode == "fractal";
 }
 
 ScreensaverAnimation screensaver_animation_from_mode(std::string_view mode) {
@@ -741,6 +1026,15 @@ ScreensaverAnimation screensaver_animation_from_mode(std::string_view mode) {
     }
     if (mode == "rain") {
         return ScreensaverAnimation::Rain;
+    }
+    if (mode == "matrix") {
+        return ScreensaverAnimation::MatrixGreen;
+    }
+    if (mode == "matrix-amber") {
+        return ScreensaverAnimation::MatrixAmber;
+    }
+    if (mode == "face") {
+        return ScreensaverAnimation::Face;
     }
     if (mode == "orbit") {
         return ScreensaverAnimation::Orbit;
@@ -766,8 +1060,7 @@ ScreensaverAnimation screensaver_animation_from_mode(std::string_view mode) {
 void render_screensaver_animation(ScreensaverAnimation animation,
                                   std::vector<std::uint16_t>& pixels,
                                   float seconds,
-                                  const AudioSpectrum* audio,
-                                  bool chat_scope_eyes) {
+                                  const AudioSpectrum* audio) {
     const std::size_t required =
         static_cast<std::size_t>(kScreenWidth) * static_cast<std::size_t>(kScreenHeight);
     if (pixels.size() < required) {
@@ -776,10 +1069,19 @@ void render_screensaver_animation(ScreensaverAnimation animation,
 
     switch (animation) {
         case ScreensaverAnimation::Scope:
-            draw_scope(pixels.data(), kTheme, seconds, audio, chat_scope_eyes);
+            draw_scope(pixels.data(), kTheme, seconds, audio);
             break;
         case ScreensaverAnimation::Rain:
             draw_rain(pixels.data(), kTheme, seconds);
+            break;
+        case ScreensaverAnimation::MatrixGreen:
+            draw_matrix(pixels.data(), 0x020604, 0x00FF66, 0xD8FFE6, seconds, audio, true);
+            break;
+        case ScreensaverAnimation::MatrixAmber:
+            draw_matrix(pixels.data(), 0x0B0602, 0xFFB000, 0xFFF1C9, seconds, nullptr, false);
+            break;
+        case ScreensaverAnimation::Face:
+            draw_face(pixels.data(), seconds, audio);
             break;
         case ScreensaverAnimation::Orbit:
             draw_orbit(pixels.data(), kTheme, seconds);

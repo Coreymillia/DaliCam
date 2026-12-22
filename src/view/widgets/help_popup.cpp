@@ -21,8 +21,9 @@ struct HelpRow {
     const char* action;
 };
 
-constexpr std::array<HelpRow, 8> kAppleRows = {{
+constexpr std::array<HelpRow, 9> kAppleRows = {{
     {"Fn+H", "Toggle help"},
+    {"Fn+1", "Start screensaver"},
     {"Fn+B/E/U/I", "Chat / Settings / Game / Play"},
     {"Fn+A / Fn+W", "AI / Photos gallery"},
     {"Fn+O / Fn+P", "Capture / Voice mic"},
@@ -32,8 +33,9 @@ constexpr std::array<HelpRow, 8> kAppleRows = {{
     {"Hold Esc / 4", "Exit app"},
 }};
 
-constexpr std::array<HelpRow, 8> kButterRows = {{
+constexpr std::array<HelpRow, 9> kButterRows = {{
     {"Fn+H", "Toggle help"},
+    {"Fn+1", "Start screensaver"},
     {"Fn+B/E/U/I", "Chat / Settings / Game / Play"},
     {"Fn+A / Fn+W", "AI / Photos gallery"},
     {"Fn+O / Fn+P", "Capture / Voice mic"},
@@ -43,8 +45,9 @@ constexpr std::array<HelpRow, 8> kButterRows = {{
     {"Enter / Esc", "Save / open / Back"},
 }};
 
-constexpr std::array<HelpRow, 8> kChatRows = {{
+constexpr std::array<HelpRow, 9> kChatRows = {{
     {"Fn+H", "Toggle help"},
+    {"Fn+1", "Start screensaver"},
     {"Fn+B/E/U/I", "Chat / Settings / Game / Play"},
     {"Fn+A / Fn+W", "AI / Photos gallery"},
     {"Fn+O / Fn+P", "Capture / Voice mic"},
@@ -54,7 +57,7 @@ constexpr std::array<HelpRow, 8> kChatRows = {{
     {"Fn+F/X · Esc", "Scroll / Close viewer"},
 }};
 
-constexpr std::array<HelpRow, 8> kWordGameRows = {{
+constexpr std::array<HelpRow, 9> kWordGameRows = {{
     {"Enter", "Send / view selected photo"},
     {"Fn+P", "Voice input (if on)"},
     {"Fn+Z/C", "Cycle top icons"},
@@ -63,6 +66,7 @@ constexpr std::array<HelpRow, 8> kWordGameRows = {{
     {"Fn+I", "Open word game"},
     {"Fn+H", "Toggle help"},
     {"Esc", "Back to images"},
+    {"Fn+1", "Start screensaver"},
 }};
 
 } // namespace
@@ -115,7 +119,7 @@ void HelpPopup::build() {
 
     auto* rows = lv_obj_create(panel_);
     lv_obj_remove_style_all(rows);
-    lv_obj_set_size(rows, 272, 101);
+    lv_obj_set_size(rows, 272, 108);
     lv_obj_align(rows, LV_ALIGN_TOP_MID, 0, 29);
     lv_obj_set_flex_flow(rows, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(rows, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);

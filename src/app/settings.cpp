@@ -153,8 +153,12 @@ std::string unescape_multiline(std::string value) {
 
 std::string normalize_screensaver_mode(std::string value) {
     value = lowercase(trim(std::move(value)));
+    if (value == "matrix-green") {
+        return "matrix";
+    }
     if (value == "ai" || value == "camera" || value == "mixed" ||
-        value == "scope" || value == "rain" || value == "orbit" ||
+        value == "scope" || value == "rain" || value == "matrix" ||
+        value == "matrix-amber" || value == "face" || value == "orbit" ||
         value == "pulse" || value == "crt" || value == "tetriminos" || value == "plasma" ||
         value == "fractal") {
         return value;
@@ -163,10 +167,14 @@ std::string normalize_screensaver_mode(std::string value) {
 }
 
 std::uint32_t normalize_screensaver_idle_seconds(std::uint32_t seconds) {
-    if (seconds < 30u || seconds > 180u) {
+    if (seconds < 10u || seconds > 180u) {
         return kDefaultScreensaverIdleSeconds;
     }
-    return ((seconds + 15u) / 30u) * 30u;
+    if (seconds <= 10u) {
+        return 10u;
+    }
+    const std::uint32_t snapped = ((seconds + 15u) / 30u) * 30u;
+    return std::clamp(snapped, 30u, 180u);
 }
 
 bool parse_bool(const std::string& value, bool& result) {

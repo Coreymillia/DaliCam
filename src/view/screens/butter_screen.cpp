@@ -43,20 +43,23 @@ constexpr std::string_view kVoiceModeOptions = "Off\nOn";
 constexpr std::string_view kCameraFilterOptions =
     "Original\nSolarize\nNeon Edge\nThermal\nComic\nGame Boy\nVHS\nGlitch\nNoir\nBloom";
 constexpr std::string_view kScreensaverModeOptions =
-    "Off\nAI\nCamera\nMixed\nScope\nRain\nOrbit\nPulse\nCRT\nTetriminos\nPlasma\nFractal";
+    "Off\nAI\nCamera\nMixed\nScope\nRain\nMatrix Green\nMatrix Amber\nFace\nOrbit\nPulse\nCRT\nTetriminos\nPlasma\nFractal";
 
 struct ScreensaverTimeoutOption {
     const char* label;
     std::uint32_t seconds;
 };
 
-constexpr std::array<std::string_view, 12> kScreensaverModeIds = {{
+constexpr std::array<std::string_view, 15> kScreensaverModeIds = {{
     "off",
     "ai",
     "camera",
     "mixed",
     "scope",
     "rain",
+    "matrix",
+    "matrix-amber",
+    "face",
     "orbit",
     "pulse",
     "crt",
@@ -65,7 +68,8 @@ constexpr std::array<std::string_view, 12> kScreensaverModeIds = {{
     "fractal",
 }};
 
-constexpr std::array<ScreensaverTimeoutOption, 6> kScreensaverTimeoutOptions = {{
+constexpr std::array<ScreensaverTimeoutOption, 7> kScreensaverTimeoutOptions = {{
+    {"10 s", 10},
     {"30 s", 30},
     {"1 min", 60},
     {"1 min 30 s", 90},
@@ -1825,7 +1829,7 @@ std::string_view ButterScreen::selected_screensaver_mode_id() const {
 
 std::uint32_t ButterScreen::selected_screensaver_idle_seconds() const {
     if (selected_screensaver_timeout_index_ >= kScreensaverTimeoutOptions.size()) {
-        return kScreensaverTimeoutOptions[1].seconds;
+        return 60;
     }
     return kScreensaverTimeoutOptions[selected_screensaver_timeout_index_].seconds;
 }
@@ -1846,7 +1850,12 @@ std::size_t ButterScreen::screensaver_timeout_index_for(std::uint32_t seconds) {
             return index;
         }
     }
-    return 1;
+    for (std::size_t index = 0; index < kScreensaverTimeoutOptions.size(); ++index) {
+        if (kScreensaverTimeoutOptions[index].seconds == 60) {
+            return index;
+        }
+    }
+    return 0;
 }
 
 void ButterScreen::open_qr_overlay() {

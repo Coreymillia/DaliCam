@@ -62,6 +62,8 @@ uint32_t map_control_key(SDL_Keycode key) {
             return platform::kKeyPrintScreen;
         case SDLK_HELP:
             return platform::kKeyHelp;
+        case SDLK_F1:
+            return platform::kKeyScreensaver;
         case SDLK_F12:
             return platform::kKeyMic;
         case SDLK_AUDIOPLAY:

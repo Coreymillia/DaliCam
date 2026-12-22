@@ -28,12 +28,11 @@ namespace {
 
 constexpr std::uint32_t kTimerPeriodMs = 250u;
 constexpr std::uint32_t kDefaultTimeoutSeconds = 60u;
-constexpr std::uint32_t kMinTimeoutSeconds = 30u;
+constexpr std::uint32_t kMinTimeoutSeconds = 10u;
 constexpr std::uint32_t kMaxTimeoutSeconds = 180u;
 constexpr std::uint32_t kSlideIntervalMs = 30000u;
 constexpr std::uint32_t kMixedPhaseMs = 15000u;
 constexpr std::uint32_t kCameraRefreshMs = 100u;
-constexpr std::uint32_t kChatbotScreensaverTimeoutMs = 10000u;
 constexpr int kSlideCanvasWidth = 320;
 constexpr int kSlideCanvasHeight = 170;
 constexpr std::size_t kSlideCanvasBufferSize =
@@ -111,6 +110,22 @@ bool Screensaver::active() const {
     return active_;
 }
 
+bool Screensaver::enabled() const {
+    const std::string mode = effective_mode();
+    return !mode.empty() && mode != "off";
+}
+
+bool Screensaver::start() {
+    if (active_) {
+        return true;
+    }
+    if (!enabled()) {
+        return false;
+    }
+    activate();
+    return active_;
+}
+
 void Screensaver::wake() {
     if (!active_) {
         last_activity_ms_ = lv_tick_get();
@@ -118,7 +133,6 @@ void Screensaver::wake() {
     }
     active_ = false;
     active_mode_.clear();
-    active_chat_scope_ = false;
     mixed_showing_camera_ = false;
     mixed_has_shown_slide_ = false;
     audio_reactor_.stop();
@@ -441,26 +455,15 @@ void Screensaver::advance_slide() {
     }
 }
 
-bool Screensaver::chatbot_screen_active() const {
-    const auto page = view_model_.current_page();
-    return page == model::AppPage::Chat || page == model::AppPage::WordGame;
-}
-
 std::string Screensaver::effective_mode() const {
     const std::string configured = lowercase(settings_.screensaver_mode);
     if (configured.empty() || configured == "off") {
         return "off";
     }
-    if (chatbot_screen_active()) {
-        return "scope";
-    }
     return configured;
 }
 
 std::uint32_t Screensaver::effective_timeout_ms() const {
-    if (chatbot_screen_active()) {
-        return kChatbotScreensaverTimeoutMs;
-    }
     return configured_timeout_ms(settings_);
 }
 
@@ -473,8 +476,6 @@ void Screensaver::activate() {
     if (mode.empty() || mode == "off") {
         return;
     }
-    active_chat_scope_ = chatbot_screen_active() && mode == "scope";
-
     build_overlay();
     next_slide_ms_ = lv_tick_get();
     if (animation_timer_) {
@@ -492,10 +493,12 @@ void Screensaver::activate() {
         else if (animation_ == ScreensaverAnimation::Fractal) {
             fractal_.reset();
         }
-        else if (animation_ == ScreensaverAnimation::Scope) {
+        else if (animation_ == ScreensaverAnimation::Scope ||
+                 animation_ == ScreensaverAnimation::MatrixGreen ||
+                 animation_ == ScreensaverAnimation::Face) {
             if (!audio_reactor_.start() && !audio_reactor_warned_) {
                 audio_reactor_warned_ = true;
-                LOG_WARN("audio reactor unavailable; scope will use fallback animation");
+                LOG_WARN("audio reactor unavailable; audio-reactive screensaver will use fallback animation");
             }
         }
         if (image_canvas_) {
@@ -514,13 +517,14 @@ void Screensaver::activate() {
             else if (animation_ == ScreensaverAnimation::Fractal) {
                 (void) fractal_.render(animation_buffer_, 0.0f);
             }
-            else if (animation_ == ScreensaverAnimation::Scope) {
+            else if (animation_ == ScreensaverAnimation::Scope ||
+                     animation_ == ScreensaverAnimation::MatrixGreen ||
+                     animation_ == ScreensaverAnimation::Face) {
                 const AudioSpectrum audio = audio_reactor_.snapshot();
                 render_screensaver_animation(animation_,
                                              animation_buffer_,
                                              0.0f,
-                                             &audio,
-                                             active_chat_scope_);
+                                             &audio);
             }
             else {
                 render_screensaver_animation(animation_, animation_buffer_, 0.0f);
@@ -680,13 +684,14 @@ void Screensaver::animation_timer_cb(lv_timer_t* timer) {
     else if (screensaver->animation_ == ScreensaverAnimation::Fractal) {
         changed = screensaver->fractal_.render(screensaver->animation_buffer_, seconds);
     }
-    else if (screensaver->animation_ == ScreensaverAnimation::Scope) {
+    else if (screensaver->animation_ == ScreensaverAnimation::Scope ||
+             screensaver->animation_ == ScreensaverAnimation::MatrixGreen ||
+             screensaver->animation_ == ScreensaverAnimation::Face) {
         const AudioSpectrum audio = screensaver->audio_reactor_.snapshot();
         render_screensaver_animation(screensaver->animation_,
                                      screensaver->animation_buffer_,
                                      seconds,
-                                     &audio,
-                                     screensaver->active_chat_scope_);
+                                     &audio);
     }
     else {
         render_screensaver_animation(screensaver->animation_, screensaver->animation_buffer_, seconds);
