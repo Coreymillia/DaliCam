@@ -226,6 +226,9 @@ void AudioReactor::decay_tick() {
     snapshot_.peak = std::max(snapshot_.level, snapshot_.peak - 0.02f);
     snapshot_.left *= 0.72f;
     snapshot_.right *= 0.72f;
+    snapshot_.brightness *= 0.90f;
+    snapshot_.flux *= 0.78f;
+    snapshot_.pitch *= 0.88f;
     for (float& band : snapshot_.bands) {
         band *= 0.72f;
     }
@@ -243,6 +246,8 @@ void AudioReactor::worker_loop() {
 
     std::array<float, kFftSize> fft_re{};
     std::array<float, kFftSize> fft_im{};
+    std::array<float, kAudioBandCount> previous_bands{};
+    bool have_previous_bands = false;
 
     auto last_process = std::chrono::steady_clock::now();
     auto last_data = std::chrono::steady_clock::now() - std::chrono::seconds(10);
@@ -346,6 +351,27 @@ void AudioReactor::worker_loop() {
                 std::sqrt(re * re + im * im) * 2.0f / static_cast<float>(kFftSize);
         }
 
+        float centroid_weighted = 0.0f;
+        float centroid_magnitude = 0.0f;
+        for (int k = 1; k < kFftBins; ++k) {
+            const float mag = magnitude[static_cast<std::size_t>(k)];
+            if (mag <= 0.0f) {
+                continue;
+            }
+            const float frequency =
+                static_cast<float>(k) * static_cast<float>(kSampleRate) /
+                static_cast<float>(kFftSize);
+            centroid_weighted += mag * frequency;
+            centroid_magnitude += mag;
+        }
+        float brightness_target = 0.0f;
+        if (centroid_magnitude > 1.0e-5f) {
+            const float centroid = centroid_weighted / centroid_magnitude;
+            brightness_target = clamp01(
+                std::log(std::max(centroid, 80.0f) / 80.0f) /
+                std::log(8000.0f / 80.0f));
+        }
+
         std::array<float, kAudioBandCount> band_targets{};
         for (std::size_t b = 0; b < kAudioBandCount; ++b) {
             const int lo = band_bin_low(b);
@@ -357,6 +383,17 @@ void AudioReactor::worker_loop() {
             const float db = 20.0f * std::log10(peak_mag + 1.0e-6f);
             band_targets[b] = clamp01((db + 60.0f) / 60.0f);
         }
+
+        float flux_sum = 0.0f;
+        if (have_previous_bands) {
+            for (std::size_t b = 0; b < kAudioBandCount; ++b) {
+                flux_sum += std::max(0.0f, band_targets[b] - previous_bands[b]);
+            }
+        }
+        previous_bands = band_targets;
+        have_previous_bands = true;
+        const float flux_target =
+            clamp01(flux_sum / static_cast<float>(kAudioBandCount) * 4.0f);
 
         // Waveform: 128 points over 1024 samples, started at a rising zero crossing.
         std::size_t start = 0;
@@ -374,6 +411,56 @@ void AudioReactor::worker_loop() {
             }
         }
 
+        // Cheap pitch estimate from the downsampled waveform (~4 kHz effective).
+        float mean_sample = 0.0f;
+        for (float sample : waveform) {
+            mean_sample += sample;
+        }
+        mean_sample /= static_cast<float>(kAudioWaveformPoints);
+        std::array<float, kAudioWaveformPoints> centered{};
+        for (std::size_t i = 0; i < kAudioWaveformPoints; ++i) {
+            centered[i] = waveform[i] - mean_sample;
+        }
+        constexpr float kEffectiveSampleRate =
+            static_cast<float>(kSampleRate) / 8.0f;
+        constexpr int kMinPitchLag = 9;
+        constexpr int kMaxPitchLag = 61;
+        float best_correlation = 0.0f;
+        int best_lag = 0;
+        for (int lag = kMinPitchLag; lag <= kMaxPitchLag; ++lag) {
+            double numerator = 0.0;
+            double energy_a = 0.0;
+            double energy_b = 0.0;
+            for (int i = 0;
+                 i + lag < static_cast<int>(kAudioWaveformPoints);
+                 ++i) {
+                const float a = centered[static_cast<std::size_t>(i)];
+                const float b = centered[static_cast<std::size_t>(i + lag)];
+                numerator += static_cast<double>(a) * b;
+                energy_a += static_cast<double>(a) * a;
+                energy_b += static_cast<double>(b) * b;
+            }
+            if (energy_a <= 1.0e-7 || energy_b <= 1.0e-7) {
+                continue;
+            }
+            const float correlation = static_cast<float>(
+                numerator / std::sqrt(energy_a * energy_b));
+            if (correlation > best_correlation) {
+                best_correlation = correlation;
+                best_lag = lag;
+            }
+        }
+        float pitch_target = 0.0f;
+        if (best_lag > 0 && best_correlation > 0.30f) {
+            const float frequency =
+                kEffectiveSampleRate / static_cast<float>(best_lag);
+            if (frequency >= 70.0f && frequency <= 420.0f) {
+                pitch_target = clamp01(
+                    std::log(frequency / 70.0f) /
+                    std::log(420.0f / 70.0f));
+            }
+        }
+
         {
             std::lock_guard<std::mutex> lock(snapshot_mutex_);
             snapshot_.active = data_flowing;
@@ -381,6 +468,12 @@ void AudioReactor::worker_loop() {
             snapshot_.peak = std::max(snapshot_.level, snapshot_.peak - 0.012f);
             snapshot_.left = smooth_toward(snapshot_.left, left_level, 0.55f, 0.10f);
             snapshot_.right = smooth_toward(snapshot_.right, right_level, 0.55f, 0.10f);
+            snapshot_.brightness =
+                smooth_toward(snapshot_.brightness, brightness_target, 0.30f, 0.08f);
+            snapshot_.flux =
+                smooth_toward(snapshot_.flux, flux_target, 0.50f, 0.12f);
+            snapshot_.pitch =
+                smooth_toward(snapshot_.pitch, pitch_target, 0.22f, 0.06f);
             for (std::size_t b = 0; b < kAudioBandCount; ++b) {
                 snapshot_.bands[b] =
                     smooth_toward(snapshot_.bands[b], band_targets[b], 0.60f, 0.10f);

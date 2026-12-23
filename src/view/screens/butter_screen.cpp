@@ -43,14 +43,14 @@ constexpr std::string_view kVoiceModeOptions = "Off\nOn";
 constexpr std::string_view kCameraFilterOptions =
     "Original\nSolarize\nNeon Edge\nThermal\nComic\nGame Boy\nVHS\nGlitch\nNoir\nBloom";
 constexpr std::string_view kScreensaverModeOptions =
-    "Off\nAI\nCamera\nMixed\nScope\nRain\nMatrix Green\nMatrix Amber\nFace\nOrbit\nPulse\nCRT\nTetriminos\nPlasma\nFractal";
+    "Off\nAI\nCamera\nMixed\nScope\nRain\nMatrix Green\nMatrix Amber\nJitter Bot\nStory Bot\nOrbit\nPulse\nCRT\nTetriminos\nPlasma\nFractal";
 
 struct ScreensaverTimeoutOption {
     const char* label;
     std::uint32_t seconds;
 };
 
-constexpr std::array<std::string_view, 15> kScreensaverModeIds = {{
+constexpr std::array<std::string_view, 16> kScreensaverModeIds = {{
     "off",
     "ai",
     "camera",
@@ -59,7 +59,8 @@ constexpr std::array<std::string_view, 15> kScreensaverModeIds = {{
     "rain",
     "matrix",
     "matrix-amber",
-    "face",
+    "jitter-bot",
+    "story-bot",
     "orbit",
     "pulse",
     "crt",

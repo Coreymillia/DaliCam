@@ -26,12 +26,16 @@ struct AudioSpectrum {
     float peak = 0.0f;
     float left = 0.0f;
     float right = 0.0f;
+    float brightness = 0.0f;
+    float flux = 0.0f;
+    float pitch = 0.0f;
     std::array<float, kAudioBandCount> bands{};
     std::array<float, kAudioWaveformPoints> waveform{};
 };
 
 // Captures the default PipeWire/PulseAudio output monitor with `parec` and
-// exposes smoothed level / band / waveform data for reactive screensavers.
+// exposes smoothed level / band / waveform data plus tone hints (brightness,
+// onset flux, and normalized pitch) for reactive screensavers.
 class AudioReactor {
 public:
     AudioReactor();

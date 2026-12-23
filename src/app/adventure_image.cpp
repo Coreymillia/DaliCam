@@ -12,6 +12,7 @@
 #include "openai_client.h"
 #include "paths.h"
 #include "settings.h"
+#include "word_games.h"
 
 #include <algorithm>
 #include <cctype>
@@ -166,10 +167,17 @@ AdventureImageResult generate_adventure_image(
         full_prompt = "An illustrated choose-your-own-adventure scene";
     }
     if (source_image_path) {
-        full_prompt += "\n\nUse the attached starting photo as the visual reference: "
-                       "preserve its setting, main subject, architecture, lighting, color palette, "
-                       "and atmosphere as much as possible while illustrating this moment. "
-                       "Do not include text, captions, logos, UI, or watermarks.";
+        const auto* preset = find_word_game_preset(preset_id);
+        const char* guidance =
+            preset && preset->source_image_guidance &&
+                    preset->source_image_guidance[0] != '\0'
+                ? preset->source_image_guidance
+                : "Use the attached starting photo as the visual reference: "
+                  "preserve its setting, main subject, architecture, lighting, color palette, "
+                  "and atmosphere as much as possible while illustrating this moment. "
+                  "Do not include text, captions, logos, UI, or watermarks.";
+        full_prompt += "\n\n";
+        full_prompt += guidance;
     }
     const auto output_path = paths.build_adventure_path("adventure", ".jpg");
     const ImageGenerationResult result =

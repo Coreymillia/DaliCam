@@ -156,9 +156,16 @@ std::string normalize_screensaver_mode(std::string value) {
     if (value == "matrix-green") {
         return "matrix";
     }
+    if (value == "face" || value == "jitter" || value == "jitterbot") {
+        return "jitter-bot";
+    }
+    if (value == "story" || value == "storybot") {
+        return "story-bot";
+    }
     if (value == "ai" || value == "camera" || value == "mixed" ||
         value == "scope" || value == "rain" || value == "matrix" ||
-        value == "matrix-amber" || value == "face" || value == "orbit" ||
+        value == "matrix-amber" || value == "jitter-bot" ||
+        value == "story-bot" || value == "orbit" ||
         value == "pulse" || value == "crt" || value == "tetriminos" || value == "plasma" ||
         value == "fractal") {
         return value;

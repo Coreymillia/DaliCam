@@ -495,7 +495,8 @@ void Screensaver::activate() {
         }
         else if (animation_ == ScreensaverAnimation::Scope ||
                  animation_ == ScreensaverAnimation::MatrixGreen ||
-                 animation_ == ScreensaverAnimation::Face) {
+                 animation_ == ScreensaverAnimation::JitterBot ||
+                 animation_ == ScreensaverAnimation::StoryBot) {
             if (!audio_reactor_.start() && !audio_reactor_warned_) {
                 audio_reactor_warned_ = true;
                 LOG_WARN("audio reactor unavailable; audio-reactive screensaver will use fallback animation");
@@ -519,7 +520,8 @@ void Screensaver::activate() {
             }
             else if (animation_ == ScreensaverAnimation::Scope ||
                      animation_ == ScreensaverAnimation::MatrixGreen ||
-                     animation_ == ScreensaverAnimation::Face) {
+                     animation_ == ScreensaverAnimation::JitterBot ||
+                     animation_ == ScreensaverAnimation::StoryBot) {
                 const AudioSpectrum audio = audio_reactor_.snapshot();
                 render_screensaver_animation(animation_,
                                              animation_buffer_,
@@ -686,7 +688,8 @@ void Screensaver::animation_timer_cb(lv_timer_t* timer) {
     }
     else if (screensaver->animation_ == ScreensaverAnimation::Scope ||
              screensaver->animation_ == ScreensaverAnimation::MatrixGreen ||
-             screensaver->animation_ == ScreensaverAnimation::Face) {
+             screensaver->animation_ == ScreensaverAnimation::JitterBot ||
+             screensaver->animation_ == ScreensaverAnimation::StoryBot) {
         const AudioSpectrum audio = screensaver->audio_reactor_.snapshot();
         render_screensaver_animation(screensaver->animation_,
                                      screensaver->animation_buffer_,

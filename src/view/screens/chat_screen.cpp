@@ -761,8 +761,9 @@ void ChatScreen::create_photo_adventure_session(const std::string& source_ref) {
             fresh,
             store_error,
             platform::chat::history_limit_bytes(settings_.chat_history_limit_mb))) {
-        set_status(store_error.empty() ? "Could not start Photo Adventure"
-                                       : "Photo Adventure failed: " + store_error);
+        const std::string preset_name = preset->name ? preset->name : "adventure";
+        set_status(store_error.empty() ? "Could not start " + preset_name
+                                       : preset_name + " failed: " + store_error);
         return;
     }
     session_id_ = fresh.id;
@@ -791,7 +792,11 @@ void ChatScreen::show_adventure_confirm() {
                            image_provider_name_ + " " + image_model_ + ".";
         if (const auto* preset = active_word_game_preset();
             preset && preset->requires_start_image) {
-            hint += " Uses your starting photo as reference.";
+            const std::string source_noun =
+                preset->source_image_noun && preset->source_image_noun[0] != '\0'
+                    ? preset->source_image_noun
+                    : "photo";
+            hint += " Uses your starting " + source_noun + " as reference.";
         }
         hint += " Provider charges may apply.";
         lv_label_set_text(adventure_confirm_hint_, hint.c_str());
@@ -826,6 +831,10 @@ void ChatScreen::start_adventure_image(const std::string& prompt, int message_in
     const auto preset_label = std::string(preset->name);
     const auto source_ref = source_image_;
     const bool requires_source = preset->requires_start_image;
+    const std::string source_noun =
+        preset->source_image_noun && preset->source_image_noun[0] != '\0'
+            ? preset->source_image_noun
+            : "photo";
     std::thread([state,
                  settings_copy,
                  paths_copy,
@@ -834,6 +843,7 @@ void ChatScreen::start_adventure_image(const std::string& prompt, int message_in
                  preset_id,
                  preset_label,
                  source_ref,
+                 source_noun,
                  requires_source,
                  prompt,
                  message_index]() {
@@ -841,7 +851,7 @@ void ChatScreen::start_adventure_image(const std::string& prompt, int message_in
         if (requires_source) {
             const auto source_path = app::resolve_adventure_source_path(paths_copy, source_ref);
             if (!source_path) {
-                result.message = "Starting photo is missing.";
+                result.message = "Starting " + source_noun + " is missing.";
             }
             else {
                 result = app::generate_adventure_image(settings_copy,
@@ -1056,7 +1066,11 @@ void ChatScreen::refresh_messages() {
         if (const auto* preset = active_word_game_preset()) {
             std::string hint = std::string("Game Bot: ") + preset->name;
             if (preset->requires_start_image && source_image_.empty()) {
-                hint += "\nPress NEW to take a starting photo.";
+                const std::string source_noun =
+                    preset->source_image_noun && preset->source_image_noun[0] != '\0'
+                        ? preset->source_image_noun
+                        : "photo";
+                hint += "\nPress NEW to take a starting " + source_noun + ".";
             }
             else {
                 hint += "\nPress NEW to start a new game, or type a move.";
@@ -2253,7 +2267,11 @@ void ChatScreen::start_word_game_starter() {
             request_adventure_capture();
         }
         else {
-            set_status("Press NEW to take a starting photo");
+            const std::string source_noun =
+                preset->source_image_noun && preset->source_image_noun[0] != '\0'
+                    ? preset->source_image_noun
+                    : "photo";
+            set_status("Press NEW to take a starting " + source_noun);
         }
         return;
     }
@@ -2293,7 +2311,11 @@ void ChatScreen::begin_send() {
         }
         if (active_preset->requires_start_image &&
             (!app::resolve_adventure_source_path(paths_, source_image_))) {
-            set_status("Starting photo missing; press NEW to take one");
+            const std::string source_noun =
+                active_preset->source_image_noun && active_preset->source_image_noun[0] != '\0'
+                    ? active_preset->source_image_noun
+                    : "photo";
+            set_status("Starting " + source_noun + " missing; press NEW to take one");
             return;
         }
         if (!adventure_confirmed_) {

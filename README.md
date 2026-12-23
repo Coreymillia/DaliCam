@@ -24,10 +24,10 @@ DaliCam currently provides:
 - compact scrollable settings with provider-aware API key and model controls
 - **Chatbot** for text chat on the device and in the WebUI with separate chat-provider selection (Gemini, OpenAI, Meta, or DeepSeek), curated **Chat Personas**, custom persona editing, saved conversations, and DeepSeek thinking-mode control
 - optional on-device **voice chatbot** using Gemini transcription and Gemini TTS with 30 voices, chat-persona-linked voice defaults, a single Voice on/off toggle, Fn+P push-to-talk, and physical volume-key support — **voice mode requires a Gemini API key**
-- **Word Games & Stories** presets in a detached **Game Bot** mode on the device and WebUI Games page, including **Illustrated Adventure** and **Photo Adventure** (one AI-generated illustration per gameplay turn; Photo Adventure anchors the adventure to a captured or uploaded starting photo), with a collapsed **Word Games** settings group and **Fn+I** shortcut for the last selected game
+- **Word Games & Stories** presets in a detached **Game Bot** mode on the device and WebUI Games page, including **Illustrated Adventure**, **Photo Adventure**, and **Portrait Story** (one AI-generated illustration per gameplay turn; Photo Adventure anchors the adventure to a starting scene photo, and Portrait Story casts a person from a starting portrait as the main character), with a collapsed **Word Games** settings group and **Fn+I** shortcut for the last selected game
 - 5-button device toolbar (**AI**, **Photos**, **Settings**, **Capture**, **Chat**) for switching between image and chat workflows
 - QR code overlay in device settings for WebUI access, the eBay store, YouTube channel, and GitHub repository
-- idle screensaver with selectable timeout (10 seconds through 3 minutes), AI Gallery slideshow, live Camera preview, Mixed (Camera + AI) mode, and procedural Scope, Rain, Matrix Green, Matrix Amber, Face, Orbit, Pulse, CRT, Tetriminos, Plasma, and Fractal animations; **Scope**, **Matrix Green**, and **Face** are audio-reactive using the device output monitor
+- idle screensaver with selectable timeout (10 seconds through 3 minutes), AI Gallery slideshow, live Camera preview, Mixed (Camera + AI) mode, and procedural Scope, Rain, Matrix Green, Matrix Amber, Jitter Bot, Story Bot, Orbit, Pulse, CRT, Tetriminos, Plasma, and Fractal animations; **Scope**, **Matrix Green**, **Jitter Bot**, and **Story Bot** are audio-reactive using the device output monitor
 - playable **Tetris vs CPU** device game with an AI opponent, ghost piece, Hold, wall kicks, T-spin detection, selectable starting level/speed, and remappable controls in the WebUI **Games** page
 - local camera FX filters (Solarize, Neon Edge, Thermal, Comic, Game Boy, VHS, Glitch, Noir, Bloom) that work offline and can feed filtered captures into AI generation
 - in-process JPEG/PNG preview rendering with thumbnail caching for faster gallery, preview, and screensaver updates
@@ -137,7 +137,7 @@ The device has two gallery modes:
 - **AI Gallery** — generated images
 - **Photo Gallery** — camera captures and uploaded images
 
-Game Bot adventure illustrations from **Illustrated Adventure** and **Photo Adventure** are **not** added to the device AI Gallery. They appear inline in Game Bot chats and are browsable in the WebUI **Adventure Gallery** (`/adventures`). Photo Adventure starting photos stay in the normal camera or uploads gallery.
+Game Bot adventure illustrations from **Illustrated Adventure**, **Photo Adventure**, and **Portrait Story** are **not** added to the device AI Gallery. They appear inline in Game Bot chats and are browsable in the WebUI **Adventure Gallery** (`/adventures`). Photo Adventure and Portrait Story starting photos stay in the normal camera or uploads gallery.
 
 Gallery controls:
 
@@ -180,9 +180,9 @@ The settings screen uses a compact scrollable row layout with collapsible sectio
   - **Voice mode** — Off/On for on-device voice input and spoken replies (**requires a Gemini API key**)
   - **Voice** — Auto (chat persona voice) or one of 30 Gemini voice names (Gemini key required)
 - **Image Style** — image generation style preset (what the image should look like)
-- **Word Games** — collapsed group for choosing a preset game (**Brutal Survival**, **Relaxing Mystery**, **Detective Case**, **Word Duel**, **Illustrated Adventure**, or **Photo Adventure**) and launching it with **Play**, **Enter**, or **Fn+I**. The collapsed row shows the currently selected game name.
+- **Word Games** — collapsed group for choosing a preset game (**Brutal Survival**, **Relaxing Mystery**, **Detective Case**, **Word Duel**, **Illustrated Adventure**, **Photo Adventure**, or **Portrait Story**) and launching it with **Play**, **Enter**, or **Fn+I**. The collapsed row shows the currently selected game name.
 - **FX Filter** — default live camera filter (Original, Solarize, Neon Edge, Thermal, Comic, Game Boy, VHS, Glitch, Noir, Bloom)
-- **Screensaver** — Off, AI, Camera, Mixed, Scope, Rain, Matrix Green, Matrix Amber, Face, Orbit, Pulse, CRT, Tetriminos, Plasma, or Fractal. **Off** disables all screensavers.
+- **Screensaver** — Off, AI, Camera, Mixed, Scope, Rain, Matrix Green, Matrix Amber, Jitter Bot, Story Bot, Orbit, Pulse, CRT, Tetriminos, Plasma, or Fractal. **Off** disables all screensavers.
 - **Timeout** — 10 seconds, then 30 seconds through 3 minutes in 30-second steps
 - **WebUI QR** — shows the WebUI URL and password status; opens the QR overlay with the WebUI QR code
 - **QR Codes** — opens a full-screen overlay with QR codes for the WebUI, eBay store, YouTube channel, and GitHub repository, plus the WebUI password hint
@@ -202,7 +202,7 @@ Controls and start-menu defaults can be changed in the WebUI **Games** page; the
 
 Word Games & Stories use the same text chat readout, input, voice, and saved-conversation layout as the normal Chatbot, but run in a detached **Game Bot** mode. They are kept out of the main toolbar and collapsed in Settings so they stay out of the way.
 
-Six presets are included:
+Seven presets are included:
 
 - **Brutal Survival** — a hard, consequence-driven choose-your-own-adventure where bad choices can end the run
 - **Relaxing Mystery** — a calm, curious exploration of a strange world with no fail state
@@ -210,6 +210,7 @@ Six presets are included:
 - **Word Duel** — a brisk, fair word-chain game with strict rules and scoring
 - **Illustrated Adventure** — a choose-your-own AI adventure with one generated illustration per gameplay turn
 - **Photo Adventure** — the illustrated adventure flow anchored to a starting photo captured on the device or uploaded in the WebUI
+- **Portrait Story** — a choose-your-own adventure starring a person from a starting portrait captured on the device or uploaded in the WebUI
 
 #### Device Game Bot quick start
 
@@ -222,7 +223,7 @@ What happens when a new game starts:
 
 - **Classic text presets** (Brutal Survival, Relaxing Mystery, Detective Case, Word Duel): pressing **Play/Fn+I** on a fresh session starts the game and sends its opening prompt to the chat provider. If you enter an empty classic game through the mode toggle, it shows a start hint without auto-sending; press **NEW** or type a move to begin.
 - **Illustrated Adventure**: a fresh session shows the setup questionnaire and does not generate an image. Your reply to the questionnaire starts the adventure and produces the opening illustration.
-- **Photo Adventure**: a fresh session opens the camera capture flow first. In camera preview, press **Enter** or **Fn+O** to freeze the frame, then choose **Y = use / N = retake / Esc = cancel**. Confirming saves the photo to the normal camera gallery and returns automatically to Game Bot with the photo attached and the questionnaire ready. Canceling returns to Game Bot without looping back into the camera. The source photo is not shown in the chat and is not added to a new gallery.
+- **Photo Adventure / Portrait Story**: a fresh session opens the camera capture flow first. In camera preview, press **Enter** or **Fn+O** to freeze the frame, then choose **Y = use / N = retake / Esc = cancel**. Confirming saves the photo to the normal camera gallery and returns automatically to Game Bot with the photo attached and the questionnaire ready. Canceling returns to Game Bot without looping back into the camera. The source photo is not shown in the chat and is not added to a new gallery.
 
 #### Illustrated Adventure
 
@@ -244,6 +245,15 @@ What happens when a new game starts:
 - The source reference is stored in the game session so reopening the session works later. If the source photo is deleted or missing, the game reports a clear error instead of generating unattached images.
 - Paid-image confirmation, one-image-per-turn limits, no automatic retries, and `Allow text-only generation` requirements match Illustrated Adventure.
 
+#### Portrait Story
+
+- Requires a starting portrait before the questionnaire. On the device this uses the same camera capture flow as Photo Adventure; on the WebUI Games page, upload a **Starting portrait** (PNG/JPEG), preview it, then press **Play new game**.
+- Every gameplay turn uses the **same starting portrait** as the character reference. The prompt preserves the person's recognizable facial identity, hair, skin tone, build, and requested consistent details while adapting clothing, pose, lighting, and environment to the current story moment.
+- By default the protagonist's outfit and surroundings can change with the story. The setup questionnaire includes an optional **keep outfit?** request: say `keep outfit` or describe what they wear to keep it consistent across turns.
+- The setup also asks for genre, difficulty, optional character details (name, pronouns, personality), and optional consistent details, plus which person is the hero if the photo has multiple people.
+- The source portrait reference is stored in the game session so reopening the session works later. If the portrait is deleted or missing, the game reports a clear error instead of generating unattached images.
+- Paid-image confirmation, one-image-per-turn limits, no automatic retries, and `Allow text-only generation` requirements match Illustrated Adventure. Use only photos of yourself or someone who consents to have their likeness sent to the selected image provider.
+
 #### Game Bot illustration viewer (device)
 
 - Compact inline image cards with a **VIEW** badge remain inside the Game Bot message list, keeping the chat layout small.
@@ -256,17 +266,17 @@ What happens when a new game starts:
 On the WebUI, open **Games** (`/games`) and use the detached **Game Bot** panel. Game Bot keeps its own preset, messages, and saved session selection and never redirects to or modifies Chatbot; the WebUI **Chatbot** page shows only regular persona chats and sessions.
 
 - Pick a preset from the dropdown and press **Play new game** to create a fresh session. Game Bot remains on the Games page instead of redirecting to Chatbot.
-- **Illustrated Adventure** starts with its setup message and no image. **Photo Adventure** shows the Starting photo upload panel and requires an upload before Play.
-- Illustrated and Photo Adventure show the image provider/model, one-image-per-turn notice, approximate cost warning, and explicit confirmation before starting and before the first send in a resumed image adventure.
+- **Illustrated Adventure** starts with its setup message and no image. **Photo Adventure** shows the Starting photo upload panel and **Portrait Story** shows the Starting portrait panel; both require an upload before Play.
+- Illustrated Adventure, Photo Adventure, and Portrait Story show the image provider/model, one-image-per-turn notice, approximate cost warning, and explicit confirmation before starting and before the first send in a resumed image adventure.
 - Generated illustrations appear inline in Game Bot messages. Failed turns show an inline image error.
 - The selected Game Bot preset syncs with the device `word_game_preset` / **Fn+I** shortcut, and saved game sessions are shared with the device.
 - Generated adventure illustrations are browsable in the WebUI-only **Adventure Gallery** at `/adventures`, linked from Games, Settings, and gallery headers. Starting photos stay in the normal Camera/Uploads galleries and are not mixed into the Adventure Gallery.
 
 ### Screensaver
 
-When DaliCam is idle for the configured timeout, the screensaver activates and consumes the next regular key press or click to wake (the Fn+S / Fn+D volume keys still adjust volume and show the volume OSD while it is showing without dismissing it). Screensaver activation is paused during live camera preview/capture, and the idle timer starts fresh after leaving the camera. In **AI** mode, DaliCam displays images from the AI Gallery full-screen with aspect ratio preserved and advances every 30 seconds. If there are no AI images yet, it shows a clean fallback message. **Camera** shows the live camera preview (using the selected FX Filter) scaled to 320×170 and reports if the camera is unavailable. **Mixed** alternates 15 seconds of live Camera with 15 seconds of AI Gallery slides; if the camera cannot start, it falls back to the AI slideshow. **Scope**, **Rain**, **Matrix Green**, **Matrix Amber**, **Face**, **Orbit**, **Pulse**, **CRT**, **Tetriminos**, **Plasma**, and **Fractal** are animated procedural screensavers rendered at 320×170. **Matrix Green** renders falling green glyph trails that pulse with the audio bands; **Matrix Amber** is a warm amber glyph-rain variant. **Face** is a retro CRT robot head with blinking eyes, rotating idle emotions (calm, happy, curious, surprised, sleepy, grumpy), and a Scope-style waveform mouth that reacts to the audio and falls back to a gentle animated smile when silent. **Tetriminos** runs a self-playing retro falling-block animation with colored blocks, line clears, a next-piece preview, and a lines counter. **Plasma** is a slow-moving, full-screen multicolor plasma field with soft drifting waves. **Fractal** slowly zooms into the Mandelbrot set with smoothed coloring.
+When DaliCam is idle for the configured timeout, the screensaver activates and consumes the next regular key press or click to wake (the Fn+S / Fn+D volume keys still adjust volume and show the volume OSD while it is showing without dismissing it). Screensaver activation is paused during live camera preview/capture, and the idle timer starts fresh after leaving the camera. In **AI** mode, DaliCam displays images from the AI Gallery full-screen with aspect ratio preserved and advances every 30 seconds. If there are no AI images yet, it shows a clean fallback message. **Camera** shows the live camera preview (using the selected FX Filter) scaled to 320×170 and reports if the camera is unavailable. **Mixed** alternates 15 seconds of live Camera with 15 seconds of AI Gallery slides; if the camera cannot start, it falls back to the AI slideshow. **Scope**, **Rain**, **Matrix Green**, **Matrix Amber**, **Jitter Bot**, **Story Bot**, **Orbit**, **Pulse**, **CRT**, **Tetriminos**, **Plasma**, and **Fractal** are animated procedural screensavers rendered at 320×170. **Matrix Green** renders falling green glyph trails that pulse with the audio bands; **Matrix Amber** is a warm amber glyph-rain variant. **Jitter Bot** is the original retro CRT robot head with blinking eyes, rotating idle emotions (calm, happy, curious, surprised, sleepy, grumpy), and a Scope-style waveform mouth that reacts to audio. **Story Bot** is a calmer CRT companion whose expression follows audio tone cues (brightness, pitch, and onset activity) with slow blinks, inward-pointing sideways-V eyes, and a smoothed waveform mouth. **Tetriminos** runs a self-playing retro falling-block animation with colored blocks, line clears, a next-piece preview, and a lines counter. **Plasma** is a slow-moving, full-screen multicolor plasma field with soft drifting waves. **Fractal** slowly zooms into the Mandelbrot set with smoothed coloring.
 
-**Scope**, **Matrix Green**, and **Face** are audio-reactive: while one of them is active, DaliCam monitors the default audio output with `parec` and uses live level, band, and waveform data when the device is playing sound (including spoken chat replies), falling back to idle animation when silent. The audio monitor starts only while an audio-reactive screensaver is showing and stops when the screensaver wakes. Screensaver selection and timeout are global settings that apply on every screen; Chat and Word Games no longer switch to a special screensaver automatically. Press **Fn+1** from any screen to start the screensaver immediately (if Screensaver is set to Off, a brief notice appears instead). Any regular key wakes the screensaver as usual, while volume keys keep their volume behavior.
+**Scope**, **Matrix Green**, **Jitter Bot**, and **Story Bot** are audio-reactive: while one of them is active, DaliCam monitors the default audio output with `parec` and uses live level, band, waveform, brightness, pitch, and onset-flux data when the device is playing sound (including spoken chat replies), falling back to idle animation when silent. The audio monitor starts only while an audio-reactive screensaver is showing and stops when the screensaver wakes. Screensaver selection and timeout are global settings that apply on every screen; Chat and Word Games no longer switch to a special screensaver automatically. Press **Fn+1** from any screen to start the screensaver immediately (if Screensaver is set to Off, a brief notice appears instead). Any regular key wakes the screensaver as usual, while volume keys keep their volume behavior.
 
 ## WebUI user guide
 
@@ -299,12 +309,12 @@ The WebUI home page contains:
 
 Open **Games** from the top navigation on the Home page (or `/games`). This page is the hub for games and currently includes:
 
-- **Game Bot** field for **Brutal Survival**, **Relaxing Mystery**, **Detective Case**, **Word Duel**, **Illustrated Adventure**, and **Photo Adventure**: choose a game or story from the preset dropdown and press **Play new game** to start a fresh session. Game Bot displays its own messages and input directly on the Games page, is completely detached from Chatbot, and updates the last selected word game preset for the device **Fn+I** shortcut. Illustrated Adventure and Photo Adventure show an image-provider/model/cost warning and confirmation, display one generated image per gameplay turn inline, and link to the separate **Adventure Gallery** (`/adventures`). Photo Adventure additionally requires a starting photo upload before Play, uses that same photo as the visual reference on every turn, and saves the uploaded source photo in the normal Uploads gallery.
+- **Game Bot** field for **Brutal Survival**, **Relaxing Mystery**, **Detective Case**, **Word Duel**, **Illustrated Adventure**, **Photo Adventure**, and **Portrait Story**: choose a game or story from the preset dropdown and press **Play new game** to start a fresh session. Game Bot displays its own messages and input directly on the Games page, is completely detached from Chatbot, and updates the last selected word game preset for the device **Fn+I** shortcut. Illustrated Adventure, Photo Adventure, and Portrait Story show an image-provider/model/cost warning and confirmation, display one generated image per gameplay turn inline, and link to the separate **Adventure Gallery** (`/adventures`). Photo Adventure requires a starting photo upload and Portrait Story requires a starting portrait upload before Play; both use that same source image as the reference on every turn and save the uploaded source image in the normal Uploads gallery.
 - **Tetris vs CPU** device game settings are collapsed under a **Tetris vs CPU settings** section:
   - **Starting level (1–15)** and **Game speed** (Slow, Normal, Fast) become the defaults shown in the device start menu.
   - The collapsible **Controls (remap keys)** section lets you remap Move left, Move right, Soft drop, Hard drop, Rotate clockwise, Rotate counter-clockwise, and Hold piece to different letters, digits, or special keys (Space, arrows, Enter, Tab). Each action must use a different key.
   - Changes save to the `[games]` section of `settings.ini`.
-- **Adventure Gallery** link for browsing illustrations generated by **Illustrated Adventure** and **Photo Adventure**, saved in the dedicated `adventures/` folder with prompt/provider/model/game metadata. Starting photos remain in the normal Camera/Uploads galleries.
+- **Adventure Gallery** link for browsing illustrations generated by **Illustrated Adventure**, **Photo Adventure**, and **Portrait Story**, saved in the dedicated `adventures/` folder with prompt/provider/model/game metadata. Starting photos remain in the normal Camera/Uploads galleries.
 
 
 ### WebUI prompt box
@@ -338,7 +348,7 @@ There are four gallery pages:
 - Camera gallery
 - Generated gallery
 - Uploads gallery
-- Adventure Gallery (`/adventures`) — WebUI-only gallery for Game Bot illustrations from Illustrated Adventure and Photo Adventure. It shows the image, file name, size, provider, model, game preset, and prompt; starting photos are not mixed in.
+- Adventure Gallery (`/adventures`) — WebUI-only gallery for Game Bot illustrations from Illustrated Adventure, Photo Adventure, and Portrait Story. It shows the image, file name, size, provider, model, game preset, and prompt; starting photos are not mixed in.
 
 Each gallery shows the latest/selected image with its date at the top, then a compact **month → day** browser:
 
@@ -511,9 +521,9 @@ Top toolbar controls (left to right):
 
 - **IMG** — return to the image workflow (or press **Esc**)
 - **GAME / CHAT** — switch between Chatbot Persona mode and Game Bot mode in place. In Chat mode the button caption reads **GAME**; in Game Bot mode it reads **CHAT**. Switching never changes or overwrites the selected Chat persona or regular conversation.
-- **NEW** — start a fresh session for the current mode. In **CHAT** mode this creates a blank regular chat. In **GAME** mode it starts a new game: classic text presets send their opening prompt, **Illustrated Adventure** shows its setup questionnaire, and **Photo Adventure** opens the camera capture flow.
+- **NEW** — start a fresh session for the current mode. In **CHAT** mode this creates a blank regular chat. In **GAME** mode it starts a new game: classic text presets send their opening prompt, **Illustrated Adventure** shows its setup questionnaire, and **Photo Adventure / Portrait Story** open the camera capture flow.
 - **PREV** — open the saved session list for the current mode: **Previous chats** lists only regular persona chats; **Previous games** lists only saved sessions for the active game preset. Up/Down selects, Enter loads, and Esc closes. Loading cancels current speech playback.
-- **CLEAR** — asks for confirmation, deletes the current saved session, and starts fresh for the current mode (blank chat, new game, or Photo Adventure camera capture).
+- **CLEAR** — asks for confirmation, deletes the current saved session, and starts fresh for the current mode (blank chat, new game, or Photo Adventure / Portrait Story camera capture).
 - **VOICE** — toggles global Voice mode on/off and persists the setting; when off, Gemini transcription and TTS are not called for chat, and current recording/playback stops.
 
 Game Bot mode also keeps its own saved session selection in `chat/state.ini` (`selected_game_session_id`) separate from the regular Chatbot selection (`selected_session_id`).
@@ -664,7 +674,7 @@ Typical paths:
 - `~/.local/share/DaliCam/input/uploads/` — browser-uploaded images
 - `~/.local/share/DaliCam/generated/` — Gemini/OpenAI/Meta output images (never auto-deleted)
 - `~/.local/share/DaliCam/generated/.meta/` — lightweight generation metadata sidecars for new images
-- `~/.local/share/DaliCam/adventures/` — Game Bot illustrations from Illustrated Adventure and Photo Adventure (never auto-deleted; not counted in the `generated/` warning threshold)
+- `~/.local/share/DaliCam/adventures/` — Game Bot illustrations from Illustrated Adventure, Photo Adventure, and Portrait Story (never auto-deleted; not counted in the `generated/` warning threshold)
 - `~/.local/share/DaliCam/adventures/.meta/` — adventure illustration metadata sidecars (prompt, provider, model, game preset, session reference)
 - `~/.local/share/DaliCam/videos/` — downloaded video clips and `jobs.ini` job state
 - `~/.local/share/DaliCam/temp/` — temporary render/voice/API files and derived thumbnail cache (`temp/thumbnails/`); cleanable from WebUI Storage settings
@@ -674,7 +684,7 @@ Typical paths:
 - `~/.local/share/DaliCam/listings/state.ini` — active listing image, custom instructions, and last draft
 - `~/.local/share/DaliCam/chat/personalities.ini` — saved Chat Personas (file name kept for compatibility)
 - `~/.local/share/DaliCam/chat/state.ini` — selected Chat Persona, active regular chat (`selected_session_id`), and active Game Bot session (`selected_game_session_id`)
-- `~/.local/share/DaliCam/chat/sessions/` — saved Chatbot and Game Bot sessions (10 sessions total; configurable size cap, default 1 GB; oldest history auto-pruned). Game sessions store their `preset_id`, generated-image filenames and prompts, and Photo Adventure `source_image` references to photos in the normal Camera/Uploads galleries.
+- `~/.local/share/DaliCam/chat/sessions/` — saved Chatbot and Game Bot sessions (10 sessions total; configurable size cap, default 1 GB; oldest history auto-pruned). Game sessions store their `preset_id`, generated-image filenames and prompts, and Photo Adventure / Portrait Story `source_image` references to photos in the normal Camera/Uploads galleries.
 
 ## Installation
 
@@ -707,9 +717,9 @@ Adjust the target host and credentials for your device.
 DaliCam keeps user data outside the package itself, so normal package updates should preserve:
 
 - saved settings, Chat Personas, WebUI password, and saved Chatbot/Game Bot sessions
-- captured images (including Photo Adventure starting photos)
+- captured images (including Photo Adventure and Portrait Story starting photos)
 - generated images and Game Bot adventure illustrations
-- uploaded images (including WebUI Photo Adventure starting photos)
+- uploaded images (including WebUI Photo Adventure and Portrait Story starting photos)
 
 If you want a full reset, remove the `~/.local/share/DaliCam/` data directory on the device.
 
@@ -754,7 +764,7 @@ These are the next ideas being considered for later work:
 - The device UI shows a progress overlay while generating images, and the WebUI keeps a clear generation status message with a disabled button until the request finishes.
 - The WebUI uses a simple password login (default `dali`, changeable from the WebUI access card) with hashed password storage, HttpOnly session cookies, login throttling, and same-origin checks for POST requests.
 - Tetris vs CPU is a separate on-device game screen (the Tetriminos screensaver remains a screensaver); its start level, speed, and controls are configured in the WebUI Games page and stored under `[games]` in `settings.ini`.
-- Word Games & Stories use a separate Game Bot flow on both device and WebUI. Story sessions are tagged with their preset, shared between the device and WebUI, and launched from Settings → Word Games, the Fn+I hotkey, or the WebUI Games page. On the device, a **GAME / CHAT** top toggle switches between Chatbot Persona mode and Game Bot mode in place, the title bar shows **CHAT** or **GAME BOT**, the toolbar icons are labeled (IMG/GAME/NEW/PREV/CLEAR/VOICE), and Previous Chats/Previous Games filters saved sessions by mode. On the WebUI, the Games page hosts a detached **Game Bot** panel with a preset dropdown, Play button, and its own chat input/messages; the Chatbot page shows only regular persona chats and sessions. Chat and game sessions also keep separate saved selections so the Chatbot selection is not overwritten when you play a game. Illustrated Adventure and Photo Adventure store generated images in the dedicated `adventures/` folder and WebUI **Adventure Gallery**, show inline images in Game Bot messages on both device and WebUI with tap/Enter full-screen viewing, require the existing **Allow text-only generation** setting plus the image provider key, warn/confirm paid image generation, and enforce one image per gameplay turn without automatic retries. Photo Adventure also requires a starting photo (device camera capture with use/retake/cancel confirmation returning to Game Bot, or WebUI upload), saves the source photo to the normal camera/uploads gallery rather than creating a new gallery, stores a source reference in the session, and uses the same original photo as the reference image for every turn.
-- The audio-reactive Scope, Matrix Green, and Face screensavers use `parec` from `pulseaudio-utils` to monitor the default output sink and fall back to idle animation if audio is silent or unavailable. Screensaver mode and timeout apply globally on every screen, including Chat and Word Games. Press **Fn+1** to start the screensaver immediately; any regular key wakes it, while volume keys keep their volume/OSD behavior.
+- Word Games & Stories use a separate Game Bot flow on both device and WebUI. Story sessions are tagged with their preset, shared between the device and WebUI, and launched from Settings → Word Games, the Fn+I hotkey, or the WebUI Games page. On the device, a **GAME / CHAT** top toggle switches between Chatbot Persona mode and Game Bot mode in place, the title bar shows **CHAT** or **GAME BOT**, the toolbar icons are labeled (IMG/GAME/NEW/PREV/CLEAR/VOICE), and Previous Chats/Previous Games filters saved sessions by mode. On the WebUI, the Games page hosts a detached **Game Bot** panel with a preset dropdown, Play button, and its own chat input/messages; the Chatbot page shows only regular persona chats and sessions. Chat and game sessions also keep separate saved selections so the Chatbot selection is not overwritten when you play a game. Illustrated Adventure, Photo Adventure, and Portrait Story store generated images in the dedicated `adventures/` folder and WebUI **Adventure Gallery**, show inline images in Game Bot messages on both device and WebUI with tap/Enter full-screen viewing, require the existing **Allow text-only generation** setting plus the image provider key, warn/confirm paid image generation, and enforce one image per gameplay turn without automatic retries. Photo Adventure and Portrait Story also require a starting photo/portrait (device camera capture with use/retake/cancel confirmation returning to Game Bot, or WebUI upload), save the source image to the normal camera/uploads gallery rather than creating a new gallery, store a source reference in the session, and use the same original image as the reference every turn. Portrait Story uses the portrait as the main character reference and supports an optional setup request to keep the original outfit.
+- The audio-reactive Scope, Matrix Green, Jitter Bot, and Story Bot screensavers use `parec` from `pulseaudio-utils` to monitor the default output sink and fall back to idle animation if audio is silent or unavailable. Screensaver mode and timeout apply globally on every screen, including Chat and Word Games. Press **Fn+1** to start the screensaver immediately; any regular key wakes it, while volume keys keep their volume/OSD behavior.
 - The repository is MIT licensed.
 - "Good artists copy; great artists steal”

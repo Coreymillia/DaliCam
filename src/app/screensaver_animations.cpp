@@ -517,7 +517,7 @@ float lerp_float(float from, float to, float amount) {
     return from + (to - from) * amount;
 }
 
-void draw_face(std::uint16_t* pixels, float seconds, const AudioSpectrum* audio) {
+void draw_jitter_bot(std::uint16_t* pixels, float seconds, const AudioSpectrum* audio) {
     const ScreenRgb background{8, 7, 5};
     const ScreenRgb shell{44, 32, 20};
     const ScreenRgb shell_edge{88, 64, 38};
@@ -696,6 +696,242 @@ void draw_face(std::uint16_t* pixels, float seconds, const AudioSpectrum* audio)
         }
         const int y = std::clamp(static_cast<int>(std::lround(y_value)), 102, 136);
         if (x > mouth_left) {
+            draw_mouth_segment(previous_x, previous_y, x, y);
+        }
+        previous_x = x;
+        previous_y = y;
+    }
+}
+
+void draw_sideways_v_filled(std::uint16_t* pixels,
+                            int cx,
+                            int cy,
+                            int rx,
+                            int ry,
+                            bool point_right,
+                            std::uint16_t color) {
+    if (ry <= 0 || rx <= 0) {
+        return;
+    }
+    const int base_x = point_right ? cx - rx : cx + rx;
+    const int apex_x = point_right ? cx + rx : cx - rx;
+    for (int y = cy - ry; y <= cy + ry; ++y) {
+        const float ratio =
+            1.0f - static_cast<float>(std::abs(y - cy)) / static_cast<float>(ry);
+        const int x = base_x + static_cast<int>(std::lround(
+            static_cast<float>(apex_x - base_x) * ratio));
+        draw_line(pixels, base_x, y, x, y, color);
+    }
+}
+
+void draw_story_bot(std::uint16_t* pixels, float seconds, const AudioSpectrum* audio) {
+    const ScreenRgb background{7, 7, 6};
+    const ScreenRgb shell{40, 31, 22};
+    const ScreenRgb shell_edge{82, 64, 44};
+    const ScreenRgb accent{198, 168, 112};
+    const ScreenRgb screen_background{8, 13, 13};
+    const ScreenRgb phosphor{236, 232, 214};
+    fill_screen(pixels, to_rgb565(background));
+
+    const float level = audio ? std::clamp(audio->level, 0.0f, 1.0f) : 0.0f;
+    const bool live = audio && audio->active && level > 0.02f;
+    const float brightness = audio ? std::clamp(audio->brightness, 0.0f, 1.0f) : 0.0f;
+    const float flux = audio ? std::clamp(audio->flux, 0.0f, 1.0f) : 0.0f;
+    const float pitch = audio ? std::clamp(audio->pitch, 0.0f, 1.0f) : 0.0f;
+
+    // Gentle tone mapping: bright/warm delivery smiles, dark/intense delivery gets
+    // a focused brow, and emphasis lifts the expression without eye darting.
+    const float warm =
+        live ? std::clamp((brightness - 0.40f) / 0.30f + (pitch - 0.45f) * 0.35f, 0.0f, 1.0f)
+             : 0.0f;
+    const float dark = live
+                           ? std::clamp((0.42f - brightness) / 0.30f +
+                                            (0.42f - pitch) * 0.25f,
+                                        0.0f,
+                                        1.0f) *
+                                 std::clamp(level * 1.4f, 0.0f, 1.0f)
+                           : 0.0f;
+    const float animated = live
+                               ? std::clamp(flux * 1.5f +
+                                                std::max(level - 0.45f, 0.0f) * 1.2f,
+                                            0.0f,
+                                            1.0f)
+                               : 0.0f;
+    const float idle_sway = std::sin(seconds * 0.17f);
+    const float smile = live
+                            ? std::clamp(4.2f + warm * 3.2f - dark * 3.4f + animated * 0.8f,
+                                         -2.5f,
+                                         8.0f)
+                            : 4.0f + 0.6f * idle_sway;
+    const float brow_lift =
+        live ? 0.3f + warm * 0.9f + animated * 1.3f - dark * 1.2f
+             : 0.25f + 0.25f * std::sin(seconds * 0.13f);
+    const float brow_tilt = live ? 0.1f + warm * 0.25f - dark * 1.8f : 0.05f;
+    const float eye_open = live
+                               ? std::clamp(1.0f - dark * 0.12f - animated * 0.03f +
+                                                warm * 0.01f,
+                                            0.82f,
+                                            1.05f)
+                               : 1.0f + 0.02f * std::sin(seconds * 0.21f);
+    const float gaze_x =
+        std::sin(seconds * 0.19f) * 1.5f + (live ? warm * 0.6f : 0.0f);
+    const float gaze_y =
+        std::sin(seconds * 0.14f) * 0.8f + (live ? dark * 0.8f : 0.0f);
+    const float pupil_scale =
+        live ? 1.0f + warm * 0.02f - dark * 0.04f : 1.0f;
+
+    // CRT monitor silhouette with a small antenna and feet.
+    draw_line(pixels, 160, 24, 160, 13, scaled_color565(shell_edge, 0.85f));
+    const float led_pulse =
+        live ? 0.45f + 0.35f * level + 0.15f * warm
+             : 0.30f + 0.20f * (0.5f + 0.5f * std::sin(seconds * 1.1f));
+    draw_filled_ellipse(pixels, 160, 11, 2, 2, scaled_color565(accent, led_pulse));
+    draw_filled_rect(pixels, 96, 151, 36, 6, scaled_color565(shell, 1.05f));
+    draw_filled_rect(pixels, 188, 151, 36, 6, scaled_color565(shell, 1.05f));
+    draw_rounded_rect_filled(pixels, 60, 24, 200, 128, 16, to_rgb565(shell));
+    draw_rounded_rect_filled(pixels, 63, 27, 194, 122, 14, scaled_color565(shell, 1.10f));
+    draw_rounded_rect_filled(pixels, 74, 36, 172, 106, 10, scaled_color565(accent, 0.58f));
+    draw_rounded_rect_filled(pixels, 77, 39, 166, 100, 8, to_rgb565(screen_background));
+    draw_filled_ellipse(pixels, 251, 142, 2, 2, scaled_color565(accent, live ? 0.75f : 0.45f));
+
+    // Faint CRT scanlines inside the screen.
+    const std::uint16_t scanline = scaled_color565(accent, 0.06f);
+    for (int y = 41; y < 139; y += 4) {
+        draw_line(pixels, 79, y, 240, y, scanline);
+    }
+
+    const float blink_cycle = std::fmod(seconds, 5.4f);
+    float blink = 0.0f;
+    if (blink_cycle > 5.04f) {
+        const float t = (blink_cycle - 5.04f) / 0.36f;
+        blink = std::sin(std::clamp(t, 0.0f, 1.0f) * 3.14159265f);
+    }
+    const float open_scale = eye_open * (1.0f - blink * 0.90f);
+
+    constexpr int kEyeY = 79;
+    for (int eye = 0; eye < 2; ++eye) {
+        const int cx = eye == 0 ? 125 : 195;
+        const int rx = 15;
+        const int ry = std::max(1, static_cast<int>(std::lround(10.5f * open_scale)));
+        const bool point_right = eye == 0;
+        if (ry > 2) {
+            draw_sideways_v_filled(pixels,
+                                   cx,
+                                   kEyeY,
+                                   rx + 2,
+                                   ry + 2,
+                                   point_right,
+                                   scaled_color565(
+                                       accent, 0.12f + 0.12f * level + 0.08f * warm));
+            draw_sideways_v_filled(pixels,
+                                   cx,
+                                   kEyeY,
+                                   rx,
+                                   ry,
+                                   point_right,
+                                   scaled_color565(phosphor, 0.84f + 0.10f * level));
+            const int pupil_rx = std::max(
+                2,
+                static_cast<int>(std::lround(static_cast<float>(rx) / 3.5f * pupil_scale)));
+            const int pupil_ry = std::max(
+                2,
+                static_cast<int>(std::lround(ry * 0.45f * pupil_scale)));
+            const int pupil_bias_x =
+                (point_right ? -1 : 1) * static_cast<int>(std::lround(rx * 0.48f));
+            const int max_dx = std::max(1, rx / 6);
+            const int px = cx + pupil_bias_x +
+                           std::clamp(static_cast<int>(std::lround(gaze_x)),
+                                      -max_dx,
+                                      max_dx);
+            const int vertical_room =
+                std::max(0, static_cast<int>(std::lround(ry * 0.72f)) - pupil_ry - 1);
+            const int py = kEyeY + std::clamp(static_cast<int>(std::lround(gaze_y)),
+                                              -vertical_room,
+                                              vertical_room);
+            draw_filled_ellipse(pixels,
+                                px,
+                                py,
+                                pupil_rx,
+                                pupil_ry,
+                                to_rgb565(screen_background));
+            put_pixel(pixels,
+                      px - std::max(1, pupil_rx / 2),
+                      py - std::max(1, pupil_ry / 2),
+                      scaled_color565(phosphor, 0.92f));
+        }
+        else {
+            draw_line(pixels, cx - rx, kEyeY, cx + rx, kEyeY, to_rgb565(phosphor));
+        }
+    }
+
+    const int left_brow_y =
+        64 - static_cast<int>(std::lround(brow_lift + (live ? level * 0.8f : 0.0f)));
+    const int right_brow_y =
+        64 - static_cast<int>(std::lround(brow_lift + (live ? level * 0.8f : 0.0f)));
+    const int tilt = static_cast<int>(std::lround(brow_tilt));
+    const std::uint16_t brow_color =
+        scaled_color565(accent, 0.72f + (live ? 0.10f * warm : 0.0f));
+    draw_line(pixels, 112, left_brow_y + 1, 137, left_brow_y - tilt, brow_color);
+    draw_line(pixels, 183, right_brow_y - tilt, 208, right_brow_y + 1, brow_color);
+
+    constexpr int kMouthX = 160;
+    constexpr int kMouthY = 115;
+    constexpr float kMouthHalfWidth = 38.0f;
+    constexpr float kPi = 3.14159265f;
+    constexpr int kMouthPoints = 41;
+    const std::uint16_t mouth_color =
+        scaled_color565(phosphor, live ? 0.86f + 0.10f * level : 0.80f);
+    const std::uint16_t mouth_glow =
+        scaled_color565(accent, live ? 0.18f + 0.10f * level : 0.14f);
+    const float mouth_amplitude =
+        10.5f * (0.45f + 0.55f * std::sqrt(std::clamp(level, 0.0f, 1.0f)));
+
+    auto draw_mouth_segment = [&](int x0, int y0, int x1, int y1) {
+        draw_line(pixels, x0, y0 - 1, x1, y1 - 1, mouth_glow);
+        draw_line(pixels, x0, y0 + 1, x1, y1 + 1, mouth_glow);
+        draw_line(pixels, x0, y0, x1, y1, mouth_color);
+    };
+    auto smoothed_waveform = [&](float position) {
+        const int center = std::clamp(
+            static_cast<int>(std::lround(position)),
+            0,
+            static_cast<int>(kAudioWaveformPoints - 1));
+        float sum = 0.0f;
+        int count = 0;
+        for (int offset = -1; offset <= 1; ++offset) {
+            const int index = std::clamp(
+                center + offset,
+                0,
+                static_cast<int>(kAudioWaveformPoints - 1));
+            sum += audio->waveform[static_cast<std::size_t>(index)];
+            ++count;
+        }
+        return sum / static_cast<float>(count);
+    };
+
+    int previous_x = 0;
+    int previous_y = kMouthY;
+    for (int point = 0; point < kMouthPoints; ++point) {
+        const float t = -1.0f + 2.0f * static_cast<float>(point) /
+                                   static_cast<float>(kMouthPoints - 1);
+        const int x = static_cast<int>(std::lround(
+            static_cast<float>(kMouthX) + t * kMouthHalfWidth));
+        const float smile_curve = smile * (1.0f - t * t);
+        float y_value = static_cast<float>(kMouthY);
+        if (live) {
+            const float waveform_position =
+                (t * 0.5f + 0.5f) * static_cast<float>(kAudioWaveformPoints - 1);
+            y_value += smile_curve * 0.35f +
+                       smoothed_waveform(waveform_position) * mouth_amplitude;
+        }
+        else {
+            const float wave =
+                std::sin(t * 2.0f * kPi * 0.9f + seconds * 0.9f) * 1.4f +
+                std::sin(t * 2.0f * kPi * 1.35f - seconds * 1.1f + 1.1f) * 0.6f;
+            y_value += smile_curve + wave * 0.85f;
+        }
+        const int y = std::clamp(static_cast<int>(std::lround(y_value)), 102, 136);
+        if (point > 0) {
             draw_mouth_segment(previous_x, previous_y, x, y);
         }
         previous_x = x;
@@ -1015,7 +1251,8 @@ void draw_plasma(std::uint16_t* pixels, float seconds) {
 
 bool is_procedural_screensaver_mode(std::string_view mode) {
     return mode == "scope" || mode == "rain" || mode == "matrix" ||
-           mode == "matrix-amber" || mode == "face" || mode == "orbit" ||
+           mode == "matrix-amber" || mode == "jitter-bot" ||
+           mode == "story-bot" || mode == "face" || mode == "orbit" ||
            mode == "pulse" || mode == "crt" || mode == "tetriminos" ||
            mode == "plasma" || mode == "fractal";
 }
@@ -1033,8 +1270,11 @@ ScreensaverAnimation screensaver_animation_from_mode(std::string_view mode) {
     if (mode == "matrix-amber") {
         return ScreensaverAnimation::MatrixAmber;
     }
-    if (mode == "face") {
-        return ScreensaverAnimation::Face;
+    if (mode == "jitter-bot" || mode == "face") {
+        return ScreensaverAnimation::JitterBot;
+    }
+    if (mode == "story-bot") {
+        return ScreensaverAnimation::StoryBot;
     }
     if (mode == "orbit") {
         return ScreensaverAnimation::Orbit;
@@ -1080,8 +1320,11 @@ void render_screensaver_animation(ScreensaverAnimation animation,
         case ScreensaverAnimation::MatrixAmber:
             draw_matrix(pixels.data(), 0x0B0602, 0xFFB000, 0xFFF1C9, seconds, nullptr, false);
             break;
-        case ScreensaverAnimation::Face:
-            draw_face(pixels.data(), seconds, audio);
+        case ScreensaverAnimation::JitterBot:
+            draw_jitter_bot(pixels.data(), seconds, audio);
+            break;
+        case ScreensaverAnimation::StoryBot:
+            draw_story_bot(pixels.data(), seconds, audio);
             break;
         case ScreensaverAnimation::Orbit:
             draw_orbit(pixels.data(), kTheme, seconds);

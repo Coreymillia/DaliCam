@@ -21,6 +21,8 @@ struct WordGamePreset {
     bool image_per_turn{false};
     bool requires_start_image{false};
     const char* setup_message{nullptr};
+    const char* source_image_guidance{nullptr};
+    const char* source_image_noun{nullptr};
 };
 
 struct IllustratedReplyParts {

@@ -130,6 +130,46 @@ const std::vector<WordGamePreset> kPresets = {
         "2. Difficulty? (relaxed / normal / brutal)\n"
         "3. Optional: describe the scene in your photo or what should stay consistent\n"
         "4. Optional: setting, character, or item?",
+        "Use the attached starting photo as the visual reference: "
+        "preserve its setting, main subject, architecture, lighting, color palette, "
+        "and atmosphere as much as possible while illustrating this moment. "
+        "Do not include text, captions, logos, UI, or watermarks.",
+        "photo",
+    },
+    {
+        "portrait-story",
+        "Portrait Story",
+        "A choose-your-own AI adventure starring the person in your photo as the main character.",
+        "You are the Game Master for an illustrated choose-your-own-adventure starring the person in the starting portrait as the main character. "
+        "The player has provided a portrait photo and answered a short setup questionnaire. "
+        "Begin the adventure with a vivid opening scene in second person, present tense, featuring the person in the portrait as the protagonist; do not ask more setup questions unless the request is truly unclear. "
+        "Keep the story engaging and concise: use at most about 130 words, end with 2-4 clear options, and let the player choose freely. "
+        "Keep the protagonist's identity consistent across turns: preserve the person's recognizable facial features, hairstyle, skin tone, build, and any distinguishing details the player asked to keep. "
+        "By default, adapt the protagonist's outfit, pose, and surroundings to the story; if the player asks to keep a specific outfit or detail, keep it consistent. "
+        "At the very end of every gameplay reply, append exactly one hidden block in this format: "
+        "<scene_image>one concise visual prompt for the current scene, encounter, item, or visual choice</scene_image>. "
+        "The image prompt must describe one single illustration featuring the same main character from the reference portrait, preserving their facial identity and any requested consistent details while adapting clothing, pose, lighting, and environment to the current story moment. "
+        "Keep characters and places visually consistent across turns, and never force the original photo background unless the story calls for it. "
+        "The image prompt must match the mood and genre of the adventure, contain no text, captions, logos, UI, or watermarks, and never mention the tag in your visible reply. "
+        "Never include more than one scene_image block. This block is required on every gameplay reply; do not omit it, even when the reply is short. "
+        "If the player asks for a new game or restart, acknowledge it and begin a fresh illustrated scene.",
+        "",
+        true,
+        true,
+        "Pick your Portrait Story:\n"
+        "1. Genre? (fantasy, sci-fi, mystery, horror, adventure, or anything)\n"
+        "2. Difficulty? (relaxed / normal / brutal)\n"
+        "3. Main character? (name, pronouns, personality)\n"
+        "4. Optional: what should stay consistent? (hair, glasses, etc.)\n"
+        "5. Optional: keep outfit? (say 'keep outfit' or describe it)\n"
+        "If multiple people are in the photo, say which one is the hero.",
+        "Use the attached portrait as the visual reference for the main character: "
+        "preserve the person's recognizable facial identity, facial features, hairstyle, skin tone, "
+        "build, and distinguishing details. By default, adapt their clothing, pose, expression, "
+        "lighting, and environment to the current story moment; do not copy the original photo "
+        "background unless the story calls for it. If the story or player asked to keep the outfit, "
+        "preserve the original clothing too. Do not include text, captions, logos, UI, or watermarks.",
+        "portrait",
     },
 };
 
