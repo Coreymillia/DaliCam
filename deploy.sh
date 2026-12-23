@@ -12,7 +12,9 @@ SSH_PASSWORD="${SSH_PASSWORD:-}"
 CMAKE_BIN="${CMAKE_BIN:-}"
 
 if [[ -z "${CMAKE_BIN}" ]]; then
-  if [[ -x /tmp/cmake-venv/bin/cmake ]]; then
+  if [[ -x "${HOME}/.local/venvs/cmake/bin/cmake" ]]; then
+    CMAKE_BIN="${HOME}/.local/venvs/cmake/bin/cmake"
+  elif [[ -x /tmp/cmake-venv/bin/cmake ]]; then
     CMAKE_BIN="/tmp/cmake-venv/bin/cmake"
   else
     CMAKE_BIN="$(command -v cmake)"
