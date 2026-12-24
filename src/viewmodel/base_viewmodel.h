@@ -31,11 +31,17 @@ public:
     lv_subject_t* info_visible_subject();
     lv_subject_t* quit_requested_subject();
     lv_subject_t* read_mode_subject();
+    lv_subject_t* chat_font_size_subject();
+    lv_subject_t* chat_color_theme_subject();
 
     bool is_dark_mode() const;
     bool is_read_mode() const;
     void set_read_mode(bool enabled);
     void toggle_read_mode();
+    int chat_font_size() const;
+    void set_chat_font_size(int index);
+    int chat_color_theme() const;
+    void set_chat_color_theme(int index);
     void set_dark_mode(bool enabled);
     void toggle_dark_mode();
     void set_header_status(const char* text);
@@ -70,6 +76,8 @@ private:
     reactive::BoolSubject info_visible_subject_;
     reactive::BoolSubject quit_requested_subject_;
     reactive::BoolSubject read_mode_subject_;
+    reactive::IntSubject chat_font_size_subject_;
+    reactive::IntSubject chat_color_theme_subject_;
 };
 
 } // namespace viewmodel

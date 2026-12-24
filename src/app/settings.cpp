@@ -184,6 +184,22 @@ std::uint32_t normalize_screensaver_idle_seconds(std::uint32_t seconds) {
     return std::clamp(snapped, 30u, 180u);
 }
 
+std::string normalize_chat_font_size(std::string value) {
+    value = lowercase(trim(std::move(value)));
+    if (value == "medium" || value == "large") {
+        return value;
+    }
+    return "small";
+}
+
+std::string normalize_chat_color_theme(std::string value) {
+    value = lowercase(trim(std::move(value)));
+    if (value == "sepia" || value == "slate" || value == "sage") {
+        return value;
+    }
+    return "default";
+}
+
 bool parse_bool(const std::string& value, bool& result) {
     const auto normalized = lowercase(trim(value));
     if (normalized == "yes" || normalized == "true" || normalized == "1") {
@@ -231,6 +247,48 @@ bool parse_uint32(const std::string& value, std::uint32_t& result) {
 }
 
 } // namespace
+
+std::string_view Settings::chat_font_size_id(std::size_t index) {
+    switch (index) {
+        case 1: return "medium";
+        case 2: return "large";
+        default: return "small";
+    }
+}
+
+std::size_t Settings::chat_font_size_index(std::string_view value) {
+    const auto normalized = lowercase(trim(std::string(value)));
+    if (normalized == "medium") {
+        return 1;
+    }
+    if (normalized == "large") {
+        return 2;
+    }
+    return 0;
+}
+
+std::string_view Settings::chat_color_theme_id(std::size_t index) {
+    switch (index) {
+        case 1: return "sepia";
+        case 2: return "slate";
+        case 3: return "sage";
+        default: return "default";
+    }
+}
+
+std::size_t Settings::chat_color_theme_index(std::string_view value) {
+    const auto normalized = lowercase(trim(std::string(value)));
+    if (normalized == "sepia") {
+        return 1;
+    }
+    if (normalized == "slate") {
+        return 2;
+    }
+    if (normalized == "sage") {
+        return 3;
+    }
+    return 0;
+}
 
 bool Settings::is_supported_gemini_model(std::string_view model) {
     return std::any_of(kGeminiModelOptions.begin(), kGeminiModelOptions.end(), [&](const auto& option) {
@@ -394,6 +452,12 @@ bool Settings::load(const std::filesystem::path& path, std::string& error) {
             if (key == "provider") {
                 const auto normalized = lowercase(trim(value));
                 chat_provider = (normalized.empty() || normalized == "same") ? std::string() : normalized;
+            }
+            else if (key == "font_size") {
+                chat_font_size = normalize_chat_font_size(value);
+            }
+            else if (key == "color_theme") {
+                chat_color_theme = normalize_chat_color_theme(value);
             }
         }
         else if (section == "generation") {
@@ -562,6 +626,7 @@ bool Settings::load(const std::filesystem::path& path, std::string& error) {
 
     generation_provider = normalize_provider(generation_provider);
     default_personality = normalize_personality(default_personality);
+    chat_font_size = normalize_chat_font_size(chat_font_size);
     camera_filter = std::string(image_filter_id(image_filter_from_id(lowercase(trim(camera_filter)))));
     screensaver_mode = normalize_screensaver_mode(screensaver_mode);
     screensaver_idle_seconds = normalize_screensaver_idle_seconds(screensaver_idle_seconds);
@@ -659,7 +724,9 @@ bool Settings::save(const std::filesystem::path& path, std::string& error) const
     output << "thinking_mode=" << deepseek_thinking_to_save << "\n\n";
 
     output << "[chat]\n";
-    output << "provider=" << chat_provider << "\n\n";
+    output << "provider=" << chat_provider << '\n';
+    output << "font_size=" << normalize_chat_font_size(chat_font_size) << '\n';
+    output << "color_theme=" << normalize_chat_color_theme(chat_color_theme) << "\n\n";
 
     output << "[generation]\n";
     output << "provider=" << normalize_provider(generation_provider) << '\n';

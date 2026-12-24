@@ -154,9 +154,9 @@ uint32_t fn_key_for(char key) {
         case '2':
             return platform::kKeyReadMode;
         case '3':
-            return SDLK_F3;
+            return platform::kKeyChatFontSmaller;
         case '4':
-            return SDLK_F4;
+            return platform::kKeyChatFontLarger;
         case '5':
             return SDLK_F5;
         case '6':

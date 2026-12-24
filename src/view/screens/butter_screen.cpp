@@ -40,6 +40,8 @@ constexpr std::string_view kCustomPersonalityLabel = "Custom";
 constexpr std::string_view kProviderDropdownOptions = "Gemini\nOpenAI\nMeta";
 constexpr std::string_view kChatProviderDropdownOptions = "Gemini\nOpenAI\nMeta\nDeepSeek";
 constexpr std::string_view kVoiceModeOptions = "Off\nOn";
+constexpr std::string_view kChatFontSizeOptions = "Small\nMedium\nLarge";
+constexpr std::string_view kChatThemeOptions = "Default\nSepia\nSlate\nSage";
 constexpr std::string_view kCameraFilterOptions =
     "Original\nSolarize\nNeon Edge\nThermal\nComic\nGame Boy\nVHS\nGlitch\nNoir\nBloom";
 constexpr std::string_view kScreensaverModeOptions =
@@ -181,6 +183,8 @@ ButterScreen::ButterScreen(viewmodel::BaseViewModel& view_model,
       selected_meta_chat_model_index_(meta_chat_model_index_for(settings.meta_chat_model)),
       selected_deepseek_chat_model_index_(deepseek_chat_model_index_for(settings.deepseek_chat_model)),
       selected_personality_index_(personality_index_for(settings.default_personality)),
+      selected_chat_font_size_index_(app::Settings::chat_font_size_index(settings.chat_font_size)),
+      selected_chat_theme_index_(app::Settings::chat_color_theme_index(settings.chat_color_theme)),
       selected_voice_mode_index_(settings.voice_mode_enabled ? 1U : 0U),
       selected_voice_index_(voice_index_for(settings.voice_name)),
       selected_word_game_index_(word_game_preset_index_for(settings.word_game_preset)),
@@ -228,6 +232,10 @@ ButterScreen::ButterScreen(viewmodel::BaseViewModel& view_model,
     settings_.camera_filter = std::string(app::image_filter_id(app::image_filter_from_index(selected_camera_filter_index_)));
     settings_.screensaver_mode = std::string(selected_screensaver_mode_id());
     settings_.screensaver_idle_seconds = selected_screensaver_idle_seconds();
+    settings_.chat_font_size = std::string(
+        app::Settings::chat_font_size_id(selected_chat_font_size_index_));
+    settings_.chat_color_theme = std::string(
+        app::Settings::chat_color_theme_id(selected_chat_theme_index_));
     settings_.voice_mode_enabled = selected_voice_mode_index_ != 0;
     settings_.voice_name = std::string(selected_voice_name());
     init();
@@ -385,6 +393,18 @@ void ButterScreen::build_content(lv_obj_t* content) {
     style_control(chat_personality_dropdown_);
     lv_obj_add_event_cb(chat_personality_dropdown_, chat_personality_dropdown_changed_cb, LV_EVENT_VALUE_CHANGED, this);
 
+    chat_font_row_ = make_row("Chat font");
+    chat_font_dropdown_ = lv_dropdown_create(chat_font_row_);
+    style_control(chat_font_dropdown_);
+    lv_dropdown_set_options(chat_font_dropdown_, kChatFontSizeOptions.data());
+    lv_obj_add_event_cb(chat_font_dropdown_, chat_font_dropdown_changed_cb, LV_EVENT_VALUE_CHANGED, this);
+
+    chat_theme_row_ = make_row("Chat theme");
+    chat_theme_dropdown_ = lv_dropdown_create(chat_theme_row_);
+    style_control(chat_theme_dropdown_);
+    lv_dropdown_set_options(chat_theme_dropdown_, kChatThemeOptions.data());
+    lv_obj_add_event_cb(chat_theme_dropdown_, chat_theme_dropdown_changed_cb, LV_EVENT_VALUE_CHANGED, this);
+
     voice_mode_row_ = make_row("Voice mode");
     voice_mode_dropdown_ = lv_dropdown_create(voice_mode_row_);
     style_control(voice_mode_dropdown_);
@@ -500,6 +520,8 @@ void ButterScreen::build_content(lv_obj_t* content) {
     refresh_deepseek_api_key_display();
     refresh_personality_display();
     refresh_chat_personality_display();
+    refresh_chat_font_display();
+    refresh_chat_theme_display();
     refresh_voice_mode_display();
     refresh_voice_display();
     refresh_word_game_group_display();
@@ -646,6 +668,12 @@ bool ButterScreen::handle_key(uint32_t key, bool long_pressed) {
             case FocusField::ChatPersonality:
                 select_previous_chat_personality();
                 return true;
+            case FocusField::ChatFont:
+                select_previous_chat_font_size();
+                return true;
+            case FocusField::ChatTheme:
+                select_previous_chat_theme();
+                return true;
             case FocusField::VoiceMode:
                 selected_voice_mode_index_ = selected_voice_mode_index_ == 0 ? 1U : 0U;
                 settings_.voice_mode_enabled = selected_voice_mode_index_ != 0;
@@ -718,6 +746,12 @@ bool ButterScreen::handle_key(uint32_t key, bool long_pressed) {
                 return true;
             case FocusField::ChatPersonality:
                 select_next_chat_personality();
+                return true;
+            case FocusField::ChatFont:
+                select_next_chat_font_size();
+                return true;
+            case FocusField::ChatTheme:
+                select_next_chat_theme();
                 return true;
             case FocusField::VoiceMode:
                 selected_voice_mode_index_ = selected_voice_mode_index_ == 0 ? 1U : 0U;
@@ -957,6 +991,20 @@ void ButterScreen::refresh_chat_personality_display() {
                              static_cast<uint16_t>(selected_chat_personality_index_));
 }
 
+void ButterScreen::refresh_chat_font_display() {
+    if (chat_font_dropdown_) {
+        lv_dropdown_set_selected(chat_font_dropdown_,
+                                 static_cast<uint16_t>(selected_chat_font_size_index_));
+    }
+}
+
+void ButterScreen::refresh_chat_theme_display() {
+    if (chat_theme_dropdown_) {
+        lv_dropdown_set_selected(chat_theme_dropdown_,
+                                 static_cast<uint16_t>(selected_chat_theme_index_));
+    }
+}
+
 void ButterScreen::refresh_voice_mode_display() {
     if (voice_mode_dropdown_) {
         lv_dropdown_set_selected(voice_mode_dropdown_,
@@ -1069,6 +1117,8 @@ void ButterScreen::apply_group_visibility() {
     set_hidden(chat_model_row_, !chat_group_expanded_);
     set_hidden(deepseek_key_row_, !chat_group_expanded_);
     set_hidden(chat_personality_row_, !chat_group_expanded_);
+    set_hidden(chat_font_row_, !chat_group_expanded_);
+    set_hidden(chat_theme_row_, !chat_group_expanded_);
     set_hidden(voice_mode_row_, !chat_group_expanded_);
     set_hidden(voice_row_, !chat_group_expanded_);
     set_hidden(word_game_preset_row_, !word_game_group_expanded_);
@@ -1106,6 +1156,8 @@ bool ButterScreen::field_visible(FocusField field) const {
         case FocusField::ChatModel:
         case FocusField::DeepSeekKey:
         case FocusField::ChatPersonality:
+        case FocusField::ChatFont:
+        case FocusField::ChatTheme:
         case FocusField::VoiceMode:
         case FocusField::Voice:
             return chat_group_expanded_;
@@ -1138,6 +1190,8 @@ void ButterScreen::refresh_focus_display() {
     set_row_style(deepseek_key_row_, focus_ == FocusField::DeepSeekKey);
     set_row_style(personality_row_, focus_ == FocusField::Personality);
     set_row_style(chat_personality_row_, focus_ == FocusField::ChatPersonality);
+    set_row_style(chat_font_row_, focus_ == FocusField::ChatFont);
+    set_row_style(chat_theme_row_, focus_ == FocusField::ChatTheme);
     set_row_style(voice_mode_row_, focus_ == FocusField::VoiceMode);
     set_row_style(voice_row_, focus_ == FocusField::Voice);
     set_row_style(word_game_group_row_, focus_ == FocusField::WordGameGroup);
@@ -1194,6 +1248,14 @@ void ButterScreen::refresh_focus_display() {
             focus_row = chat_personality_row_;
             focus_widget = chat_personality_dropdown_;
             break;
+        case FocusField::ChatFont:
+            focus_row = chat_font_row_;
+            focus_widget = chat_font_dropdown_;
+            break;
+        case FocusField::ChatTheme:
+            focus_row = chat_theme_row_;
+            focus_widget = chat_theme_dropdown_;
+            break;
         case FocusField::VoiceMode:
             focus_row = voice_mode_row_;
             focus_widget = voice_mode_dropdown_;
@@ -1232,7 +1294,7 @@ void ButterScreen::refresh_focus_display() {
             break;
     }
 
-    const std::array<lv_obj_t*, 14> widgets = {
+    const std::array<lv_obj_t*, 16> widgets = {
         provider_dropdown_,
         api_key_textarea_,
         model_dropdown_,
@@ -1241,6 +1303,8 @@ void ButterScreen::refresh_focus_display() {
         deepseek_key_textarea_,
         personality_dropdown_,
         chat_personality_dropdown_,
+        chat_font_dropdown_,
+        chat_theme_dropdown_,
         voice_mode_dropdown_,
         voice_dropdown_,
         word_game_preset_dropdown_,
@@ -1268,7 +1332,7 @@ void ButterScreen::set_focus(FocusField field) {
 }
 
 void ButterScreen::focus_previous() {
-    static constexpr std::array<FocusField, 21> kOrder = {
+    static constexpr std::array<FocusField, 23> kOrder = {
         FocusField::ApiGroup,
         FocusField::Provider,
         FocusField::ApiKey,
@@ -1278,6 +1342,8 @@ void ButterScreen::focus_previous() {
         FocusField::ChatModel,
         FocusField::DeepSeekKey,
         FocusField::ChatPersonality,
+        FocusField::ChatFont,
+        FocusField::ChatTheme,
         FocusField::VoiceMode,
         FocusField::Voice,
         FocusField::Personality,
@@ -1305,7 +1371,7 @@ void ButterScreen::focus_previous() {
 }
 
 void ButterScreen::focus_next() {
-    static constexpr std::array<FocusField, 21> kOrder = {
+    static constexpr std::array<FocusField, 23> kOrder = {
         FocusField::ApiGroup,
         FocusField::Provider,
         FocusField::ApiKey,
@@ -1315,6 +1381,8 @@ void ButterScreen::focus_next() {
         FocusField::ChatModel,
         FocusField::DeepSeekKey,
         FocusField::ChatPersonality,
+        FocusField::ChatFont,
+        FocusField::ChatTheme,
         FocusField::VoiceMode,
         FocusField::Voice,
         FocusField::Personality,
@@ -1601,6 +1669,52 @@ void ButterScreen::select_chat_personality_by_index(std::size_t index) {
     dirty_ = true;
     action_status_.clear();
     refresh_chat_personality_display();
+    refresh_status_display();
+}
+
+void ButterScreen::select_previous_chat_font_size() {
+    const std::size_t total = app::Settings::kChatFontSizeCount;
+    select_chat_font_size_by_index((selected_chat_font_size_index_ + total - 1U) % total);
+}
+
+void ButterScreen::select_next_chat_font_size() {
+    const std::size_t total = app::Settings::kChatFontSizeCount;
+    select_chat_font_size_by_index((selected_chat_font_size_index_ + 1U) % total);
+}
+
+void ButterScreen::select_chat_font_size_by_index(std::size_t index) {
+    if (index >= app::Settings::kChatFontSizeCount) {
+        return;
+    }
+    selected_chat_font_size_index_ = index;
+    settings_.chat_font_size = std::string(app::Settings::chat_font_size_id(index));
+    view_model().set_chat_font_size(static_cast<int>(index));
+    dirty_ = true;
+    action_status_.clear();
+    refresh_chat_font_display();
+    refresh_status_display();
+}
+
+void ButterScreen::select_previous_chat_theme() {
+    const std::size_t total = app::Settings::kChatColorThemeCount;
+    select_chat_theme_by_index((selected_chat_theme_index_ + total - 1U) % total);
+}
+
+void ButterScreen::select_next_chat_theme() {
+    const std::size_t total = app::Settings::kChatColorThemeCount;
+    select_chat_theme_by_index((selected_chat_theme_index_ + 1U) % total);
+}
+
+void ButterScreen::select_chat_theme_by_index(std::size_t index) {
+    if (index >= app::Settings::kChatColorThemeCount) {
+        return;
+    }
+    selected_chat_theme_index_ = index;
+    settings_.chat_color_theme = std::string(app::Settings::chat_color_theme_id(index));
+    view_model().set_chat_color_theme(static_cast<int>(index));
+    dirty_ = true;
+    action_status_.clear();
+    refresh_chat_theme_display();
     refresh_status_display();
 }
 
@@ -1909,8 +2023,14 @@ bool ButterScreen::save_settings() {
         app::image_filter_from_index(selected_camera_filter_index_)));
     settings_.screensaver_mode = std::string(selected_screensaver_mode_id());
     settings_.screensaver_idle_seconds = selected_screensaver_idle_seconds();
+    settings_.chat_font_size = std::string(
+        app::Settings::chat_font_size_id(selected_chat_font_size_index_));
+    settings_.chat_color_theme = std::string(
+        app::Settings::chat_color_theme_id(selected_chat_theme_index_));
     settings_.voice_mode_enabled = selected_voice_mode_index_ != 0;
     settings_.voice_name = std::string(selected_voice_name());
+    view_model().set_chat_font_size(static_cast<int>(selected_chat_font_size_index_));
+    view_model().set_chat_color_theme(static_cast<int>(selected_chat_theme_index_));
 
     std::string error;
     if (!settings_.save(paths_.settings_file(), error)) {
@@ -2200,6 +2320,26 @@ void ButterScreen::chat_personality_dropdown_changed_cb(lv_event_t* event) {
     const auto selected = lv_dropdown_get_selected(screen->chat_personality_dropdown_);
     screen->set_focus(FocusField::ChatPersonality);
     screen->select_chat_personality_by_index(selected);
+}
+
+void ButterScreen::chat_font_dropdown_changed_cb(lv_event_t* event) {
+    auto* screen = static_cast<ButterScreen*>(lv_event_get_user_data(event));
+    if (!screen || !screen->chat_font_dropdown_) {
+        return;
+    }
+    const auto selected = lv_dropdown_get_selected(screen->chat_font_dropdown_);
+    screen->set_focus(FocusField::ChatFont);
+    screen->select_chat_font_size_by_index(selected);
+}
+
+void ButterScreen::chat_theme_dropdown_changed_cb(lv_event_t* event) {
+    auto* screen = static_cast<ButterScreen*>(lv_event_get_user_data(event));
+    if (!screen || !screen->chat_theme_dropdown_) {
+        return;
+    }
+    const auto selected = lv_dropdown_get_selected(screen->chat_theme_dropdown_);
+    screen->set_focus(FocusField::ChatTheme);
+    screen->select_chat_theme_by_index(selected);
 }
 
 void ButterScreen::voice_mode_dropdown_changed_cb(lv_event_t* event) {

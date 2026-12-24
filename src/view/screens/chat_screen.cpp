@@ -51,6 +51,28 @@ std::string trim(std::string value) {
     return value;
 }
 
+struct ChatColorPalette {
+    uint32_t user_bg;
+    uint32_t user_border;
+    uint32_t assistant_bg;
+    uint32_t assistant_border;
+    uint32_t text;
+    uint32_t error_text;
+};
+
+ChatColorPalette chat_color_palette(int theme_index) {
+    switch (theme_index) {
+        case 1: // Sepia
+            return {0x4a3a28, 0x8a6a45, 0x333026, 0x6f6247, 0xf5e8d3, 0xffb38a};
+        case 2: // Slate
+            return {0x33465c, 0x5c7fa3, 0x2b3a40, 0x537078, 0xe8f0f4, 0xffa3a3};
+        case 3: // Sage
+            return {0x3c4b36, 0x70855f, 0x2d3a31, 0x56705d, 0xeef2e6, 0xffaaaa};
+        default: // Default
+            return {0x1d3b66, 0x2f5a94, 0x1d2b22, 0x34533f, 0xf0f0f0, 0xff9a9a};
+    }
+}
+
 } // namespace
 
 struct ChatScreen::WorkerState {
@@ -106,6 +128,14 @@ ChatScreen::ChatScreen(viewmodel::BaseViewModel& view_model_ref,
                                                    read_mode_changed_cb,
                                                    this,
                                                    this);
+    chat_font_size_observer_ = reactive::observe_target(view_model().chat_font_size_subject(),
+                                                        chat_font_size_changed_cb,
+                                                        this,
+                                                        this);
+    chat_color_theme_observer_ = reactive::observe_target(view_model().chat_color_theme_subject(),
+                                                          chat_color_theme_changed_cb,
+                                                          this,
+                                                          this);
     load_chat_context();
     const auto* initial_preset = active_word_game_preset();
     const bool should_auto_start = auto_start_word_game_;
@@ -130,8 +160,10 @@ ChatScreen::ChatScreen(viewmodel::BaseViewModel& view_model_ref,
     refresh_input();
     refresh_buttons();
     refresh_focus();
+    const bool needs_initial_image =
+        initial_preset && initial_preset->requires_start_image && source_image_.empty();
     if (should_auto_start && !(initial_preset && initial_preset->setup_message != nullptr) &&
-        !request_capture_after_load_) {
+        !needs_initial_image && !request_capture_after_load_) {
         start_word_game_starter();
     }
 }
@@ -140,6 +172,14 @@ ChatScreen::~ChatScreen() {
     if (read_mode_observer_) {
         lv_observer_remove(read_mode_observer_);
         read_mode_observer_ = nullptr;
+    }
+    if (chat_font_size_observer_) {
+        lv_observer_remove(chat_font_size_observer_);
+        chat_font_size_observer_ = nullptr;
+    }
+    if (chat_color_theme_observer_) {
+        lv_observer_remove(chat_color_theme_observer_);
+        chat_color_theme_observer_ = nullptr;
     }
     cancel_speaking();
     if (recording_) {
@@ -319,6 +359,62 @@ void ChatScreen::build_content(lv_obj_t* content) {
     lv_obj_set_scrollbar_mode(history_list_, LV_SCROLLBAR_MODE_AUTO);
     lv_obj_set_flex_flow(history_list_, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(history_list_, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
+
+    new_game_overlay_ = lv_obj_create(panel);
+    lv_obj_remove_style_all(new_game_overlay_);
+    lv_obj_set_size(new_game_overlay_, LV_PCT(100), LV_PCT(100));
+    lv_obj_align(new_game_overlay_, LV_ALIGN_TOP_LEFT, 0, 0);
+    lv_obj_set_style_bg_color(new_game_overlay_, lv_color_black(), 0);
+    lv_obj_set_style_bg_opa(new_game_overlay_, LV_OPA_50, 0);
+    lv_obj_clear_flag(new_game_overlay_, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(new_game_overlay_, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_flag(new_game_overlay_, LV_OBJ_FLAG_HIDDEN);
+
+    auto* new_game_panel = lv_obj_create(new_game_overlay_);
+    lv_obj_remove_style_all(new_game_panel);
+    lv_obj_set_size(new_game_panel, 286, 122);
+    lv_obj_center(new_game_panel);
+    lv_obj_set_style_radius(new_game_panel, 6, 0);
+    lv_obj_set_style_bg_color(new_game_panel, colors.surface, 0);
+    lv_obj_set_style_bg_opa(new_game_panel, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(new_game_panel, 1, 0);
+    lv_obj_set_style_border_color(new_game_panel, colors.border, 0);
+    lv_obj_clear_flag(new_game_panel, LV_OBJ_FLAG_SCROLLABLE);
+
+    new_game_title_label_ = lv_label_create(new_game_panel);
+    lv_label_set_text(new_game_title_label_, "New Game");
+    lv_obj_set_width(new_game_title_label_, 140);
+    lv_label_set_long_mode(new_game_title_label_, LV_LABEL_LONG_DOT);
+    auto* new_game_title_font = assets().load_standard_font(10, app::StandardFontWeight::Bold);
+    lv_obj_set_style_text_font(new_game_title_label_,
+                               new_game_title_font ? new_game_title_font : &lv_font_montserrat_10,
+                               0);
+    lv_obj_set_style_text_color(new_game_title_label_, colors.text, 0);
+    lv_obj_align(new_game_title_label_, LV_ALIGN_TOP_LEFT, 8, 5);
+
+    new_game_hint_label_ = lv_label_create(new_game_panel);
+    lv_label_set_text(new_game_hint_label_, "Enter start  Esc cancel");
+    lv_obj_set_width(new_game_hint_label_, 130);
+    lv_label_set_long_mode(new_game_hint_label_, LV_LABEL_LONG_DOT);
+    lv_obj_set_style_text_align(new_game_hint_label_, LV_TEXT_ALIGN_RIGHT, 0);
+    auto* new_game_hint_font = assets().load_standard_font(8, app::StandardFontWeight::Regular);
+    lv_obj_set_style_text_font(new_game_hint_label_,
+                               new_game_hint_font ? new_game_hint_font : &lv_font_montserrat_10,
+                               0);
+    lv_obj_set_style_text_color(new_game_hint_label_, colors.text_disabled, 0);
+    lv_obj_align(new_game_hint_label_, LV_ALIGN_TOP_RIGHT, -8, 6);
+
+    new_game_list_ = lv_obj_create(new_game_panel);
+    lv_obj_remove_style_all(new_game_list_);
+    lv_obj_set_size(new_game_list_, 270, 94);
+    lv_obj_align(new_game_list_, LV_ALIGN_TOP_MID, 0, 20);
+    lv_obj_set_style_pad_row(new_game_list_, 1, 0);
+    lv_obj_clear_flag(new_game_list_, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(new_game_list_, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_scroll_dir(new_game_list_, LV_DIR_VER);
+    lv_obj_set_scrollbar_mode(new_game_list_, LV_SCROLLBAR_MODE_AUTO);
+    lv_obj_set_flex_flow(new_game_list_, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_flex_align(new_game_list_, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
 
     clear_confirm_overlay_ = lv_obj_create(panel);
     lv_obj_remove_style_all(clear_confirm_overlay_);
@@ -649,6 +745,7 @@ void ChatScreen::switch_to_mode(bool game_mode, bool auto_start_new_game) {
     close_image_viewer();
     hide_clear_confirm();
     hide_adventure_confirm();
+    hide_new_game_picker();
     input_buffer_.clear();
     status_text_.clear();
     pending_message_.clear();
@@ -1101,7 +1198,15 @@ void ChatScreen::refresh_messages() {
     const auto start = messages_.size() > kDisplayMessageLimit
                            ? messages_.size() - kDisplayMessageLimit
                            : 0;
-    auto* body_font = assets().load_standard_font(10, app::StandardFontWeight::Regular);
+    const auto chat_palette = chat_color_palette(view_model().chat_color_theme());
+    const int chat_font_index = view_model().chat_font_size();
+    const uint32_t chat_font_size =
+        chat_font_index >= 2 ? 14U : (chat_font_index == 1 ? 12U : 10U);
+    auto* body_font = assets().load_standard_font(chat_font_size, app::StandardFontWeight::Regular);
+    const lv_font_t* body_font_fallback =
+        chat_font_index >= 2 ? &lv_font_montserrat_14
+                             : (chat_font_index == 1 ? &lv_font_montserrat_12
+                                                     : &lv_font_montserrat_10);
     auto* error_font = assets().load_standard_font(8, app::StandardFontWeight::Regular);
     chat_image_cards_.clear();
     selected_chat_image_index_ = -1;
@@ -1128,9 +1233,15 @@ void ChatScreen::refresh_messages() {
         lv_obj_clear_flag(card, LV_OBJ_FLAG_SCROLLABLE);
         lv_obj_set_style_radius(card, 5, 0);
         lv_obj_set_style_bg_color(card,
-                                  assistant ? lv_color_hex(0x1d2b22) : lv_color_hex(0x1d3b66),
+                                  lv_color_hex(assistant ? chat_palette.assistant_bg
+                                                         : chat_palette.user_bg),
                                   0);
         lv_obj_set_style_bg_opa(card, LV_OPA_COVER, 0);
+        lv_obj_set_style_border_width(card, 1, 0);
+        lv_obj_set_style_border_color(card,
+                                      lv_color_hex(assistant ? chat_palette.assistant_border
+                                                             : chat_palette.user_border),
+                                      0);
         lv_obj_set_style_pad_all(card, 4, 0);
         if (assistant) {
             newest_assistant_card = card;
@@ -1139,8 +1250,8 @@ void ChatScreen::refresh_messages() {
         auto* label = lv_label_create(card);
         lv_obj_set_width(label, LV_PCT(100));
         lv_label_set_long_mode(label, LV_LABEL_LONG_WRAP);
-        lv_obj_set_style_text_font(label, body_font ? body_font : &lv_font_montserrat_10, 0);
-        lv_obj_set_style_text_color(label, lv_color_hex(0xf0f0f0), 0);
+        lv_obj_set_style_text_font(label, body_font ? body_font : body_font_fallback, 0);
+        lv_obj_set_style_text_color(label, lv_color_hex(chat_palette.text), 0);
         const std::string text = std::string(assistant ? "Bot: " : "You: ") + message.content;
         lv_label_set_text(label, text.c_str());
 
@@ -1217,7 +1328,7 @@ void ChatScreen::refresh_messages() {
                 lv_obj_set_style_text_font(error_label,
                                            error_font ? error_font : &lv_font_montserrat_10,
                                            0);
-                lv_obj_set_style_text_color(error_label, lv_color_hex(0xff9a9a), 0);
+                lv_obj_set_style_text_color(error_label, lv_color_hex(chat_palette.error_text), 0);
                 const std::string error_text = "Image failed: " + message.image_error;
                 lv_label_set_text(error_label, error_text.c_str());
             }
@@ -1346,6 +1457,34 @@ bool ChatScreen::handle_key(uint32_t key, bool long_pressed) {
     }
     if (long_pressed) {
         return false;
+    }
+
+    if (new_game_picker_open_) {
+        if (key == LV_KEY_ESC) {
+            hide_new_game_picker();
+            return true;
+        }
+        if (key == LV_KEY_UP) {
+            select_new_game_index(-1);
+            return true;
+        }
+        if (key == LV_KEY_DOWN) {
+            select_new_game_index(1);
+            return true;
+        }
+        if (key == platform::kKeyPageUp) {
+            select_new_game_index(-4);
+            return true;
+        }
+        if (key == platform::kKeyPageDown) {
+            select_new_game_index(4);
+            return true;
+        }
+        if (key == LV_KEY_ENTER || key == '\r' || key == '\n' || key == ' ') {
+            start_selected_new_game();
+            return true;
+        }
+        return true;
     }
 
     if (image_viewer_open_) {
@@ -1939,6 +2078,22 @@ void ChatScreen::start_speaking(const std::string& reply) {
     }).detach();
 }
 
+void ChatScreen::chat_font_size_changed_cb(lv_observer_t* observer, lv_subject_t*) {
+    auto* screen = static_cast<ChatScreen*>(lv_observer_get_target(observer));
+    if (!screen) {
+        return;
+    }
+    screen->refresh_messages();
+}
+
+void ChatScreen::chat_color_theme_changed_cb(lv_observer_t* observer, lv_subject_t*) {
+    auto* screen = static_cast<ChatScreen*>(lv_observer_get_target(observer));
+    if (!screen) {
+        return;
+    }
+    screen->refresh_messages();
+}
+
 void ChatScreen::toggle_read_mode() {
     const bool next = !view_model().is_read_mode();
     view_model().set_read_mode(next);
@@ -2028,6 +2183,7 @@ bool ChatScreen::create_new_session(std::string& error) {
     session_id_ = session.id;
     session_title_ = session.title;
     messages_.clear();
+    source_image_.clear();
     save_selected_session_state(session_id_);
     return true;
 }
@@ -2036,17 +2192,17 @@ void ChatScreen::new_chat() {
     if (conversation_actions_locked()) {
         return;
     }
+    if (!active_word_game_id_.empty()) {
+        show_new_game_picker();
+        return;
+    }
     cancel_speaking();
     close_history();
     close_image_viewer();
     hide_clear_confirm();
     hide_adventure_confirm();
+    hide_new_game_picker();
     adventure_confirmed_ = false;
-    if (const auto* preset = active_word_game_preset();
-        preset && preset->requires_start_image && request_capture_callback_) {
-        request_adventure_capture();
-        return;
-    }
     std::string error;
     if (!create_new_session(error)) {
         set_status(error.empty() ? "Could not start a new chat" : "New chat failed: " + error);
@@ -2060,9 +2216,6 @@ void ChatScreen::new_chat() {
     refresh_input();
     refresh_buttons();
     refresh_focus();
-    if (!active_word_game_id_.empty()) {
-        start_word_game_starter();
-    }
 }
 
 void ChatScreen::clear_chat() {
@@ -2074,6 +2227,7 @@ void ChatScreen::clear_chat() {
     close_image_viewer();
     hide_clear_confirm();
     hide_adventure_confirm();
+    hide_new_game_picker();
     adventure_confirmed_ = false;
     const auto chat_root = platform::chat::root_from_settings_path(paths_.settings_file());
     if (!session_id_.empty()) {
@@ -2145,7 +2299,7 @@ void ChatScreen::open_history() {
         history_sessions_.erase(
             std::remove_if(history_sessions_.begin(),
                            history_sessions_.end(),
-                           [&](const auto& session) { return session.preset_id != active_word_game_id_; }),
+                           [](const auto& session) { return session.preset_id.empty(); }),
             history_sessions_.end());
     }
     history_selected_index_ = 0;
@@ -2223,8 +2377,20 @@ void ChatScreen::refresh_history_popup() {
         lv_obj_add_event_cb(row, history_row_clicked_cb, LV_EVENT_CLICKED, this);
         lv_obj_set_user_data(row, reinterpret_cast<void*>(static_cast<std::uintptr_t>(index + 1)));
 
+        std::string row_title;
+        if (word_game_history) {
+            if (const auto* preset = app::find_word_game_preset(session.preset_id)) {
+                row_title = preset->name ? preset->name : session.title;
+            }
+            else {
+                row_title = session.title.empty() ? "Game" : session.title;
+            }
+        }
+        else {
+            row_title = session.title.empty() ? "New Chat" : session.title;
+        }
         auto* title = lv_label_create(row);
-        lv_label_set_text(title, session.title.empty() ? "New Chat" : session.title.c_str());
+        lv_label_set_text(title, row_title.c_str());
         lv_obj_set_width(title, 210);
         lv_label_set_long_mode(title, LV_LABEL_LONG_DOT);
         lv_obj_set_style_text_font(title, title_font ? title_font : &lv_font_montserrat_10, 0);
@@ -2282,14 +2448,27 @@ void ChatScreen::load_selected_history() {
     session_title_ = session->title;
     messages_ = session->messages;
     source_image_ = session->source_image;
+    bool preset_save_failed = false;
     if (const auto* preset = app::find_word_game_preset(session->preset_id)) {
         active_word_game_id_ = preset->id;
+        requested_word_game_preset_id_ = preset->id;
+        if (settings_.word_game_preset != preset->id) {
+            settings_.word_game_preset = preset->id;
+            std::string save_error;
+            if (!settings_.save(paths_.settings_file(), save_error)) {
+                preset_save_failed = true;
+            }
+        }
     }
     else {
         active_word_game_id_.clear();
+        requested_word_game_preset_id_.clear();
     }
     input_buffer_.clear();
     status_text_.clear();
+    if (preset_save_failed) {
+        status_text_ = "Game preset not saved";
+    }
     adventure_confirmed_ = false;
     if (const auto* preset = active_word_game_preset();
         preset && preset->setup_message != nullptr) {
@@ -2321,6 +2500,150 @@ void ChatScreen::hide_clear_confirm() {
     if (clear_confirm_overlay_ && lv_obj_is_valid(clear_confirm_overlay_)) {
         lv_obj_add_flag(clear_confirm_overlay_, LV_OBJ_FLAG_HIDDEN);
     }
+}
+
+void ChatScreen::show_new_game_picker() {
+    if (!new_game_overlay_) {
+        return;
+    }
+    cancel_speaking();
+    close_history();
+    close_image_viewer();
+    hide_clear_confirm();
+    hide_adventure_confirm();
+    const auto& presets = app::word_game_presets();
+    new_game_selected_index_ = 0;
+    const std::string preferred =
+        active_word_game_id_.empty()
+            ? app::normalize_word_game_preset_id(settings_.word_game_preset)
+            : active_word_game_id_;
+    for (std::size_t index = 0; index < presets.size(); ++index) {
+        if (preferred == presets[index].id) {
+            new_game_selected_index_ = index;
+            break;
+        }
+    }
+    new_game_picker_open_ = true;
+    refresh_new_game_picker();
+    lv_obj_move_foreground(new_game_overlay_);
+    lv_obj_remove_flag(new_game_overlay_, LV_OBJ_FLAG_HIDDEN);
+}
+
+void ChatScreen::hide_new_game_picker() {
+    new_game_picker_open_ = false;
+    if (new_game_overlay_ && lv_obj_is_valid(new_game_overlay_)) {
+        lv_obj_add_flag(new_game_overlay_, LV_OBJ_FLAG_HIDDEN);
+    }
+    focus_control_ = FocusControl::Input;
+    refresh_focus();
+}
+
+void ChatScreen::refresh_new_game_picker() {
+    if (!new_game_list_) {
+        return;
+    }
+    const auto colors = view::palette(view_model().is_dark_mode());
+    lv_obj_clean(new_game_list_);
+    new_game_rows_.clear();
+    const auto& presets = app::word_game_presets();
+    auto* title_font = assets().load_standard_font(9, app::StandardFontWeight::Bold);
+    for (std::size_t index = 0; index < presets.size(); ++index) {
+        const bool selected = index == new_game_selected_index_;
+        auto* row = lv_obj_create(new_game_list_);
+        lv_obj_remove_style_all(row);
+        lv_obj_set_width(row, LV_PCT(100));
+        lv_obj_set_height(row, 18);
+        lv_obj_set_style_radius(row, 4, 0);
+        lv_obj_set_style_bg_color(row, selected ? colors.primary : colors.button, 0);
+        lv_obj_set_style_bg_opa(row, selected ? LV_OPA_30 : LV_OPA_COVER, 0);
+        lv_obj_set_style_border_width(row, selected ? 1 : 0, 0);
+        lv_obj_set_style_border_color(row, colors.primary, 0);
+        lv_obj_set_style_pad_left(row, 5, 0);
+        lv_obj_set_style_pad_right(row, 5, 0);
+        lv_obj_set_style_pad_top(row, 0, 0);
+        lv_obj_set_style_pad_bottom(row, 0, 0);
+        lv_obj_clear_flag(row, LV_OBJ_FLAG_SCROLLABLE);
+        lv_obj_add_flag(row, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_add_event_cb(row, new_game_row_clicked_cb, LV_EVENT_CLICKED, this);
+        lv_obj_set_user_data(row, reinterpret_cast<void*>(static_cast<std::uintptr_t>(index + 1)));
+
+        auto* label = lv_label_create(row);
+        lv_label_set_text(label, presets[index].name ? presets[index].name : presets[index].id);
+        lv_obj_set_width(label, LV_PCT(100));
+        lv_label_set_long_mode(label, LV_LABEL_LONG_DOT);
+        lv_obj_set_style_text_font(label, title_font ? title_font : &lv_font_montserrat_10, 0);
+        lv_obj_set_style_text_color(label, colors.text, 0);
+        lv_obj_align(label, LV_ALIGN_LEFT_MID, 0, 0);
+        new_game_rows_.push_back(row);
+    }
+    if (new_game_selected_index_ < new_game_rows_.size()) {
+        lv_obj_scroll_to_view_recursive(new_game_rows_[new_game_selected_index_], LV_ANIM_OFF);
+    }
+}
+
+void ChatScreen::select_new_game_index(int delta) {
+    const auto& presets = app::word_game_presets();
+    if (presets.empty()) {
+        return;
+    }
+    const int count = static_cast<int>(presets.size());
+    int index = static_cast<int>(new_game_selected_index_) + delta;
+    index %= count;
+    if (index < 0) {
+        index += count;
+    }
+    new_game_selected_index_ = static_cast<std::size_t>(index);
+    refresh_new_game_picker();
+}
+
+void ChatScreen::start_selected_new_game() {
+    const auto& presets = app::word_game_presets();
+    if (new_game_selected_index_ >= presets.size()) {
+        hide_new_game_picker();
+        return;
+    }
+    start_new_game_with_preset(presets[new_game_selected_index_]);
+}
+
+void ChatScreen::start_new_game_with_preset(const app::WordGamePreset& preset) {
+    if (conversation_actions_locked()) {
+        hide_new_game_picker();
+        return;
+    }
+    hide_new_game_picker();
+    cancel_speaking();
+    close_history();
+    close_image_viewer();
+    hide_clear_confirm();
+    hide_adventure_confirm();
+    adventure_confirmed_ = false;
+    active_word_game_id_ = preset.id ? preset.id : "";
+    requested_word_game_preset_id_ = active_word_game_id_;
+    settings_.word_game_preset = active_word_game_id_;
+    std::string preset_error;
+    const bool preset_saved = settings_.save(paths_.settings_file(), preset_error);
+    input_buffer_.clear();
+    status_text_.clear();
+    if (preset.requires_start_image && request_capture_callback_) {
+        request_adventure_capture();
+        return;
+    }
+    std::string error;
+    if (!create_new_session(error)) {
+        set_status(error.empty() ? "Could not start a new game" : "New game failed: " + error);
+        return;
+    }
+    if (!preset_saved) {
+        status_text_ = "Game preset not saved";
+    }
+    focus_control_ = FocusControl::Input;
+    view_model().set_header_status("GAME BOT");
+    refresh_header();
+    refresh_messages();
+    refresh_input();
+    refresh_buttons();
+    refresh_focus();
+    start_word_game_starter();
 }
 
 void ChatScreen::start_word_game_starter() {
@@ -2789,6 +3112,23 @@ void ChatScreen::history_row_clicked_cb(lv_event_t* event) {
     }
     screen->history_selected_index_ = static_cast<std::size_t>(encoded - 1);
     screen->load_selected_history();
+}
+
+void ChatScreen::new_game_row_clicked_cb(lv_event_t* event) {
+    auto* screen = static_cast<ChatScreen*>(lv_event_get_user_data(event));
+    if (!screen) {
+        return;
+    }
+    auto* target = static_cast<lv_obj_t*>(lv_event_get_target(event));
+    if (!target) {
+        return;
+    }
+    const auto encoded = reinterpret_cast<std::uintptr_t>(lv_obj_get_user_data(target));
+    if (encoded == 0) {
+        return;
+    }
+    screen->new_game_selected_index_ = static_cast<std::size_t>(encoded - 1);
+    screen->start_selected_new_game();
 }
 
 void ChatScreen::send_button_cb(lv_event_t* event) {

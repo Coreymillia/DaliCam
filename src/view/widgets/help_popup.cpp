@@ -23,7 +23,7 @@ struct HelpRow {
 
 constexpr std::array<HelpRow, 9> kAppleRows = {{
     {"Fn+H", "Toggle help"},
-    {"Fn+1/2", "Screensaver / READ"},
+    {"Fn+1/2 · 3/4", "Saver/READ · Font -/+"},
     {"Fn+B/E/U/I", "Chat / Settings / Game / Play"},
     {"Fn+A / Fn+W", "AI / Photos gallery"},
     {"Fn+O / Fn+P", "Capture / Voice mic"},
@@ -35,7 +35,7 @@ constexpr std::array<HelpRow, 9> kAppleRows = {{
 
 constexpr std::array<HelpRow, 9> kButterRows = {{
     {"Fn+H", "Toggle help"},
-    {"Fn+1/2", "Screensaver / READ"},
+    {"Fn+1/2 · 3/4", "Saver/READ · Font -/+"},
     {"Fn+B/E/U/I", "Chat / Settings / Game / Play"},
     {"Fn+A / Fn+W", "AI / Photos gallery"},
     {"Fn+O / Fn+P", "Capture / Voice mic"},
@@ -47,7 +47,7 @@ constexpr std::array<HelpRow, 9> kButterRows = {{
 
 constexpr std::array<HelpRow, 9> kChatRows = {{
     {"Fn+H", "Toggle help"},
-    {"Fn+1/2", "Screensaver / READ"},
+    {"Fn+1/2 · 3/4", "Saver/READ · Font -/+"},
     {"Fn+B/E/U/I", "Chat / Settings / Game / Play"},
     {"Fn+A / Fn+W", "AI / Photos gallery"},
     {"Fn+O / Fn+P", "Capture / Voice mic"},
@@ -66,7 +66,7 @@ constexpr std::array<HelpRow, 9> kWordGameRows = {{
     {"Fn+I", "Open word game"},
     {"Fn+H", "Toggle help"},
     {"Esc", "Back to images"},
-    {"Fn+1/2", "Screensaver / READ"},
+    {"Fn+1/2 · 3/4", "Saver/READ · Font -/+"},
 }};
 
 } // namespace

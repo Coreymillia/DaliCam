@@ -8,6 +8,7 @@
 
 #include "model_catalog.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <string>
@@ -19,6 +20,8 @@ class Settings {
 public:
     std::string generation_provider = std::string(kDefaultGenerationProvider);
     std::string chat_provider;
+    std::string chat_font_size = "small";
+    std::string chat_color_theme = "default";
     std::string gemini_api_key;
     std::string gemini_model = std::string(kDefaultGeminiModel);
     std::string openai_api_key;
@@ -55,6 +58,13 @@ public:
     std::string tetris_key_rotate_ccw = "q";
     std::string tetris_key_hold = "c";
     std::string word_game_preset = "brutal-survival";
+
+    static constexpr std::size_t kChatFontSizeCount = 3;
+    static std::string_view chat_font_size_id(std::size_t index);
+    static std::size_t chat_font_size_index(std::string_view value);
+    static constexpr std::size_t kChatColorThemeCount = 4;
+    static std::string_view chat_color_theme_id(std::size_t index);
+    static std::size_t chat_color_theme_index(std::string_view value);
 
     static constexpr std::uint32_t kDefaultChatHistoryLimitMb = 1024;
     static constexpr std::uint32_t kMinChatHistoryLimitMb = 1;

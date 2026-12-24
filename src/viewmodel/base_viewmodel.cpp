@@ -25,7 +25,9 @@ BaseViewModel::BaseViewModel()
       bold_text_subject_(false),
       info_visible_subject_(false),
       quit_requested_subject_(false),
-      read_mode_subject_(false) {}
+      read_mode_subject_(false),
+      chat_font_size_subject_(0),
+      chat_color_theme_subject_(0) {}
 
 BaseViewModel::~BaseViewModel() = default;
 
@@ -69,6 +71,14 @@ lv_subject_t* BaseViewModel::read_mode_subject() {
     return read_mode_subject_.native();
 }
 
+lv_subject_t* BaseViewModel::chat_font_size_subject() {
+    return chat_font_size_subject_.native();
+}
+
+lv_subject_t* BaseViewModel::chat_color_theme_subject() {
+    return chat_color_theme_subject_.native();
+}
+
 bool BaseViewModel::is_dark_mode() const {
     return model_.dark_mode();
 }
@@ -83,6 +93,24 @@ void BaseViewModel::set_read_mode(bool enabled) {
 
 void BaseViewModel::toggle_read_mode() {
     read_mode_subject_.toggle();
+}
+
+int BaseViewModel::chat_font_size() const {
+    return chat_font_size_subject_.value();
+}
+
+void BaseViewModel::set_chat_font_size(int index) {
+    const int clamped = index < 0 ? 0 : (index > 2 ? 2 : index);
+    chat_font_size_subject_.set(clamped);
+}
+
+int BaseViewModel::chat_color_theme() const {
+    return chat_color_theme_subject_.value();
+}
+
+void BaseViewModel::set_chat_color_theme(int index) {
+    const int clamped = index < 0 ? 0 : (index > 3 ? 3 : index);
+    chat_color_theme_subject_.set(clamped);
 }
 
 void BaseViewModel::set_dark_mode(bool enabled) {

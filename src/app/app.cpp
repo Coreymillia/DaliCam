@@ -187,6 +187,51 @@ public:
     }
 
 private:
+    void adjust_chat_font(int delta) {
+        toast_->hide();
+        if (help_popup_->visible()) {
+            help_popup_->hide();
+        }
+        if (webui_qr_popup_->visible()) {
+            webui_qr_popup_->hide();
+        }
+        const int current = view_model_.chat_font_size();
+        int next = current + delta;
+        if (next < 0) {
+            next = 0;
+        }
+        else if (next >= static_cast<int>(Settings::kChatFontSizeCount)) {
+            next = static_cast<int>(Settings::kChatFontSizeCount) - 1;
+        }
+        const auto label_for = [](int index) -> const char* {
+            switch (index) {
+                case 1: return "Medium";
+                case 2: return "Large";
+                default: return "Small";
+            }
+        };
+        if (next == current) {
+            toast_->show(std::string("Chat text: ") + label_for(current) +
+                             (delta < 0 ? " (min)" : " (max)"),
+                         view::widgets::ToastTone::Default,
+                         1600);
+            return;
+        }
+        view_model_.set_chat_font_size(next);
+        settings_.chat_font_size = std::string(
+            Settings::chat_font_size_id(static_cast<std::size_t>(next)));
+        std::string save_error;
+        if (!settings_.save(settings_file_, save_error)) {
+            toast_->show("Chat font save failed",
+                         view::widgets::ToastTone::Warning,
+                         2600);
+            return;
+        }
+        toast_->show(std::string("Chat text: ") + label_for(next),
+                     view::widgets::ToastTone::Default,
+                     1600);
+    }
+
     void toggle_read_mode() {
         toast_->hide();
         if (help_popup_->visible()) {
@@ -229,6 +274,16 @@ private:
         if (key == platform::kKeyReadMode) {
             if (!long_pressed) {
                 toggle_read_mode();
+            }
+            return true;
+        }
+
+        if (key == platform::kKeyChatFontSmaller || key == platform::kKeyChatFontLarger) {
+            if (screensaver_.active()) {
+                screensaver_.wake();
+            }
+            if (!long_pressed) {
+                adjust_chat_font(key == platform::kKeyChatFontLarger ? 1 : -1);
             }
             return true;
         }
@@ -572,6 +627,10 @@ int Application::run() {
 
     viewmodel::BaseViewModel view_model;
     view_model.set_read_mode(runtime_settings.read_mode_enabled);
+    view_model.set_chat_font_size(
+        static_cast<int>(Settings::chat_font_size_index(runtime_settings.chat_font_size)));
+    view_model.set_chat_color_theme(
+        static_cast<int>(Settings::chat_color_theme_index(runtime_settings.chat_color_theme)));
     const std::string user_config_path = writable_config_path();
     std::string loaded_config_path = APP_CONFIG_FILE;
     if (user_config_path != APP_CONFIG_FILE) {
