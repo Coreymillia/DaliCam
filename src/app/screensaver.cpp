@@ -456,6 +456,9 @@ void Screensaver::advance_slide() {
 }
 
 std::string Screensaver::effective_mode() const {
+    if (view_model_.is_read_mode()) {
+        return "off";
+    }
     const std::string configured = lowercase(settings_.screensaver_mode);
     if (configured.empty() || configured == "off") {
         return "off";

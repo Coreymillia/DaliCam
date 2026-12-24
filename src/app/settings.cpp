@@ -435,6 +435,12 @@ bool Settings::load(const std::filesystem::path& path, std::string& error) {
                     return false;
                 }
             }
+            else if (key == "read_mode") {
+                if (!parse_bool(value, read_mode_enabled)) {
+                    error = "invalid read_mode value at line " + std::to_string(line_number);
+                    return false;
+                }
+            }
         }
         else if (section == "voice") {
             if (key == "enabled") {
@@ -673,7 +679,8 @@ bool Settings::save(const std::filesystem::path& path, std::string& error) const
     output << "camera_filter=" << image_filter_id(image_filter_from_id(camera_filter)) << "\n";
     output << "screensaver_mode=" << normalize_screensaver_mode(screensaver_mode) << "\n";
     output << "screensaver_idle_seconds=" << normalize_screensaver_idle_seconds(screensaver_idle_seconds)
-           << "\n\n";
+           << "\n";
+    output << "read_mode=" << (read_mode_enabled ? "yes" : "no") << "\n\n";
 
     output << "[games]\n";
     output << "tetris_start_level=" << tetris_start_level << '\n';

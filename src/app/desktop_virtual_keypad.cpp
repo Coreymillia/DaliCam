@@ -152,7 +152,7 @@ uint32_t fn_key_for(char key) {
         case '1':
             return platform::kKeyScreensaver;
         case '2':
-            return SDLK_F2;
+            return platform::kKeyReadMode;
         case '3':
             return SDLK_F3;
         case '4':

@@ -54,6 +54,7 @@ private:
         ClearChat,
         History,
         VoiceToggle,
+        ReadToggle,
     };
 
     void build_content(lv_obj_t* content) override;
@@ -86,6 +87,7 @@ private:
     void start_speaking(const std::string& reply);
     void cancel_speaking();
     void toggle_voice_mode();
+    void toggle_read_mode();
     void new_chat();
     void clear_chat();
     void toggle_mode();
@@ -110,6 +112,8 @@ private:
     static void clear_chat_button_cb(lv_event_t* event);
     static void history_button_cb(lv_event_t* event);
     static void voice_button_cb(lv_event_t* event);
+    static void read_button_cb(lv_event_t* event);
+    static void read_mode_changed_cb(lv_observer_t* observer, lv_subject_t* subject);
     static void history_row_clicked_cb(lv_event_t* event);
     static void chat_image_card_cb(lv_event_t* event);
     static void image_viewer_close_cb(lv_event_t* event);
@@ -159,6 +163,8 @@ private:
     lv_obj_t* history_button_{nullptr};
     lv_obj_t* voice_button_{nullptr};
     lv_obj_t* voice_label_{nullptr};
+    lv_obj_t* read_button_{nullptr};
+    lv_observer_t* read_mode_observer_{nullptr};
     lv_obj_t* header_label_{nullptr};
     lv_obj_t* messages_panel_{nullptr};
     lv_obj_t* history_popup_{nullptr};

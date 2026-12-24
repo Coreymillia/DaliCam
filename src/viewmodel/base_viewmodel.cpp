@@ -24,7 +24,8 @@ BaseViewModel::BaseViewModel()
       counter_subject_(0),
       bold_text_subject_(false),
       info_visible_subject_(false),
-      quit_requested_subject_(false) {}
+      quit_requested_subject_(false),
+      read_mode_subject_(false) {}
 
 BaseViewModel::~BaseViewModel() = default;
 
@@ -64,8 +65,24 @@ lv_subject_t* BaseViewModel::quit_requested_subject() {
     return quit_requested_subject_.native();
 }
 
+lv_subject_t* BaseViewModel::read_mode_subject() {
+    return read_mode_subject_.native();
+}
+
 bool BaseViewModel::is_dark_mode() const {
     return model_.dark_mode();
+}
+
+bool BaseViewModel::is_read_mode() const {
+    return read_mode_subject_.value();
+}
+
+void BaseViewModel::set_read_mode(bool enabled) {
+    read_mode_subject_.set(enabled);
+}
+
+void BaseViewModel::toggle_read_mode() {
+    read_mode_subject_.toggle();
 }
 
 void BaseViewModel::set_dark_mode(bool enabled) {

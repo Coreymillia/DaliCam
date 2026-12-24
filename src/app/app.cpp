@@ -161,10 +161,13 @@ public:
                       ScreenManager& screen_manager,
                       AssetManager& assets,
                       Screensaver& screensaver,
+                      Settings& settings,
                       const std::filesystem::path& settings_file)
         : view_model_(view_model),
           screen_manager_(screen_manager),
           screensaver_(screensaver),
+          settings_(settings),
+          settings_file_(settings_file),
           toast_(std::make_unique<view::widgets::Toast>(lv_layer_top(), view_model, assets)),
           help_popup_(std::make_unique<view::widgets::HelpPopup>(lv_layer_top(), view_model, assets)),
           webui_qr_popup_(std::make_unique<view::widgets::WebUiQrPopup>(
@@ -184,6 +187,32 @@ public:
     }
 
 private:
+    void toggle_read_mode() {
+        toast_->hide();
+        if (help_popup_->visible()) {
+            help_popup_->hide();
+        }
+        if (webui_qr_popup_->visible()) {
+            webui_qr_popup_->hide();
+        }
+        const bool next = !view_model_.is_read_mode();
+        view_model_.set_read_mode(next);
+        settings_.read_mode_enabled = next;
+        if (next) {
+            screensaver_.wake();
+        }
+        std::string save_error;
+        if (!settings_.save(settings_file_, save_error)) {
+            toast_->show("READ mode save failed",
+                         view::widgets::ToastTone::Warning,
+                         2600);
+            return;
+        }
+        toast_->show(next ? "READ mode on" : "READ mode off",
+                     next ? view::widgets::ToastTone::Success : view::widgets::ToastTone::Default,
+                     1800);
+    }
+
     bool handle_key(uint32_t key, bool long_pressed) {
         if (key == platform::kKeyVolumeUp || key == platform::kKeyVolumeDown) {
             if (!long_pressed) {
@@ -193,6 +222,13 @@ private:
                 if (get_system_volume(percent, muted)) {
                     volume_osd_->show(percent, muted, 3000);
                 }
+            }
+            return true;
+        }
+
+        if (key == platform::kKeyReadMode) {
+            if (!long_pressed) {
+                toggle_read_mode();
             }
             return true;
         }
@@ -215,7 +251,12 @@ private:
                 if (webui_qr_popup_->visible()) {
                     webui_qr_popup_->hide();
                 }
-                if (!screensaver_.enabled()) {
+                if (view_model_.is_read_mode()) {
+                    toast_->show("Screensaver off in READ mode",
+                                 view::widgets::ToastTone::Warning,
+                                 2200);
+                }
+                else if (!screensaver_.enabled()) {
                     toast_->show("Screensaver is off",
                                  view::widgets::ToastTone::Warning,
                                  2200);
@@ -414,6 +455,8 @@ private:
     viewmodel::BaseViewModel& view_model_;
     ScreenManager& screen_manager_;
     Screensaver& screensaver_;
+    Settings& settings_;
+    std::filesystem::path settings_file_;
     std::unique_ptr<view::widgets::Toast> toast_;
     std::unique_ptr<view::widgets::HelpPopup> help_popup_;
     std::unique_ptr<view::widgets::WebUiQrPopup> webui_qr_popup_;
@@ -528,6 +571,7 @@ int Application::run() {
              default_preset.label);
 
     viewmodel::BaseViewModel view_model;
+    view_model.set_read_mode(runtime_settings.read_mode_enabled);
     const std::string user_config_path = writable_config_path();
     std::string loaded_config_path = APP_CONFIG_FILE;
     if (user_config_path != APP_CONFIG_FILE) {
@@ -585,7 +629,7 @@ int Application::run() {
 
     Screensaver screensaver(view_model, assets, runtime_settings, runtime_paths);
     ShortcutController shortcuts(view_model, screen_manager, assets, screensaver,
-                                 runtime_paths.settings_file());
+                                 runtime_settings, runtime_paths.settings_file());
 
     DarkModePersistence dark_mode_persistence{user_config_path, view_model.is_dark_mode()};
     auto* dark_mode_observer = lv_subject_add_observer(view_model.dark_mode_subject(),

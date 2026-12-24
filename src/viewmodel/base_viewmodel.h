@@ -30,8 +30,12 @@ public:
     lv_subject_t* bold_text_subject();
     lv_subject_t* info_visible_subject();
     lv_subject_t* quit_requested_subject();
+    lv_subject_t* read_mode_subject();
 
     bool is_dark_mode() const;
+    bool is_read_mode() const;
+    void set_read_mode(bool enabled);
+    void toggle_read_mode();
     void set_dark_mode(bool enabled);
     void toggle_dark_mode();
     void set_header_status(const char* text);
@@ -65,6 +69,7 @@ private:
     reactive::BoolSubject bold_text_subject_;
     reactive::BoolSubject info_visible_subject_;
     reactive::BoolSubject quit_requested_subject_;
+    reactive::BoolSubject read_mode_subject_;
 };
 
 } // namespace viewmodel

@@ -28,6 +28,7 @@ constexpr uint32_t kKeyCopy = kSpecialKeyBase | 33U;
 constexpr uint32_t kKeyPaste = kSpecialKeyBase | 34U;
 constexpr uint32_t kKeyClearPrompt = kSpecialKeyBase | 35U;
 constexpr uint32_t kKeyScreensaver = kSpecialKeyBase | 36U;
+constexpr uint32_t kKeyReadMode = kSpecialKeyBase | 37U;
 
 using KeyReleaseListener = void (*)(uint32_t key, const char* key_name, void* user_data);
 using KeyRepeatListener = bool (*)(uint32_t key, void* user_data);

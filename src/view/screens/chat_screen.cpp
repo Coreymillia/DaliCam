@@ -102,6 +102,10 @@ ChatScreen::ChatScreen(viewmodel::BaseViewModel& view_model_ref,
       allow_auto_capture_(allow_auto_capture) {
     init();
     worker_timer_ = lv_timer_create(worker_timer_cb, 120, this);
+    read_mode_observer_ = reactive::observe_target(view_model().read_mode_subject(),
+                                                   read_mode_changed_cb,
+                                                   this,
+                                                   this);
     load_chat_context();
     const auto* initial_preset = active_word_game_preset();
     const bool should_auto_start = auto_start_word_game_;
@@ -133,6 +137,10 @@ ChatScreen::ChatScreen(viewmodel::BaseViewModel& view_model_ref,
 }
 
 ChatScreen::~ChatScreen() {
+    if (read_mode_observer_) {
+        lv_observer_remove(read_mode_observer_);
+        read_mode_observer_ = nullptr;
+    }
     cancel_speaking();
     if (recording_) {
         std::string stop_error;
@@ -169,7 +177,7 @@ void ChatScreen::build_content(lv_obj_t* content) {
                                       lv_obj_t** caption_out = nullptr) {
         auto* button = lv_button_create(panel);
         lv_obj_remove_style_all(button);
-        lv_obj_set_size(button, 30, 28);
+        lv_obj_set_size(button, 27, 28);
         lv_obj_align(button, LV_ALIGN_TOP_LEFT, x, 2);
         lv_obj_set_style_radius(button, 6, 0);
         lv_obj_set_style_bg_color(button, colors.button, 0);
@@ -197,18 +205,19 @@ void ChatScreen::build_content(lv_obj_t* content) {
     back_button_ = make_icon_button(view::ICON_IMAGE, "IMG", 4, back_button_cb);
     mode_button_ = make_icon_button(view::ICON_SQUARE_ARROW_RIGHT,
                                     "GAME",
-                                    36,
+                                    33,
                                     mode_button_cb,
                                     &mode_caption_label_);
-    new_chat_button_ = make_icon_button(view::ICON_PLUS_CIRCLE, "NEW", 68, new_chat_button_cb);
-    history_button_ = make_icon_button(view::ICON_HISTORY, "PREV", 100, history_button_cb);
-    clear_chat_button_ = make_icon_button(view::ICON_TRASH, "CLEAR", 132, clear_chat_button_cb);
-    voice_button_ = make_icon_button(view::ICON_MICROPHONE_SLASH, "VOICE", 164, voice_button_cb);
+    new_chat_button_ = make_icon_button(view::ICON_PLUS_CIRCLE, "NEW", 62, new_chat_button_cb);
+    history_button_ = make_icon_button(view::ICON_HISTORY, "PREV", 91, history_button_cb);
+    clear_chat_button_ = make_icon_button(view::ICON_TRASH, "CLEAR", 120, clear_chat_button_cb);
+    voice_button_ = make_icon_button(view::ICON_MICROPHONE_SLASH, "VOICE", 149, voice_button_cb);
     voice_label_ = lv_obj_get_child(voice_button_, 0);
+    read_button_ = make_icon_button(view::ICON_BOOK_OPEN, "READ", 178, read_button_cb);
 
     header_label_ = lv_label_create(panel);
     lv_label_set_text(header_label_, "Chat");
-    lv_obj_set_size(header_label_, 120, 18);
+    lv_obj_set_size(header_label_, 110, 18);
     lv_label_set_long_mode(header_label_, LV_LABEL_LONG_DOT);
     lv_obj_set_style_text_align(header_label_, LV_TEXT_ALIGN_RIGHT, 0);
     lv_obj_align(header_label_, LV_ALIGN_TOP_RIGHT, -4, 3);
@@ -1108,6 +1117,7 @@ void ChatScreen::refresh_messages() {
     }
     std::size_t images_to_skip =
         image_count > kMaxRenderedChatImages ? image_count - kMaxRenderedChatImages : 0;
+    lv_obj_t* newest_assistant_card = nullptr;
     for (std::size_t index = start; index < messages_.size(); ++index) {
         const auto& message = messages_[index];
         const bool assistant = message.role == "assistant";
@@ -1122,6 +1132,9 @@ void ChatScreen::refresh_messages() {
                                   0);
         lv_obj_set_style_bg_opa(card, LV_OPA_COVER, 0);
         lv_obj_set_style_pad_all(card, 4, 0);
+        if (assistant) {
+            newest_assistant_card = card;
+        }
 
         auto* label = lv_label_create(card);
         lv_obj_set_width(label, LV_PCT(100));
@@ -1211,7 +1224,30 @@ void ChatScreen::refresh_messages() {
         }
     }
     lv_obj_update_layout(messages_panel_);
-    lv_obj_scroll_to_y(messages_panel_, LV_COORD_MAX, LV_ANIM_OFF);
+    if (view_model().is_read_mode()) {
+        if (newest_assistant_card && lv_obj_is_valid(newest_assistant_card)) {
+            const int32_t viewport_h = lv_obj_get_height(messages_panel_);
+            const int32_t anchor_h = lv_obj_get_height(newest_assistant_card);
+            const int32_t spacer_h = std::max<int32_t>(0, viewport_h - anchor_h);
+            if (spacer_h > 0) {
+                auto* spacer = lv_obj_create(messages_panel_);
+                lv_obj_remove_style_all(spacer);
+                lv_obj_set_size(spacer, 1, spacer_h);
+                lv_obj_clear_flag(spacer, LV_OBJ_FLAG_SCROLLABLE);
+                lv_obj_clear_flag(spacer, LV_OBJ_FLAG_CLICKABLE);
+            }
+            lv_obj_update_layout(messages_panel_);
+            lv_obj_scroll_to_y(messages_panel_,
+                               lv_obj_get_y(newest_assistant_card),
+                               LV_ANIM_OFF);
+        }
+        else {
+            lv_obj_scroll_to_y(messages_panel_, 0, LV_ANIM_OFF);
+        }
+    }
+    else {
+        lv_obj_scroll_to_y(messages_panel_, LV_COORD_MAX, LV_ANIM_OFF);
+    }
     update_selected_chat_image_from_scroll();
     refresh_chat_image_selection();
 }
@@ -1276,6 +1312,10 @@ void ChatScreen::refresh_buttons() {
                  focus_control_ == FocusControl::VoiceToggle,
                  voice_available,
                  voice_on ? colors.primary : colors.text_disabled);
+    style_button(read_button_,
+                 focus_control_ == FocusControl::ReadToggle,
+                 true,
+                 view_model().is_read_mode() ? colors.primary : colors.text);
 }
 
 bool ChatScreen::conversation_actions_locked() const {
@@ -1474,13 +1514,14 @@ bool ChatScreen::handle_key(uint32_t key, bool long_pressed) {
         if (key == '\t' ||
             key == LV_KEY_LEFT ||
             key == LV_KEY_RIGHT) {
-            static constexpr std::array<FocusControl, 6> kControls = {
+            static constexpr std::array<FocusControl, 7> kControls = {
                 FocusControl::Image,
                 FocusControl::ModeToggle,
                 FocusControl::NewChat,
                 FocusControl::History,
                 FocusControl::ClearChat,
                 FocusControl::VoiceToggle,
+                FocusControl::ReadToggle,
             };
             const auto current = std::find(kControls.begin(), kControls.end(), focus_control_);
             std::size_t index = current == kControls.end()
@@ -1516,7 +1557,7 @@ bool ChatScreen::handle_key(uint32_t key, bool long_pressed) {
     }
 
     if (key == LV_KEY_LEFT) {
-        focus_control_ = FocusControl::VoiceToggle;
+        focus_control_ = FocusControl::ReadToggle;
         refresh_focus();
         return true;
     }
@@ -1599,6 +1640,9 @@ void ChatScreen::activate_focused_control() {
             break;
         case FocusControl::VoiceToggle:
             toggle_voice_mode();
+            break;
+        case FocusControl::ReadToggle:
+            toggle_read_mode();
             break;
         case FocusControl::Input:
             break;
@@ -1689,7 +1733,7 @@ void ChatScreen::cancel_speaking() {
 
 void ChatScreen::start_speaking(const std::string& reply) {
     cancel_speaking();
-    if (!voice_ready() || muted_->load() || reply.empty()) {
+    if (view_model().is_read_mode() || !voice_ready() || muted_->load() || reply.empty()) {
         return;
     }
     auto chunks = app::split_voice_reply_chunks(reply);
@@ -1893,6 +1937,31 @@ void ChatScreen::start_speaking(const std::string& reply) {
             state->done = true;
         }
     }).detach();
+}
+
+void ChatScreen::toggle_read_mode() {
+    const bool next = !view_model().is_read_mode();
+    view_model().set_read_mode(next);
+    settings_.read_mode_enabled = next;
+    status_text_.clear();
+    std::string save_error;
+    if (!settings_.save(paths_.settings_file(), save_error)) {
+        status_text_ = "Could not save READ setting";
+    }
+    refresh_header();
+    refresh_buttons();
+}
+
+void ChatScreen::read_mode_changed_cb(lv_observer_t* observer, lv_subject_t*) {
+    auto* screen = static_cast<ChatScreen*>(lv_observer_get_target(observer));
+    if (!screen) {
+        return;
+    }
+    if (screen->view_model().is_read_mode()) {
+        screen->cancel_speaking();
+    }
+    screen->refresh_messages();
+    screen->refresh_buttons();
 }
 
 void ChatScreen::toggle_voice_mode() {
@@ -2695,6 +2764,13 @@ void ChatScreen::voice_button_cb(lv_event_t* event) {
     auto* screen = static_cast<ChatScreen*>(lv_event_get_user_data(event));
     if (screen) {
         screen->toggle_voice_mode();
+    }
+}
+
+void ChatScreen::read_button_cb(lv_event_t* event) {
+    auto* screen = static_cast<ChatScreen*>(lv_event_get_user_data(event));
+    if (screen) {
+        screen->toggle_read_mode();
     }
 }
 

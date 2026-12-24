@@ -43,6 +43,7 @@ public:
     std::uint32_t chat_history_limit_mb = 1024;
     std::uint32_t generated_storage_warning_mb = 1024;
     bool voice_mode_enabled = false;
+    bool read_mode_enabled = false;
     std::string voice_name = "auto";
     std::uint32_t tetris_start_level = 1;
     std::string tetris_speed = "normal";

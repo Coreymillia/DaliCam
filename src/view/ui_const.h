@@ -39,6 +39,7 @@ constexpr const char* ICON_TRASH              = "\uE4A6";
 constexpr const char* ICON_HISTORY            = "\uE1A0";
 constexpr const char* ICON_MICROPHONE         = "\uE326";
 constexpr const char* ICON_MICROPHONE_SLASH   = "\uE328";
+constexpr const char* ICON_BOOK_OPEN          = "\uE0E4";
 
 namespace color {
 
