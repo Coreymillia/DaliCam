@@ -51,8 +51,12 @@ bool falcon_model_installed(const Paths& paths);
 FalconDownloadStatus falcon_download_status(const Paths& paths);
 bool falcon_start_download(const Paths& paths, std::string& error);
 
+using FalconTextCallback = std::function<void(std::string_view)>;
+
 FalconCompletionResult send_falcon_chat_request(const std::vector<ChatTurn>& history,
                                                 const Paths& paths,
+                                                const FalconTextCallback& on_partial = {},
+                                                const FalconTextCallback& on_status = {},
                                                 const std::function<bool()>& cancelled = {});
 void falcon_stop_server();
 

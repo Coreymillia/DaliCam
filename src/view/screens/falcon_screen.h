@@ -52,6 +52,7 @@ private:
     std::string input_buffer_;
     std::string status_text_;
     std::string pending_message_;
+    std::string rendered_partial_;
     std::vector<app::ChatTurn> messages_;
     bool busy_{false};
     std::shared_ptr<WorkerState> worker_state_;

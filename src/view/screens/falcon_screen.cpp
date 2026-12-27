@@ -40,6 +40,8 @@ std::string trim_copy(std::string value) {
 struct FalconScreen::WorkerState {
     std::mutex mutex;
     bool done{false};
+    std::string phase;
+    std::string partial_reply;
     app::FalconCompletionResult result;
 };
 
@@ -178,10 +180,16 @@ void FalconScreen::build_content(lv_obj_t* content) {
 
 void FalconScreen::refresh_header() {
     if (header_label_) {
-        lv_label_set_text(header_label_, busy_ ? "Falcon ..." : "Falcon 90M");
+        const char* text = "Falcon 90M";
+        if (busy_ && !status_text_.empty()) {
+            text = status_text_.c_str();
+        }
+        else if (!busy_ && !status_text_.empty()) {
+            text = status_text_.c_str();
+        }
+        lv_label_set_text(header_label_, text);
     }
-    const std::string status = busy_ ? std::string("Thinking...") : status_text_;
-    view_model().set_header_status(status.empty() ? "FALCON" : status.c_str());
+    view_model().set_header_status("FALCON");
 }
 
 void FalconScreen::refresh_messages() {
@@ -274,9 +282,10 @@ void FalconScreen::begin_send() {
         return;
     }
     pending_message_ = message_text;
+    rendered_partial_.clear();
     messages_.push_back(app::ChatTurn{"user", message_text});
     input_buffer_.clear();
-    status_text_.clear();
+    status_text_ = "Loading model...";
     busy_ = true;
     refresh_messages();
     refresh_input();
@@ -290,9 +299,19 @@ void FalconScreen::begin_send() {
     const auto paths = paths_;
     const auto cancelled = cancelled_;
     std::thread([state, history, paths, cancelled]() {
+        const auto on_partial = [state](std::string_view text) {
+            std::lock_guard<std::mutex> lock(state->mutex);
+            state->partial_reply.assign(text.data(), text.size());
+        };
+        const auto on_status = [state](std::string_view text) {
+            std::lock_guard<std::mutex> lock(state->mutex);
+            state->phase.assign(text.data(), text.size());
+        };
         auto result = app::send_falcon_chat_request(
             history,
             paths,
+            on_partial,
+            on_status,
             [cancelled]() { return cancelled->load(); });
         std::lock_guard<std::mutex> lock(state->mutex);
         state->result = std::move(result);
@@ -303,6 +322,9 @@ void FalconScreen::begin_send() {
 void FalconScreen::finish_send(const app::FalconCompletionResult& result) {
     busy_ = false;
     if (!result.ok) {
+        if (!messages_.empty() && messages_.back().role == "assistant") {
+            messages_.pop_back();
+        }
         if (!messages_.empty() && messages_.back().role == "user" &&
             messages_.back().content == pending_message_) {
             messages_.pop_back();
@@ -311,10 +333,16 @@ void FalconScreen::finish_send(const app::FalconCompletionResult& result) {
         status_text_ = result.message.empty() ? "Falcon request failed." : result.message;
     }
     else {
-        messages_.push_back(app::ChatTurn{"assistant", result.reply});
+        if (!messages_.empty() && messages_.back().role == "assistant") {
+            messages_.back().content = result.reply;
+        }
+        else {
+            messages_.push_back(app::ChatTurn{"assistant", result.reply});
+        }
         status_text_.clear();
     }
     pending_message_.clear();
+    rendered_partial_.clear();
     refresh_messages();
     refresh_input();
     refresh_header();
@@ -327,6 +355,7 @@ void FalconScreen::clear_chat() {
         return;
     }
     messages_.clear();
+    rendered_partial_.clear();
     status_text_.clear();
     refresh_messages();
     refresh_header();
@@ -427,15 +456,34 @@ void FalconScreen::worker_timer_cb(lv_timer_t* timer) {
         return;
     }
     app::FalconCompletionResult result;
+    std::string phase;
+    std::string partial;
     bool done = false;
     {
         std::lock_guard<std::mutex> lock(screen->worker_state_->mutex);
         done = screen->worker_state_->done;
+        phase = screen->worker_state_->phase;
+        partial = screen->worker_state_->partial_reply;
         if (done) {
             result = screen->worker_state_->result;
         }
     }
     if (!done) {
+        if (!phase.empty() && phase != screen->status_text_) {
+            screen->status_text_ = phase;
+            screen->refresh_header();
+        }
+        if (!partial.empty() && partial != screen->rendered_partial_) {
+            screen->rendered_partial_ = partial;
+            if (!screen->messages_.empty() &&
+                screen->messages_.back().role == "assistant") {
+                screen->messages_.back().content = partial;
+            }
+            else {
+                screen->messages_.push_back(app::ChatTurn{"assistant", partial});
+            }
+            screen->refresh_messages();
+        }
         return;
     }
     screen->worker_state_.reset();

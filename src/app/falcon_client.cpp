@@ -28,6 +28,8 @@
 #include <cstdio>
 #include <fcntl.h>
 #include <signal.h>
+#include <sys/prctl.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/wait.h>
@@ -44,11 +46,10 @@ namespace {
 constexpr std::string_view kFalconServerUrl = "http://127.0.0.1:9932";
 constexpr std::string_view kFalconPort = "9932";
 constexpr std::string_view kFalconSystemPrompt =
-    "You are Falcon, a tiny offline assistant running on a Cardputer Zero. "
-    "Answer briefly in 1-2 short sentences.";
-constexpr int kFalconMaxOutputTokens = 128;
-constexpr std::size_t kFalconMaxHistoryTurns = 8;
-constexpr std::size_t kFalconMaxHistoryChars = 6000;
+    "You are Falcon, a tiny offline assistant. Answer briefly in 1-2 short sentences.";
+constexpr int kFalconMaxOutputTokens = 64;
+constexpr std::size_t kFalconMaxHistoryTurns = 5;
+constexpr std::size_t kFalconMaxHistoryChars = 1600;
 
 std::mutex g_download_mutex;
 bool g_download_active = false;
@@ -283,6 +284,35 @@ std::optional<std::string> extract_string_field(std::string_view json, std::stri
     return extract_json_string_at(json, value_start);
 }
 
+std::string extract_stream_delta_content(std::string_view response) {
+    const auto choices_position = response.find("\"choices\"");
+    if (choices_position == std::string_view::npos) {
+        return {};
+    }
+    const auto delta_position = response.find("\"delta\"", choices_position);
+    if (delta_position == std::string_view::npos) {
+        return {};
+    }
+    const auto content_position = response.find("\"content\"", delta_position);
+    if (content_position == std::string_view::npos) {
+        return {};
+    }
+    const auto colon = response.find(':', content_position);
+    if (colon == std::string_view::npos) {
+        return {};
+    }
+    std::size_t quote = colon + 1;
+    while (quote < response.size() && (response[quote] == ' ' || response[quote] == '\n' ||
+                                       response[quote] == '\r' || response[quote] == '\t')) {
+        ++quote;
+    }
+    if (quote >= response.size() || response[quote] != '"') {
+        return {};
+    }
+    const auto text = extract_json_string_at(response, quote);
+    return text ? *text : std::string();
+}
+
 std::string extract_chat_content(std::string_view response) {
     const auto choices_position = response.find("\"choices\"");
     if (choices_position == std::string_view::npos) {
@@ -366,7 +396,7 @@ std::string build_falcon_request(const std::vector<ChatTurn>& history) {
     body.append("\n  ],\n");
     body.append("  \"max_tokens\": ");
     body.append(std::to_string(kFalconMaxOutputTokens));
-    body.append(",\n  \"temperature\": 0.7,\n  \"stream\": false\n}\n");
+    body.append(",\n  \"temperature\": 0.7,\n  \"stream\": true\n}\n");
     return body;
 }
 
@@ -476,7 +506,12 @@ bool ensure_server_running(const Paths& paths, std::string& error) {
         return false;
     }
     if (pid == 0) {
+        (void) prctl(PR_SET_PDEATHSIG, SIGTERM);
+        if (getppid() == 1) {
+            _exit(0);
+        }
         (void) setsid();
+        (void) setpriority(PRIO_PROCESS, 0, 5);
         const int log_fd = open(log_arg.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
         if (log_fd >= 0) {
             (void) dup2(log_fd, STDOUT_FILENO);
@@ -490,8 +525,10 @@ bool ensure_server_running(const Paths& paths, std::string& error) {
               "-m", model_arg.c_str(),
               "--host", "127.0.0.1",
               "--port", "9932",
-              "-c", "2048",
-              "-t", "4",
+              "-c", "768",
+              "-b", "128",
+              "-ub", "64",
+              "-t", "3",
               "-np", "1",
               "--cache-ram", "0",
               "--no-warmup",
@@ -645,6 +682,8 @@ bool falcon_start_download(const Paths& paths, std::string& error) {
 
 FalconCompletionResult send_falcon_chat_request(const std::vector<ChatTurn>& history,
                                                 const Paths& paths,
+                                                const FalconTextCallback& on_partial,
+                                                const FalconTextCallback& on_status,
                                                 const std::function<bool()>& cancelled) {
     FalconCompletionResult result;
     if (cancelled && cancelled()) {
@@ -660,6 +699,9 @@ FalconCompletionResult send_falcon_chat_request(const std::vector<ChatTurn>& his
         return result;
     }
 
+    if (on_status) {
+        on_status("Loading model...");
+    }
     std::string server_error;
     if (!ensure_server_running(paths, server_error)) {
         result.message = server_error.empty() ? "Falcon runtime unavailable." : server_error;
@@ -673,9 +715,7 @@ FalconCompletionResult send_falcon_chat_request(const std::vector<ChatTurn>& his
     std::error_code fs_error;
     std::filesystem::create_directories(paths.temp_dir(), fs_error);
     const auto request_path = paths.temp_dir() / "falcon-request.json";
-    const auto response_path = paths.temp_dir() / "falcon-response.json";
     const auto error_path = paths.temp_dir() / "falcon-error.txt";
-    std::filesystem::remove(response_path, fs_error);
     std::filesystem::remove(error_path, fs_error);
 
     const std::string body = build_falcon_request(history);
@@ -692,39 +732,117 @@ FalconCompletionResult send_falcon_chat_request(const std::vector<ChatTurn>& his
         }
     }
 
-    std::string command = "curl --silent --show-error --max-time 150 ";
+    if (on_status) {
+        on_status("Thinking...");
+    }
+
+    std::string command = "curl --silent --show-error --no-buffer --max-time 180 ";
     command += "--header " + shell_quote("Content-Type: application/json");
     command += " --data-binary @" + shell_quote(request_path.string());
-    command += " --output " + shell_quote(response_path.string());
     command += " " + shell_quote(std::string(kFalconServerUrl) + "/v1/chat/completions");
     command += " 2> " + shell_quote(error_path.string());
 
-    const int exit_code = system_exit_code(command);
-    const auto response = read_text_file(response_path);
-    if (exit_code != 0) {
+#if defined(_WIN32)
+    (void) command;
+    result.message = "Falcon offline chat is not available on Windows.";
+    return result;
+#else
+    FILE* pipe = popen(command.c_str(), "r");
+    if (!pipe) {
+        result.message = "Could not start Falcon request.";
+        return result;
+    }
+
+    std::string reply;
+    std::string raw_response;
+    std::string line;
+    bool stopped = false;
+    const auto handle_line = [&]() {
+        if (!line.empty() && line.back() == '\r') {
+            line.pop_back();
+        }
+        if (line.rfind("data: ", 0) == 0) {
+            const std::string_view payload(line.data() + 6, line.size() - 6);
+            if (payload != "[DONE]") {
+                const auto delta = extract_stream_delta_content(payload);
+                if (!delta.empty()) {
+                    reply += delta;
+                    if (on_partial) {
+                        on_partial(reply);
+                    }
+                }
+                else if (reply.empty() && raw_response.size() < 1000) {
+                    raw_response.append(payload);
+                }
+            }
+        }
+        else if (!line.empty() && line[0] != ':') {
+            if (raw_response.size() < 1000) {
+                raw_response += line;
+            }
+        }
+        line.clear();
+    };
+
+    int ch = 0;
+    while ((ch = fgetc(pipe)) != EOF) {
+        if (ch == '\n') {
+            handle_line();
+            if (cancelled && cancelled()) {
+                stopped = true;
+                break;
+            }
+        }
+        else {
+            line.push_back(static_cast<char>(ch));
+            if (line.size() >= 4096) {
+                handle_line();
+            }
+        }
+    }
+    if (!line.empty() && !stopped) {
+        handle_line();
+    }
+
+    const int status = pclose(pipe);
+    int exit_code = 0;
+    if (status == -1) {
+        exit_code = -1;
+    }
+    else if (WIFEXITED(status)) {
+        exit_code = WEXITSTATUS(status);
+    }
+    else if (WIFSIGNALED(status)) {
+        exit_code = 128 + WTERMSIG(status);
+    }
+    else {
+        exit_code = status;
+    }
+
+    if (stopped) {
+        result.message = "Request cancelled.";
+        if (!reply.empty()) {
+            result.ok = true;
+            result.reply = trim_copy(reply);
+        }
+        return result;
+    }
+
+    if (reply.empty()) {
         std::string detail = read_text_file(error_path, 240);
         if (detail.empty()) {
-            detail = response.empty() ? ("curl exit code " + std::to_string(exit_code))
-                                      : trim_copy(response.substr(0, std::min<std::size_t>(response.size(), 240)));
+            detail = raw_response.empty() ? ("curl exit code " + std::to_string(exit_code))
+                                          : raw_response;
         }
         result.message = "Falcon request failed: " + trim_copy(detail);
         return result;
     }
 
-    const auto reply = trim_copy(extract_chat_content(response));
-    if (reply.empty()) {
-        const auto api_error = extract_error_message(response);
-        result.message = "Falcon response did not contain reply text";
-        if (!api_error.empty()) {
-            result.message.append(": ").append(api_error);
-        }
-        return result;
-    }
-
     result.ok = true;
     result.message = "Falcon reply received.";
-    result.reply = reply;
+    result.reply = trim_copy(reply);
     return result;
+#endif
 }
 
 void falcon_stop_server() {
