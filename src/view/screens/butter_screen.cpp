@@ -858,25 +858,7 @@ bool ButterScreen::handle_key(uint32_t key, bool long_pressed) {
             return true;
         }
         if (focus_ == FocusField::Falcon) {
-            const auto status = app::falcon_download_status(paths_);
-            if (status.state == app::FalconDownloadStatus::State::Installed) {
-                action_status_ = "Falcon ready - open from Home";
-                refresh_status_display();
-                return true;
-            }
-            if (status.state == app::FalconDownloadStatus::State::Downloading) {
-                return true;
-            }
-            std::string error;
-            if (app::falcon_start_download(paths_, error)) {
-                action_status_ = "Downloading Falcon...";
-                last_falcon_state_ = static_cast<int>(app::FalconDownloadStatus::State::Downloading);
-            }
-            else {
-                action_status_ = error.empty() ? "Falcon download failed" : error;
-            }
-            refresh_falcon_display();
-            refresh_status_display();
+            activate_falcon_row();
             return true;
         }
         return save_settings();
@@ -1117,7 +1099,7 @@ void ButterScreen::refresh_falcon_display() {
     std::string hint;
     switch (status.state) {
         case app::FalconDownloadStatus::State::Installed:
-            hint = "Installed";
+            hint = falcon_delete_armed_ ? "Enter to confirm delete" : "Installed - Enter delete";
             break;
         case app::FalconDownloadStatus::State::Downloading: {
             const int percent = status.bytes_total > 0
@@ -1134,6 +1116,43 @@ void ButterScreen::refresh_falcon_display() {
             break;
     }
     lv_label_set_text(falcon_hint_label_, hint.c_str());
+}
+
+void ButterScreen::activate_falcon_row() {
+    const auto status = app::falcon_download_status(paths_);
+    if (status.state == app::FalconDownloadStatus::State::Installed) {
+        if (!falcon_delete_armed_) {
+            falcon_delete_armed_ = true;
+            action_status_ = "Press Enter again to delete Falcon";
+        }
+        else {
+            std::string error;
+            if (app::falcon_remove_model(paths_, error)) {
+                falcon_delete_armed_ = false;
+                action_status_ = "Falcon model deleted";
+            }
+            else {
+                action_status_ = error.empty() ? "Falcon delete failed" : error;
+            }
+        }
+        refresh_falcon_display();
+        refresh_status_display();
+        return;
+    }
+    falcon_delete_armed_ = false;
+    if (status.state == app::FalconDownloadStatus::State::Downloading) {
+        return;
+    }
+    std::string error;
+    if (app::falcon_start_download(paths_, error)) {
+        action_status_ = "Downloading Falcon...";
+        last_falcon_state_ = static_cast<int>(app::FalconDownloadStatus::State::Downloading);
+    }
+    else {
+        action_status_ = error.empty() ? "Falcon download failed" : error;
+    }
+    refresh_falcon_display();
+    refresh_status_display();
 }
 
 void ButterScreen::refresh_status_display() {
@@ -1405,6 +1424,9 @@ void ButterScreen::refresh_focus_display() {
 }
 
 void ButterScreen::set_focus(FocusField field) {
+    if (field != FocusField::Falcon) {
+        falcon_delete_armed_ = false;
+    }
     focus_ = field;
     refresh_focus_display();
     refresh_status_display();
@@ -2542,26 +2564,7 @@ void ButterScreen::falcon_row_clicked_cb(lv_event_t* event) {
         return;
     }
     screen->set_focus(FocusField::Falcon);
-    const auto status = app::falcon_download_status(screen->paths_);
-    if (status.state == app::FalconDownloadStatus::State::Installed) {
-        screen->action_status_ = "Falcon ready - open from Home";
-        screen->refresh_status_display();
-        return;
-    }
-    if (status.state == app::FalconDownloadStatus::State::Downloading) {
-        return;
-    }
-    std::string error;
-    if (app::falcon_start_download(screen->paths_, error)) {
-        screen->action_status_ = "Downloading Falcon...";
-        screen->last_falcon_state_ =
-            static_cast<int>(app::FalconDownloadStatus::State::Downloading);
-    }
-    else {
-        screen->action_status_ = error.empty() ? "Falcon download failed" : error;
-    }
-    screen->refresh_falcon_display();
-    screen->refresh_status_display();
+    screen->activate_falcon_row();
 }
 
 void ButterScreen::falcon_timer_cb(lv_timer_t* timer) {

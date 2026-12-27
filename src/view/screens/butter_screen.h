@@ -80,6 +80,7 @@ private:
     void refresh_screensaver_mode_display();
     void refresh_screensaver_timeout_display();
     void refresh_falcon_display();
+    void activate_falcon_row();
     void refresh_status_display();
     void refresh_focus_display();
     void refresh_group_display();
@@ -278,6 +279,7 @@ private:
     bool api_group_expanded_{false};
     bool chat_group_expanded_{false};
     bool word_game_group_expanded_{false};
+    bool falcon_delete_armed_{false};
     int last_falcon_state_{-1};
 };
 

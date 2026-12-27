@@ -10,11 +10,13 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cctype>
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <iterator>
 #include <mutex>
 #include <optional>
 #include <sstream>
@@ -50,6 +52,8 @@ constexpr std::string_view kFalconSystemPrompt =
 constexpr int kFalconMaxOutputTokens = 64;
 constexpr std::size_t kFalconMaxHistoryTurns = 5;
 constexpr std::size_t kFalconMaxHistoryChars = 1600;
+constexpr std::uint64_t kFalconMinAvailableMemoryMb = 64;
+constexpr std::string_view kFalconPortMarker = "--port";
 
 std::mutex g_download_mutex;
 bool g_download_active = false;
@@ -437,6 +441,37 @@ bool server_healthy() {
     return system_exit_code(command) == 0;
 }
 
+bool other_llama_server_running() {
+    std::error_code error;
+    for (const auto& entry : std::filesystem::directory_iterator("/proc", error)) {
+        if (error) {
+            break;
+        }
+        const auto name = entry.path().filename().string();
+        if (name.empty() ||
+            !std::all_of(name.begin(), name.end(), [](unsigned char ch) {
+                return std::isdigit(ch) != 0;
+            })) {
+            continue;
+        }
+        std::ifstream cmdline(entry.path() / "cmdline");
+        if (!cmdline) {
+            continue;
+        }
+        const std::string data((std::istreambuf_iterator<char>(cmdline)),
+                               std::istreambuf_iterator<char>());
+        if (data.find("llama-server") == std::string::npos) {
+            continue;
+        }
+        if (data.find(kFalconPortMarker) != std::string::npos &&
+            data.find(kFalconPort) != std::string::npos) {
+            continue;
+        }
+        return true;
+    }
+    return false;
+}
+
 void stop_server_locked() {
     if (g_server_pid <= 0) {
         return;
@@ -490,6 +525,17 @@ bool ensure_server_running(const Paths& paths, std::string& error) {
     const std::string cleanup_command =
         "pkill -f 'llama-server.*--port " + std::string(kFalconPort) + "' >/dev/null 2>&1";
     (void) std::system(cleanup_command.c_str());
+
+    if (other_llama_server_running()) {
+        error = "Another local model server is running. Close it first.";
+        return false;
+    }
+    const std::uint64_t available_mb = falcon_available_memory_mb();
+    if (available_mb > 0 && available_mb < kFalconMinAvailableMemoryMb) {
+        error = "Low memory (" + std::to_string(available_mb) +
+                " MB free). Close apps and retry.";
+        return false;
+    }
 
     std::filesystem::create_directories(paths.logs_dir(), fs_error);
     std::filesystem::create_directories(paths.temp_dir(), fs_error);
@@ -570,6 +616,46 @@ bool falcon_model_installed(const Paths& paths) {
     }
     const auto size = std::filesystem::file_size(path, error);
     return !error && size >= 50ULL * 1024ULL * 1024ULL;
+}
+
+std::uint64_t falcon_available_memory_mb() {
+#if defined(_WIN32)
+    return 0;
+#else
+    std::ifstream input("/proc/meminfo");
+    std::string key;
+    std::uint64_t value = 0;
+    std::string unit;
+    while (input >> key >> value >> unit) {
+        if (key == "MemAvailable:") {
+            return value / 1024ULL;
+        }
+    }
+    return 0;
+#endif
+}
+
+bool falcon_remove_model(const Paths& paths, std::string& error) {
+    error.clear();
+    {
+        std::lock_guard<std::mutex> lock(g_download_mutex);
+        if (g_download_active) {
+            error = "Falcon download in progress.";
+            return false;
+        }
+        g_download_error.clear();
+    }
+    falcon_stop_server();
+    std::error_code fs_error;
+    const auto model = falcon_model_path(paths);
+    std::filesystem::remove(model, fs_error);
+    if (fs_error) {
+        error = "Could not delete Falcon model: " + fs_error.message();
+        return false;
+    }
+    std::filesystem::remove(std::filesystem::path(model.string() + ".part"), fs_error);
+    std::filesystem::remove(paths.temp_dir() / "falcon-response.json", fs_error);
+    return true;
 }
 
 FalconDownloadStatus falcon_download_status(const Paths& paths) {
@@ -716,6 +802,7 @@ FalconCompletionResult send_falcon_chat_request(const std::vector<ChatTurn>& his
     std::filesystem::create_directories(paths.temp_dir(), fs_error);
     const auto request_path = paths.temp_dir() / "falcon-request.json";
     const auto error_path = paths.temp_dir() / "falcon-error.txt";
+    std::filesystem::remove(paths.temp_dir() / "falcon-response.json", fs_error);
     std::filesystem::remove(error_path, fs_error);
 
     const std::string body = build_falcon_request(history);

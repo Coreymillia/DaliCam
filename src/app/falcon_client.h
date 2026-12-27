@@ -48,8 +48,10 @@ struct FalconCompletionResult {
 
 std::filesystem::path falcon_model_path(const Paths& paths);
 bool falcon_model_installed(const Paths& paths);
+std::uint64_t falcon_available_memory_mb();
 FalconDownloadStatus falcon_download_status(const Paths& paths);
 bool falcon_start_download(const Paths& paths, std::string& error);
+bool falcon_remove_model(const Paths& paths, std::string& error);
 
 using FalconTextCallback = std::function<void(std::string_view)>;
 
