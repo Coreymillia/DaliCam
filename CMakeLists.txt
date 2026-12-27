@@ -27,6 +27,9 @@ set(APP_DRM_DEVICE "/dev/dri/card0" CACHE STRING "Linux DRM device path used whe
 set(APP_DRM_CONNECTOR_ID "-1" CACHE STRING "DRM connector id used when APP_USE_DRM=ON; -1 auto-selects")
 set(APP_USE_DRM OFF CACHE BOOL "Enable LVGL Linux DRM/KMS backend for embedded Linux builds")
 set(CM0_ALLOW_FETCH_DEPS ON CACHE BOOL "Allow downloading missing CM0 BSP/dependencies during cross builds")
+set(APP_BUNDLE_FALCON_RUNTIME ON CACHE BOOL "Bundle the aarch64 llama.cpp server runtime for offline Falcon chat")
+set(APP_LLAMA_CPP_VERSION "b13735" CACHE STRING "llama.cpp release used by the bundled offline Falcon runtime")
+set(APP_LLAMA_CPP_ARCHIVE_URL "https://github.com/ggml-org/llama.cpp/releases/download/${APP_LLAMA_CPP_VERSION}/llama-${APP_LLAMA_CPP_VERSION}-bin-ubuntu-arm64.tar.gz" CACHE STRING "Prebuilt aarch64 llama.cpp runtime archive URL")
 # Export compile commands
 # Used for IDE IntelliSense
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON CACHE BOOL "Export compile_commands.json" FORCE)
@@ -404,6 +407,87 @@ else()
 
 endif()
 
+# ====================================================
+# Bundled offline Falcon runtime
+# ====================================================
+set(APP_LLAMA_RUNTIME_STAGE_DIR "")
+if(APP_BUNDLE_FALCON_RUNTIME AND NOT USE_DESKTOP AND CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64")
+    set(_llama_cache_dir "${CMAKE_CURRENT_SOURCE_DIR}/.cache/llama.cpp-${APP_LLAMA_CPP_VERSION}")
+    set(_llama_archive_path "${_llama_cache_dir}/llama-${APP_LLAMA_CPP_VERSION}-bin-ubuntu-arm64.tar.gz")
+    set(_llama_source_dir "${_llama_cache_dir}/llama-${APP_LLAMA_CPP_VERSION}")
+    if(NOT EXISTS "${_llama_source_dir}/llama-server")
+        file(MAKE_DIRECTORY "${_llama_cache_dir}")
+        if(NOT EXISTS "${_llama_archive_path}")
+            message(STATUS "Downloading llama.cpp runtime ${APP_LLAMA_CPP_VERSION}...")
+            file(DOWNLOAD
+                "${APP_LLAMA_CPP_ARCHIVE_URL}"
+                "${_llama_archive_path}"
+                SHOW_PROGRESS
+                STATUS _llama_download_status
+                TIMEOUT 300
+            )
+            list(GET _llama_download_status 0 _llama_download_code)
+            list(GET _llama_download_status 1 _llama_download_message)
+            if(NOT _llama_download_code EQUAL 0)
+                message(FATAL_ERROR "Failed to download llama.cpp runtime: ${_llama_download_message}")
+            endif()
+        endif()
+        message(STATUS "Extracting llama.cpp runtime to ${_llama_source_dir}")
+        file(ARCHIVE_EXTRACT INPUT "${_llama_archive_path}" DESTINATION "${_llama_cache_dir}")
+    endif()
+    if(NOT EXISTS "${_llama_source_dir}/llama-server")
+        message(FATAL_ERROR "llama.cpp runtime archive did not contain llama-server")
+    endif()
+
+    set(APP_LLAMA_RUNTIME_STAGE_DIR "${CMAKE_CURRENT_BINARY_DIR}/llama-runtime")
+    file(REMOVE_RECURSE "${APP_LLAMA_RUNTIME_STAGE_DIR}")
+    file(MAKE_DIRECTORY "${APP_LLAMA_RUNTIME_STAGE_DIR}")
+    file(COPY_FILE "${_llama_source_dir}/llama-server" "${APP_LLAMA_RUNTIME_STAGE_DIR}/llama-server")
+    file(CHMOD "${APP_LLAMA_RUNTIME_STAGE_DIR}/llama-server"
+        PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE)
+
+    foreach(_llama_lib IN ITEMS
+            "libllama-server-impl.so")
+        if(EXISTS "${_llama_source_dir}/${_llama_lib}")
+            file(COPY_FILE "${_llama_source_dir}/${_llama_lib}" "${APP_LLAMA_RUNTIME_STAGE_DIR}/${_llama_lib}")
+            file(CHMOD "${APP_LLAMA_RUNTIME_STAGE_DIR}/${_llama_lib}"
+                PERMISSIONS OWNER_READ OWNER_WRITE GROUP_READ WORLD_READ)
+        endif()
+    endforeach()
+
+    function(_stage_llama_soname source_glob destination_name)
+        file(GLOB _llama_matches LIST_DIRECTORIES false "${_llama_source_dir}/${source_glob}")
+        if(NOT _llama_matches)
+            message(FATAL_ERROR "Bundled llama.cpp runtime is missing ${source_glob}")
+        endif()
+        list(SORT _llama_matches)
+        list(GET _llama_matches 0 _llama_first)
+        file(COPY_FILE "${_llama_first}" "${APP_LLAMA_RUNTIME_STAGE_DIR}/${destination_name}")
+        file(CHMOD "${APP_LLAMA_RUNTIME_STAGE_DIR}/${destination_name}"
+            PERMISSIONS OWNER_READ OWNER_WRITE GROUP_READ WORLD_READ)
+    endfunction()
+    _stage_llama_soname("libllama-common.so.1.*" "libllama-common.so.1")
+    _stage_llama_soname("libllama.so.1.*" "libllama.so.1")
+    _stage_llama_soname("libmtmd.so.1.*" "libmtmd.so.1")
+    _stage_llama_soname("libggml.so.1.*" "libggml.so.1")
+    _stage_llama_soname("libggml-base.so.1.*" "libggml-base.so.1")
+
+    file(GLOB _llama_cpu_backends LIST_DIRECTORIES false "${_llama_source_dir}/libggml-cpu-*.so")
+    if(NOT _llama_cpu_backends)
+        message(FATAL_ERROR "Bundled llama.cpp runtime is missing CPU backends")
+    endif()
+    foreach(_llama_backend IN LISTS _llama_cpu_backends)
+        get_filename_component(_llama_backend_name "${_llama_backend}" NAME)
+        file(COPY_FILE "${_llama_backend}" "${APP_LLAMA_RUNTIME_STAGE_DIR}/${_llama_backend_name}")
+        file(CHMOD "${APP_LLAMA_RUNTIME_STAGE_DIR}/${_llama_backend_name}"
+            PERMISSIONS OWNER_READ OWNER_WRITE GROUP_READ WORLD_READ)
+    endforeach()
+
+    if(EXISTS "${_llama_source_dir}/LICENSE")
+        file(COPY_FILE "${_llama_source_dir}/LICENSE" "${APP_LLAMA_RUNTIME_STAGE_DIR}/LICENSE")
+    endif()
+    message(STATUS "Bundled llama.cpp runtime staged at ${APP_LLAMA_RUNTIME_STAGE_DIR}")
+endif()
 
 
 # ====================================================
@@ -417,6 +501,7 @@ file(GLOB_RECURSE PLATFORM_SOURCES CONFIGURE_DEPENDS
 list(APPEND PLATFORM_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/src/app/adventure_image.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/app/chat_client.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/app/falcon_client.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/app/voice_client.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/app/image_filters.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/app/gemini_video_client.cpp"
@@ -438,6 +523,7 @@ target_include_directories(${PROJECT_NAME}_platform
 
 target_compile_definitions(${PROJECT_NAME}_platform
     PUBLIC
+        APP_LLAMA_SERVER_PATH="/usr/lib/${PROJECT_NAME}/llama/llama-server"
         APP_KEY_INPUT_DEVICE="${APP_KEY_INPUT_DEVICE}"
         APP_FRAMEBUFFER_DEVICE="${APP_FRAMEBUFFER_DEVICE}"
         APP_DRM_DEVICE="${APP_DRM_DEVICE}"
@@ -571,6 +657,7 @@ file(GLOB_RECURSE APP_SOURCES CONFIGURE_DEPENDS
 list(REMOVE_ITEM APP_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/src/app/adventure_image.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/app/chat_client.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/app/falcon_client.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/app/voice_client.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/app/gemini_client.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/app/gemini_video_client.cpp"

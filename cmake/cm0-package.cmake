@@ -57,6 +57,19 @@ install(FILES "${APP_GENERATED_DIR}/${PROJECT_NAME}.desktop"
     DESTINATION "${CMAKE_INSTALL_DATADIR}/APPLaunch/applications"
 )
 
+if(APP_LLAMA_RUNTIME_STAGE_DIR)
+    install(DIRECTORY "${APP_LLAMA_RUNTIME_STAGE_DIR}/"
+        DESTINATION "lib/${PROJECT_NAME}/llama"
+        USE_SOURCE_PERMISSIONS
+    )
+    if(EXISTS "${APP_LLAMA_RUNTIME_STAGE_DIR}/LICENSE")
+        install(FILES "${APP_LLAMA_RUNTIME_STAGE_DIR}/LICENSE"
+            DESTINATION "${CMAKE_INSTALL_DOCDIR}"
+            RENAME "llama.cpp-LICENSE"
+        )
+    endif()
+endif()
+
 if(APP_INSTALL_SYSTEMD_SERVICE)
     install(FILES "${APP_GENERATED_DIR}/${PROJECT_NAME}.service"
         DESTINATION "${CMAKE_INSTALL_LIBDIR}/systemd/system"
@@ -94,6 +107,9 @@ set(CPACK_DEBIAN_PACKAGE_PRIORITY "optional")
 set(APP_DEBIAN_DEPENDS "libc6, libstdc++6, libgcc-s1, libfreetype6, libpng16-16, libjpeg62-turbo, zlib1g, pulseaudio-utils")
 if(FMT_INCLUDE_DIR AND FMT_LIBRARY)
     string(APPEND APP_DEBIAN_DEPENDS ", libfmt10")
+endif()
+if(APP_LLAMA_RUNTIME_STAGE_DIR)
+    string(APPEND APP_DEBIAN_DEPENDS ", libssl3t64 | libssl3, libzstd1")
 endif()
 set(CPACK_DEBIAN_PACKAGE_DEPENDS "${APP_DEBIAN_DEPENDS}")
 set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS OFF)

@@ -28,6 +28,7 @@ public:
                  app::AssetManager& assets,
                  app::Settings& settings,
                  const app::Paths& paths);
+    ~ButterScreen() override;
 
     bool handle_key(uint32_t key, bool long_pressed) override;
 
@@ -56,6 +57,7 @@ private:
         WebUiQr,
         QrCodes,
         Games,
+        Falcon,
     };
 
     void build_content(lv_obj_t* content) override;
@@ -77,6 +79,7 @@ private:
     void refresh_camera_filter_display();
     void refresh_screensaver_mode_display();
     void refresh_screensaver_timeout_display();
+    void refresh_falcon_display();
     void refresh_status_display();
     void refresh_focus_display();
     void refresh_group_display();
@@ -176,6 +179,8 @@ private:
     static void webui_qr_row_clicked_cb(lv_event_t* event);
     static void qr_row_clicked_cb(lv_event_t* event);
     static void games_row_clicked_cb(lv_event_t* event);
+    static void falcon_row_clicked_cb(lv_event_t* event);
+    static void falcon_timer_cb(lv_timer_t* timer);
     static void qr_overlay_clicked_cb(lv_event_t* event);
 
     app::Settings& settings_;
@@ -245,6 +250,9 @@ private:
     lv_obj_t* qr_hint_label_{nullptr};
     lv_obj_t* games_row_{nullptr};
     lv_obj_t* games_hint_label_{nullptr};
+    lv_obj_t* falcon_row_{nullptr};
+    lv_obj_t* falcon_hint_label_{nullptr};
+    lv_timer_t* falcon_timer_{nullptr};
     lv_obj_t* qr_overlay_{nullptr};
     lv_obj_t* qr_webui_qr_{nullptr};
     lv_obj_t* qr_webui_hint_{nullptr};
@@ -270,6 +278,7 @@ private:
     bool api_group_expanded_{false};
     bool chat_group_expanded_{false};
     bool word_game_group_expanded_{false};
+    int last_falcon_state_{-1};
 };
 
 } // namespace screen

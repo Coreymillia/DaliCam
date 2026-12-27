@@ -50,6 +50,7 @@ private:
         Capture,
         Settings,
         Chat,
+        Falcon,
     };
 
     enum class ScreenMode {
@@ -126,6 +127,7 @@ private:
     static void ai_gallery_button_cb(lv_event_t* event);
     static void media_gallery_button_cb(lv_event_t* event);
     static void chat_button_cb(lv_event_t* event);
+    static void falcon_button_cb(lv_event_t* event);
     static void gallery_close_button_cb(lv_event_t* event);
     static void gallery_item_cb(lv_event_t* event);
     static void gallery_overlay_activity_cb(lv_event_t* event);
@@ -154,6 +156,7 @@ private:
     lv_obj_t* ai_gallery_button_{nullptr};
     lv_obj_t* media_gallery_button_{nullptr};
     lv_obj_t* chat_button_{nullptr};
+    lv_obj_t* falcon_button_{nullptr};
     lv_obj_t* gallery_card_{nullptr};
     lv_obj_t* gallery_header_{nullptr};
     lv_obj_t* gallery_footer_{nullptr};

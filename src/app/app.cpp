@@ -8,6 +8,7 @@
 
 #include "application_config.h"
 #include "asset_manager.h"
+#include "falcon_client.h"
 #include "help_popup.h"
 #include "logger.h"
 #include "linux_input.h"
@@ -717,6 +718,7 @@ int Application::run() {
     if (dark_mode_observer) {
         lv_observer_remove(dark_mode_observer);
     }
+    falcon_stop_server();
 
     return 0;
 }

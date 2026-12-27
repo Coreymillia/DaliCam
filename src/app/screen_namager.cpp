@@ -10,6 +10,7 @@
 #include "apple_screen.h"
 #include "butter_screen.h"
 #include "chat_screen.h"
+#include "falcon_screen.h"
 #include "linux_input.h"
 #include "tetris_screen.h"
 
@@ -117,6 +118,12 @@ void ScreenManager::show_word_game_screen() {
         [this]() { request_game_capture(); },
         allow_auto_capture));
     loaded_page_ = model::AppPage::WordGame;
+    has_loaded_page_ = true;
+}
+
+void ScreenManager::show_falcon_screen() {
+    load_screen(std::make_unique<screen::FalconScreen>(view_model_, assets_, paths_));
+    loaded_page_ = model::AppPage::Falcon;
     has_loaded_page_ = true;
 }
 
@@ -233,6 +240,12 @@ void ScreenManager::flush_requested_page() {
     }
     if (requested_page_ == model::AppPage::WordGame) {
         show_word_game_screen();
+        pending_capture_ = false;
+        pending_gallery_ = false;
+        return;
+    }
+    if (requested_page_ == model::AppPage::Falcon) {
+        show_falcon_screen();
         pending_capture_ = false;
         pending_gallery_ = false;
         return;

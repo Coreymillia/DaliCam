@@ -8,6 +8,7 @@
 
 #include "asset_manager.h"
 #include "bindings.h"
+#include "falcon_client.h"
 #include "gemini_client.h"
 #include "image_filters.h"
 #include "image_metadata.h"
@@ -44,6 +45,7 @@ namespace {
 
 constexpr std::size_t kMaxPromptLength = 512;
 constexpr int kToolbarButtonWidth = 59;
+constexpr int kToolbarButtonWidthCompact = 49;
 constexpr int kToolbarHeight = 22;
 constexpr int kToolbarGap = 3;
 constexpr int kToolbarWidth = kToolbarButtonWidth * 5 + kToolbarGap * 4;
@@ -231,19 +233,24 @@ void AppleScreen::build_content(lv_obj_t* content) {
     lv_obj_remove_style_all(panel);
     lv_obj_set_size(panel, LV_PCT(100), LV_PCT(100));
     lv_obj_clear_flag(panel, LV_OBJ_FLAG_SCROLLABLE);
+    const bool show_falcon = app::falcon_model_installed(paths_);
+    const int toolbar_button_width = show_falcon ? kToolbarButtonWidthCompact : kToolbarButtonWidth;
+    const int toolbar_width = show_falcon
+                                  ? kToolbarButtonWidthCompact * 6 + kToolbarGap * 5
+                                  : kToolbarWidth;
     toolbar_row_ = lv_obj_create(panel);
     lv_obj_remove_style_all(toolbar_row_);
     lv_obj_clear_flag(toolbar_row_, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_set_size(toolbar_row_, kToolbarWidth, kToolbarHeight);
+    lv_obj_set_size(toolbar_row_, toolbar_width, kToolbarHeight);
     lv_obj_align(toolbar_row_, LV_ALIGN_TOP_MID, 0, kOverlayMargin);
     lv_obj_set_flex_flow(toolbar_row_, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(toolbar_row_, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_set_style_pad_column(toolbar_row_, kToolbarGap, 0);
 
-    const auto make_toolbar_button = [this](const char* text, lv_event_cb_t callback) {
+    const auto make_toolbar_button = [this, toolbar_button_width](const char* text, lv_event_cb_t callback) {
         auto* button = lv_button_create(toolbar_row_);
         lv_obj_remove_style_all(button);
-        lv_obj_set_size(button, kToolbarButtonWidth, kToolbarHeight);
+        lv_obj_set_size(button, toolbar_button_width, kToolbarHeight);
         lv_obj_add_event_cb(button, callback, LV_EVENT_CLICKED, this);
         lv_obj_set_style_radius(button, 11, 0);
         lv_obj_set_style_bg_color(button, lv_color_black(), 0);
@@ -267,6 +274,9 @@ void AppleScreen::build_content(lv_obj_t* content) {
     settings_button_ = make_toolbar_button("Settings", settings_button_cb);
     capture_button_ = make_toolbar_button("Capture", capture_button_cb);
     chat_button_ = make_toolbar_button("Chat", chat_button_cb);
+    if (show_falcon) {
+        falcon_button_ = make_toolbar_button("Falcon", falcon_button_cb);
+    }
 
     preview_card_ = lv_obj_create(panel);
     lv_obj_remove_style_all(preview_card_);
@@ -1009,7 +1019,7 @@ bool AppleScreen::handle_key(uint32_t key, bool long_pressed) {
             return true;
         }
         if (key == LV_KEY_LEFT) {
-            focus_ = FocusTarget::Chat;
+            focus_ = falcon_button_ ? FocusTarget::Falcon : FocusTarget::Chat;
             refresh_focus_display();
             return true;
         }
@@ -1056,6 +1066,29 @@ bool AppleScreen::handle_key(uint32_t key, bool long_pressed) {
         }
         if (key == LV_KEY_LEFT) {
             focus_ = FocusTarget::Capture;
+            refresh_focus_display();
+            return true;
+        }
+        if (key == LV_KEY_RIGHT) {
+            focus_ = falcon_button_ ? FocusTarget::Falcon : FocusTarget::AiGallery;
+            refresh_focus_display();
+            return true;
+        }
+        return false;
+    }
+
+    if (focus_ == FocusTarget::Falcon) {
+        if (key == LV_KEY_ENTER || key == '\r' || key == '\n') {
+            view_model().show_falcon_page();
+            return true;
+        }
+        if (key == LV_KEY_ESC || key == LV_KEY_DOWN) {
+            focus_ = FocusTarget::Prompt;
+            refresh_focus_display();
+            return true;
+        }
+        if (key == LV_KEY_LEFT) {
+            focus_ = FocusTarget::Chat;
             refresh_focus_display();
             return true;
         }
@@ -1316,6 +1349,9 @@ void AppleScreen::refresh_focus_display() {
         if (chat_button_) {
             lv_obj_remove_state(chat_button_, LV_STATE_FOCUSED);
         }
+        if (falcon_button_) {
+            lv_obj_remove_state(falcon_button_, LV_STATE_FOCUSED);
+        }
         const auto palette = view::palette(view_model().is_dark_mode());
         if (prompt_card_) {
             lv_obj_set_style_border_width(prompt_card_, 1, 0);
@@ -1345,6 +1381,11 @@ void AppleScreen::refresh_focus_display() {
             lv_obj_set_style_border_width(chat_button_, 1, 0);
             lv_obj_set_style_border_color(chat_button_, palette.border, 0);
             lv_obj_set_style_border_opa(chat_button_, LV_OPA_40, 0);
+        }
+        if (falcon_button_) {
+            lv_obj_set_style_border_width(falcon_button_, 1, 0);
+            lv_obj_set_style_border_color(falcon_button_, palette.border, 0);
+            lv_obj_set_style_border_opa(falcon_button_, LV_OPA_40, 0);
         }
         return;
     }
@@ -1407,6 +1448,15 @@ void AppleScreen::refresh_focus_display() {
         }
     }
 
+    if (falcon_button_) {
+        if (focus_ == FocusTarget::Falcon) {
+            lv_obj_add_state(falcon_button_, LV_STATE_FOCUSED);
+        }
+        else {
+            lv_obj_remove_state(falcon_button_, LV_STATE_FOCUSED);
+        }
+    }
+
     const auto palette = view::palette(view_model().is_dark_mode());
     if (prompt_card_) {
         lv_obj_set_style_border_width(prompt_card_, focus_ == FocusTarget::Prompt ? 2 : 1, 0);
@@ -1436,6 +1486,11 @@ void AppleScreen::refresh_focus_display() {
         lv_obj_set_style_border_width(chat_button_, focus_ == FocusTarget::Chat ? 2 : 1, 0);
         lv_obj_set_style_border_color(chat_button_, focus_ == FocusTarget::Chat ? palette.primary : palette.border, 0);
         lv_obj_set_style_border_opa(chat_button_, focus_ == FocusTarget::Chat ? LV_OPA_COVER : LV_OPA_40, 0);
+    }
+    if (falcon_button_) {
+        lv_obj_set_style_border_width(falcon_button_, focus_ == FocusTarget::Falcon ? 2 : 1, 0);
+        lv_obj_set_style_border_color(falcon_button_, focus_ == FocusTarget::Falcon ? palette.primary : palette.border, 0);
+        lv_obj_set_style_border_opa(falcon_button_, focus_ == FocusTarget::Falcon ? LV_OPA_COVER : LV_OPA_40, 0);
     }
 }
 
@@ -2105,6 +2160,14 @@ void AppleScreen::chat_button_cb(lv_event_t* event) {
         return;
     }
     screen->view_model().show_chat_page();
+}
+
+void AppleScreen::falcon_button_cb(lv_event_t* event) {
+    auto* screen = static_cast<AppleScreen*>(lv_event_get_user_data(event));
+    if (!screen) {
+        return;
+    }
+    screen->view_model().show_falcon_page();
 }
 
 void AppleScreen::gallery_close_button_cb(lv_event_t* event) {

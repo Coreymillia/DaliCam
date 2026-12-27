@@ -69,6 +69,18 @@ constexpr std::array<HelpRow, 9> kWordGameRows = {{
     {"Fn+1/2 · 3/4", "Saver/READ · Font -/+"},
 }};
 
+constexpr std::array<HelpRow, 9> kFalconRows = {{
+    {"Enter", "Send message"},
+    {"Esc", "Back to images"},
+    {"F / X · Up/Down", "Scroll chat"},
+    {"Fn+PgUp/PgDn", "Page chat"},
+    {"Fn+copy/paste", "Copy reply / paste"},
+    {"Fn+H", "Toggle help"},
+    {"Fn+J", "Screenshot"},
+    {"Fn+1/2 · 3/4", "Saver/READ · Font -/+"},
+    {"Clear button", "Clear local chat"},
+}};
+
 } // namespace
 
 HelpPopup::HelpPopup(lv_obj_t* parent,
@@ -207,6 +219,11 @@ void HelpPopup::update_rows(model::AppPage page) {
         badge = "WORD GAME";
         table = kWordGameRows.data();
         count = kWordGameRows.size();
+    }
+    else if (page == model::AppPage::Falcon) {
+        badge = "FALCON";
+        table = kFalconRows.data();
+        count = kFalconRows.size();
     }
     lv_label_set_text(page_badge_, badge);
     for (std::size_t i = 0; i < rows_.size(); ++i) {

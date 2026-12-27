@@ -9,6 +9,7 @@
 #include "chat_store.h"
 #include "asset_manager.h"
 #include "bindings.h"
+#include "falcon_client.h"
 #include "image_filters.h"
 #include "linux_input.h"
 #include "paths.h"
@@ -239,6 +240,14 @@ ButterScreen::ButterScreen(viewmodel::BaseViewModel& view_model,
     settings_.voice_mode_enabled = selected_voice_mode_index_ != 0;
     settings_.voice_name = std::string(selected_voice_name());
     init();
+    falcon_timer_ = lv_timer_create(falcon_timer_cb, 300, this);
+}
+
+ButterScreen::~ButterScreen() {
+    if (falcon_timer_) {
+        lv_timer_delete(falcon_timer_);
+        falcon_timer_ = nullptr;
+    }
 }
 
 void ButterScreen::build_content(lv_obj_t* content) {
@@ -512,6 +521,18 @@ void ButterScreen::build_content(lv_obj_t* content) {
     lv_obj_set_style_text_font(games_hint_label_, games_hint_font ? games_hint_font : &lv_font_montserrat_10, 0);
     reactive::bind_theme(games_hint_label_, view_model().dark_mode_subject(), reactive::ThemeRole::Text);
 
+    falcon_row_ = make_row("Falcon");
+    lv_obj_add_flag(falcon_row_, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(falcon_row_, falcon_row_clicked_cb, LV_EVENT_CLICKED, this);
+    falcon_hint_label_ = lv_label_create(falcon_row_);
+    lv_label_set_text(falcon_hint_label_, "Download 56 MB");
+    lv_obj_set_width(falcon_hint_label_, 210);
+    lv_label_set_long_mode(falcon_hint_label_, LV_LABEL_LONG_CLIP);
+    lv_obj_set_style_text_align(falcon_hint_label_, LV_TEXT_ALIGN_RIGHT, 0);
+    auto* falcon_hint_font = assets().load_standard_font(9, app::StandardFontWeight::Regular);
+    lv_obj_set_style_text_font(falcon_hint_label_, falcon_hint_font ? falcon_hint_font : &lv_font_montserrat_10, 0);
+    reactive::bind_theme(falcon_hint_label_, view_model().dark_mode_subject(), reactive::ThemeRole::Text);
+
     refresh_provider_display();
     refresh_active_api_key_display();
     refresh_active_model_display();
@@ -529,6 +550,7 @@ void ButterScreen::build_content(lv_obj_t* content) {
     refresh_camera_filter_display();
     refresh_screensaver_mode_display();
     refresh_screensaver_timeout_display();
+    refresh_falcon_display();
     apply_group_visibility();
     refresh_focus_display();
     refresh_status_display();
@@ -720,6 +742,8 @@ bool ButterScreen::handle_key(uint32_t key, bool long_pressed) {
                 return true;
             case FocusField::Games:
                 return true;
+            case FocusField::Falcon:
+                return true;
         }
     }
 
@@ -801,6 +825,8 @@ bool ButterScreen::handle_key(uint32_t key, bool long_pressed) {
                 return true;
             case FocusField::Games:
                 return true;
+            case FocusField::Falcon:
+                return true;
         }
     }
 
@@ -829,6 +855,28 @@ bool ButterScreen::handle_key(uint32_t key, bool long_pressed) {
         }
         if (focus_ == FocusField::Games) {
             view_model().show_game_page();
+            return true;
+        }
+        if (focus_ == FocusField::Falcon) {
+            const auto status = app::falcon_download_status(paths_);
+            if (status.state == app::FalconDownloadStatus::State::Installed) {
+                action_status_ = "Falcon ready - open from Home";
+                refresh_status_display();
+                return true;
+            }
+            if (status.state == app::FalconDownloadStatus::State::Downloading) {
+                return true;
+            }
+            std::string error;
+            if (app::falcon_start_download(paths_, error)) {
+                action_status_ = "Downloading Falcon...";
+                last_falcon_state_ = static_cast<int>(app::FalconDownloadStatus::State::Downloading);
+            }
+            else {
+                action_status_ = error.empty() ? "Falcon download failed" : error;
+            }
+            refresh_falcon_display();
+            refresh_status_display();
             return true;
         }
         return save_settings();
@@ -1061,6 +1109,33 @@ void ButterScreen::refresh_screensaver_timeout_display() {
                              static_cast<uint16_t>(selected_screensaver_timeout_index_));
 }
 
+void ButterScreen::refresh_falcon_display() {
+    if (!falcon_hint_label_) {
+        return;
+    }
+    const auto status = app::falcon_download_status(paths_);
+    std::string hint;
+    switch (status.state) {
+        case app::FalconDownloadStatus::State::Installed:
+            hint = "Installed";
+            break;
+        case app::FalconDownloadStatus::State::Downloading: {
+            const int percent = status.bytes_total > 0
+                                    ? static_cast<int>((status.bytes_done * 100ULL) / status.bytes_total)
+                                    : 0;
+            hint = "Downloading " + std::to_string(percent) + "%";
+            break;
+        }
+        case app::FalconDownloadStatus::State::Failed:
+            hint = "Failed - Enter retry";
+            break;
+        default:
+            hint = "Download 56 MB";
+            break;
+    }
+    lv_label_set_text(falcon_hint_label_, hint.c_str());
+}
+
 void ButterScreen::refresh_status_display() {
     const std::string status = action_status_.empty() ? (dirty_ ? "Unsaved changes" : "Ready")
                                                       : action_status_;
@@ -1203,6 +1278,7 @@ void ButterScreen::refresh_focus_display() {
     set_row_style(webui_qr_row_, focus_ == FocusField::WebUiQr);
     set_row_style(qr_row_, focus_ == FocusField::QrCodes);
     set_row_style(games_row_, focus_ == FocusField::Games);
+    set_row_style(falcon_row_, focus_ == FocusField::Falcon);
 
     lv_obj_t* focus_row = nullptr;
     lv_obj_t* focus_widget = nullptr;
@@ -1292,6 +1368,9 @@ void ButterScreen::refresh_focus_display() {
         case FocusField::Games:
             focus_row = games_row_;
             break;
+        case FocusField::Falcon:
+            focus_row = falcon_row_;
+            break;
     }
 
     const std::array<lv_obj_t*, 16> widgets = {
@@ -1332,7 +1411,7 @@ void ButterScreen::set_focus(FocusField field) {
 }
 
 void ButterScreen::focus_previous() {
-    static constexpr std::array<FocusField, 23> kOrder = {
+    static constexpr std::array<FocusField, 24> kOrder = {
         FocusField::ApiGroup,
         FocusField::Provider,
         FocusField::ApiKey,
@@ -1356,6 +1435,7 @@ void ButterScreen::focus_previous() {
         FocusField::WebUiQr,
         FocusField::QrCodes,
         FocusField::Games,
+        FocusField::Falcon,
     };
     const auto current = std::find(kOrder.begin(), kOrder.end(), focus_);
     const auto start_index = current == kOrder.end()
@@ -1371,7 +1451,7 @@ void ButterScreen::focus_previous() {
 }
 
 void ButterScreen::focus_next() {
-    static constexpr std::array<FocusField, 23> kOrder = {
+    static constexpr std::array<FocusField, 24> kOrder = {
         FocusField::ApiGroup,
         FocusField::Provider,
         FocusField::ApiKey,
@@ -1395,6 +1475,7 @@ void ButterScreen::focus_next() {
         FocusField::WebUiQr,
         FocusField::QrCodes,
         FocusField::Games,
+        FocusField::Falcon,
     };
     const auto current = std::find(kOrder.begin(), kOrder.end(), focus_);
     const auto start_index = current == kOrder.end()
@@ -2453,6 +2534,58 @@ void ButterScreen::games_row_clicked_cb(lv_event_t* event) {
     }
     screen->set_focus(FocusField::Games);
     screen->view_model().show_game_page();
+}
+
+void ButterScreen::falcon_row_clicked_cb(lv_event_t* event) {
+    auto* screen = static_cast<ButterScreen*>(lv_event_get_user_data(event));
+    if (!screen) {
+        return;
+    }
+    screen->set_focus(FocusField::Falcon);
+    const auto status = app::falcon_download_status(screen->paths_);
+    if (status.state == app::FalconDownloadStatus::State::Installed) {
+        screen->action_status_ = "Falcon ready - open from Home";
+        screen->refresh_status_display();
+        return;
+    }
+    if (status.state == app::FalconDownloadStatus::State::Downloading) {
+        return;
+    }
+    std::string error;
+    if (app::falcon_start_download(screen->paths_, error)) {
+        screen->action_status_ = "Downloading Falcon...";
+        screen->last_falcon_state_ =
+            static_cast<int>(app::FalconDownloadStatus::State::Downloading);
+    }
+    else {
+        screen->action_status_ = error.empty() ? "Falcon download failed" : error;
+    }
+    screen->refresh_falcon_display();
+    screen->refresh_status_display();
+}
+
+void ButterScreen::falcon_timer_cb(lv_timer_t* timer) {
+    auto* screen = static_cast<ButterScreen*>(lv_timer_get_user_data(timer));
+    if (!screen) {
+        return;
+    }
+    const auto status = app::falcon_download_status(screen->paths_);
+    const int state = static_cast<int>(status.state);
+    screen->refresh_falcon_display();
+    if (state == screen->last_falcon_state_) {
+        return;
+    }
+    const bool was_downloading = screen->last_falcon_state_ ==
+                                 static_cast<int>(app::FalconDownloadStatus::State::Downloading);
+    screen->last_falcon_state_ = state;
+    if (was_downloading && status.state == app::FalconDownloadStatus::State::Installed) {
+        screen->action_status_ = "Falcon installed - open from Home";
+        screen->refresh_status_display();
+    }
+    else if (was_downloading && status.state == app::FalconDownloadStatus::State::Failed) {
+        screen->action_status_ = status.error.empty() ? "Falcon download failed" : status.error;
+        screen->refresh_status_display();
+    }
 }
 
 void ButterScreen::qr_overlay_clicked_cb(lv_event_t* event) {

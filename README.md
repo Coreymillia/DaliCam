@@ -1,6 +1,6 @@
 # DaliCam
 
-DaliCam is a CardputerZero image, video, and chat workflow app for capturing photos, uploading test images, browsing galleries, generating new images with Gemini, OpenAI, and Meta models, and using a **Chatbot** on the device or in the WebUI. Text chat works with Gemini, OpenAI, Meta, or DeepSeek chat models; the device also supports optional voice input and spoken replies using Gemini transcription and Gemini TTS. **Voice mode requires a Gemini API key**, even when the text Chat provider uses OpenAI, Meta, or DeepSeek. DaliCam also includes a browser-based **Online Listings** workspace that turns an item photo into a copy-ready store listing, a **Video Editor / Video Gallery** powered by Meta Muse Video 2 or Gemini Omni 1.2 Flash using the provider selected in DaliCam settings, detached **Word Games & Stories** presets (Game Bot on the device and WebUI Games page), and a playable **Tetris vs CPU** game on the device.
+DaliCam is a CardputerZero image, video, and chat workflow app for capturing photos, uploading test images, browsing galleries, generating new images with Gemini, OpenAI, and Meta models, and using a **Chatbot** on the device or in the WebUI. Text chat works with Gemini, OpenAI, Meta, or DeepSeek chat models; the device also supports optional voice input and spoken replies using Gemini transcription and Gemini TTS. **Voice mode requires a Gemini API key**, even when the text Chat provider uses OpenAI, Meta, or DeepSeek. DaliCam also includes a browser-based **Online Listings** workspace that turns an item photo into a copy-ready store listing, a **Video Editor / Video Gallery** powered by Meta Muse Video 2 or Gemini Omni 1.2 Flash using the provider selected in DaliCam settings, detached **Word Games & Stories** presets (Game Bot on the device and WebUI Games page), a playable **Tetris vs CPU** game on the device, and an optional **Falcon offline chat** that downloads the 56 MB Falcon-H1-Tiny-90M model on demand and runs a bundled llama.cpp server locally with no API key.
 
 It is designed to run **stand-alone on the device first**, with a WebUI companion on port `8080` for settings, gallery browsing, uploads, remote capture, and Online Listings.
 
@@ -27,7 +27,7 @@ DaliCam currently provides:
 - **READ mode** toggle (**Fn+2** or the Chat toolbar **READ** icon) that disables the screensaver and spoken replies while keeping voice input available, and pins the conversation view at the beginning of the newest assistant reply instead of auto-scrolling to the bottom
 - universal **Chat font** size setting (Small / Medium / Large) for all Chatbot and Game Bot text output, adjustable with **Fn+3** (smaller) and **Fn+4** (larger) without changing the message input size
 - **Word Games & Stories** presets in a detached **Game Bot** mode on the device and WebUI Games page, including **Illustrated Adventure**, **Photo Adventure**, and **Portrait Story** (one AI-generated illustration per gameplay turn; Photo Adventure anchors the adventure to a starting scene photo, and Portrait Story casts a person from a starting portrait as the main character), with a collapsed **Word Games** settings group and **Fn+I** shortcut for the last selected game
-- 5-button device toolbar (**AI**, **Photos**, **Settings**, **Capture**, **Chat**) for switching between image and chat workflows
+- device toolbar (**AI**, **Photos**, **Settings**, **Capture**, **Chat**, plus a **Falcon** button that appears after the offline model is installed) for switching between image and chat workflows
 - QR code overlay in device settings for WebUI access, the eBay store, YouTube channel, and GitHub repository
 - idle screensaver with selectable timeout (10 seconds through 3 minutes), AI Gallery slideshow, live Camera preview, Mixed (Camera + AI) mode, and procedural Scope, Rain, Matrix Green, Matrix Amber, Jitter Bot, Story Bot, Orbit, Pulse, CRT, Tetriminos, Plasma, and Fractal animations; **Scope**, **Matrix Green**, **Jitter Bot**, and **Story Bot** are audio-reactive using the device output monitor
 - playable **Tetris vs CPU** device game with an AI opponent, ghost piece, Hold, wall kicks, T-spin detection, selectable starting level/speed, and remappable controls in the WebUI **Games** page
@@ -82,7 +82,7 @@ The main screen is the primary workflow screen.
 
 It includes:
 
-- a compact top toolbar over the preview with **AI**, **Photos**, **Settings**, **Capture**, and **Chat** buttons
+- a compact top toolbar over the preview with **AI**, **Photos**, **Settings**, **Capture**, and **Chat** buttons, plus a **Falcon** button when the offline model is installed
 - an aspect-preserving, letterboxed preview that fills the main content area
 - a slim prompt strip along the bottom for optional generation instructions
 - a compact header showing the app name, current model, Image Style, and status
@@ -191,6 +191,7 @@ The settings screen uses a compact scrollable row layout with collapsible sectio
 - **WebUI QR** — shows the WebUI URL and password status; opens the QR overlay with the WebUI QR code
 - **QR Codes** — opens a full-screen overlay with QR codes for the WebUI, eBay store, YouTube channel, and GitHub repository, plus the WebUI password hint
 - **Games** — opens **Tetris vs CPU** (also available with the **Fn+U** global hotkey)
+- **Falcon** — optional offline chat; press Enter/click to download the 56 MB Falcon-H1-Tiny-90M model from HuggingFace on demand. When installed, a **Falcon** toolbar button appears on the Home screen for basic offline chat with no API key. The model is stored in `~/.local/share/DaliCam/models/`.
 
 Up/Down moves between rows (skipping collapsed sections), Enter/Right opens a section or opens QR codes, Left collapses a section, Left/Right changes values, typing edits the active API or DeepSeek key, Backspace deletes characters, Enter saves on normal rows, and Esc returns. Global device hotkeys: **Fn+1** starts the screensaver immediately, **Fn+2** toggles READ mode, **Fn+3 / Fn+4** decrease / increase the universal Chatbot/Game Bot text size, **Fn+B** opens Chatbot, **Fn+E** opens Settings, **Fn+A** opens the AI Gallery, **Fn+W** opens the Photo/Capture Gallery, **Fn+O** opens camera capture, **Fn+Q** opens the WebUI QR popup, **Fn+H** toggles context-sensitive shortcut help, **Fn+P** toggles microphone recording, **Fn+J** takes a screenshot, **Fn+S/Fn+D** adjust volume, **Fn+U** opens the Games screen, **Fn+I** opens the selected Word Game, and **Fn+K** remains the Home key. Select **QR Codes** and press Enter/Right (or click it) to open the QR overlay; press Esc/Back or click the backdrop to close it. **Fn+P** starts and stops microphone recording directly from any natural-language text window (the image prompt box or Chat/Game Bot text input); when recording in Chat, stopping automatically transcribes, sends the message, and speaks the reply. For the on-device Chat/Game Bot toolbar, mode toggle, saved-session list, image viewer, and keyboard controls, see **Device Chat / Game Bot screen controls** below.
 
@@ -684,7 +685,8 @@ Typical paths:
 - `~/.local/share/DaliCam/adventures/.meta/` — adventure illustration metadata sidecars (prompt, provider, model, game preset, session reference)
 - `~/.local/share/DaliCam/videos/` — downloaded video clips and `jobs.ini` job state
 - `~/.local/share/DaliCam/temp/` — temporary render/voice/API files and derived thumbnail cache (`temp/thumbnails/`); cleanable from WebUI Storage settings
-- `~/.local/share/DaliCam/logs/` — runtime logs
+- `~/.local/share/DaliCam/logs/` — runtime logs (including `falcon-server.log`)
+- `~/.local/share/DaliCam/models/` — optional downloaded offline Falcon GGUF model
 - `~/.local/share/DaliCam/listings/uploads/` — Online Listings item images
 - `~/.local/share/DaliCam/listings/personalities.ini` — saved listing styles (file name kept for compatibility)
 - `~/.local/share/DaliCam/listings/state.ini` — active listing image, custom instructions, and last draft
@@ -708,7 +710,7 @@ Typical build:
 cmake --workflow --preset cp0-cross-package
 ```
 
-If your local CMake is older than the preset minimum, you will need a newer CMake release to run the package workflow.
+If your local CMake is older than the preset minimum, you will need a newer CMake release to run the package workflow. The aarch64 package bundles the prebuilt llama.cpp server runtime (`APP_LLAMA_CPP_VERSION`, default `b13735`) under `/usr/lib/dalicam/llama/`; configure downloads and caches the runtime archive under `.cache/llama.cpp-<version>/` when `APP_BUNDLE_FALCON_RUNTIME=ON`.
 
 Typical deploy:
 
