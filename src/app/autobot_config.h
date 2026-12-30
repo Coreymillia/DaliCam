@@ -134,6 +134,17 @@ inline constexpr std::array<std::string_view, 3> kAutoBotPixelJoySpeedLabels = {
     "Fast",
 }};
 
+inline constexpr std::array<std::string_view, 3> kAutoBotPixelJoySourceIds = {{
+    "replies",
+    "history",
+    "both",
+}};
+inline constexpr std::array<std::string_view, 3> kAutoBotPixelJoySourceLabels = {{
+    "Chat replies",
+    "History",
+    "Both",
+}};
+
 inline std::string autoBotTrim(std::string value) {
     const auto not_space = [](unsigned char ch) { return !std::isspace(ch); };
     value.erase(value.begin(), std::find_if(value.begin(), value.end(), not_space));
@@ -252,6 +263,51 @@ inline int autoBotPixelJoySpeedValue(std::string_view value) {
         return 50;
     }
     return 25;
+}
+
+inline std::string autoBotPixelJoySourceId(std::string_view value) {
+    const auto normalized = autoBotTrim(std::string(value));
+    for (const auto& id : kAutoBotPixelJoySourceIds) {
+        if (id == normalized) {
+            return std::string(id);
+        }
+    }
+    return "both";
+}
+
+inline std::size_t autoBotPixelJoySourceIndex(std::string_view value) {
+    const auto id = autoBotPixelJoySourceId(value);
+    for (std::size_t index = 0; index < kAutoBotPixelJoySourceIds.size(); ++index) {
+        if (kAutoBotPixelJoySourceIds[index] == id) {
+            return index;
+        }
+    }
+    return 2;
+}
+
+inline bool autoBotPixelJoySendsReplies(std::string_view source) {
+    const auto id = autoBotPixelJoySourceId(source);
+    return id == "replies" || id == "both";
+}
+
+inline bool autoBotPixelJoySendsHistory(std::string_view source) {
+    const auto id = autoBotPixelJoySourceId(source);
+    return id == "history" || id == "both";
+}
+
+inline std::string autoBotPixelJoyModelId(std::string_view value) {
+    auto normalized = autoBotTrim(std::string(value));
+    while (!normalized.empty() && normalized.back() == ' ') {
+        normalized.pop_back();
+    }
+    const auto underscore = normalized.find('_');
+    if (underscore != std::string::npos && underscore > 0) {
+        normalized.resize(underscore);
+    }
+    for (char& ch : normalized) {
+        ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
+    }
+    return normalized;
 }
 
 inline bool parseAutoBotCoordinate(std::string_view value,

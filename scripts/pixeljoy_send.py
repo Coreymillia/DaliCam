@@ -183,11 +183,35 @@ async def scan_panels(timeout: float) -> int:
     return 0
 
 
+def model_by_pid(model_pid: str | None) -> P.Model | None:
+    if not model_pid:
+        return None
+    base = model_pid.strip().split("_", 1)[0].upper()
+    if not base:
+        return None
+    for model in P.load_models():
+        if model.pid.upper() == base:
+            return model
+    return None
+
+
 async def send_text(text: str, address: str | None, name: str | None,
                     color: str, speed: int, timeout: float,
-                    font_height: int = 16, flip: bool = False) -> None:
-    dev, model, adv_name = await find_panel(timeout, address, name)
-    log.info("panel %s (%s) model=%s", adv_name, dev.address, model.name)
+                    font_height: int = 16, flip: bool = False,
+                    model_pid: str | None = None) -> None:
+    dev: object
+    model: P.Model | None = None
+    direct_model = model_by_pid(model_pid) if address else None
+    if direct_model is not None:
+        model = direct_model
+        dev = address
+        adv_name = f"{model.pid} (direct)"
+        log.info("panel %s (%s) model=%s (direct connect, no scan)",
+                 adv_name, address, model.name)
+    else:
+        dev, model, adv_name = await find_panel(timeout, address, name)
+        dev_address = getattr(dev, "address", str(dev))
+        log.info("panel %s (%s) model=%s", adv_name, dev_address, model.name)
     last_error: Exception | None = None
     for attempt in range(2):
         try:
@@ -234,6 +258,8 @@ def main() -> int:
     parser.add_argument("--text-file", default="")
     parser.add_argument("--address", default="")
     parser.add_argument("--name", default="")
+    parser.add_argument("--model", default="",
+                        help="PixelJoy model PID (e.g. P0AD) for direct connect without scanning")
     parser.add_argument("--color", default="red",
                         help="Color id (red/green/blue/cyan/yellow/orange/purple/white), hex RRGGBB, or mixed")
     parser.add_argument("--font-height", type=int, default=16,
@@ -278,7 +304,8 @@ def main() -> int:
                               args.speed,
                               args.timeout,
                               args.font_height,
-                              args.flip))
+                              args.flip,
+                              args.model))
     except Exception as exc:  # noqa: BLE001
         print(f"error: {type(exc).__name__}: {exc}", file=sys.stderr)
         return 1

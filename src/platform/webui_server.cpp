@@ -3755,6 +3755,7 @@ bool ImageViewerServer::handle_client(int client_fd) {
 
     if (request.method == "POST" && (path == "/" || path == "/settings")) {
         auto settings = load_settings_snapshot();
+        const auto old_pixeljoy_settings = settings;
         const auto fields = parse_urlencoded_form(request.body);
         const auto action_it = fields.find("settings_action");
         const std::string action = action_it != fields.end() ? lowercase(action_it->second) : std::string("save");
@@ -3879,6 +3880,9 @@ bool ImageViewerServer::handle_client(int client_fd) {
         if (const auto it = fields.find("pixeljoy_address"); it != fields.end()) {
             settings.pixeljoy_address = trim(it->second);
         }
+        if (const auto it = fields.find("pixeljoy_model"); it != fields.end()) {
+            settings.pixeljoy_model = app::autoBotPixelJoyModelId(it->second);
+        }
         if (const auto it = fields.find("pixeljoy_color"); it != fields.end()) {
             settings.pixeljoy_color = app::autoBotPixelJoyColorId(it->second);
         }
@@ -3892,6 +3896,9 @@ bool ImageViewerServer::handle_client(int client_fd) {
             const auto normalized = lowercase(trim(it->second));
             settings.pixeljoy_flip = normalized == "yes" || normalized == "on" ||
                                      normalized == "1" || normalized == "true";
+        }
+        if (const auto it = fields.find("pixeljoy_source"); it != fields.end()) {
+            settings.pixeljoy_source = app::autoBotPixelJoySourceId(it->second);
         }
         if (const auto it = fields.find("autobot_chat_provider"); it != fields.end() && !it->second.empty()) {
             const auto normalized = lowercase(trim(it->second));
@@ -3995,6 +4002,27 @@ bool ImageViewerServer::handle_client(int client_fd) {
         if (!settings.save(settings_path_, save_error)) {
             const auto body = build_settings_page(settings, latest_image_any(), message_box("Save failed", save_error, false));
             return send_text(client_fd, 500, "Internal Server Error", "text/html; charset=utf-8", body);
+        }
+        if (settings.pixeljoy_enabled) {
+            const bool enabled_changed =
+                old_pixeljoy_settings.pixeljoy_enabled != settings.pixeljoy_enabled;
+            const bool source_changed =
+                app::autoBotPixelJoySourceId(old_pixeljoy_settings.pixeljoy_source) !=
+                app::autoBotPixelJoySourceId(settings.pixeljoy_source);
+            const bool style_changed =
+                old_pixeljoy_settings.pixeljoy_color != settings.pixeljoy_color ||
+                old_pixeljoy_settings.pixeljoy_font_size != settings.pixeljoy_font_size ||
+                old_pixeljoy_settings.pixeljoy_speed != settings.pixeljoy_speed ||
+                old_pixeljoy_settings.pixeljoy_flip != settings.pixeljoy_flip ||
+                old_pixeljoy_settings.pixeljoy_model != settings.pixeljoy_model ||
+                old_pixeljoy_settings.pixeljoy_address != settings.pixeljoy_address;
+            const auto pixeljoy_paths = app::Paths(settings_path_.parent_path());
+            if (enabled_changed || source_changed) {
+                app::send_pixeljoy_current_preview_async(settings, pixeljoy_paths);
+            }
+            else if (style_changed) {
+                app::resend_pixeljoy_text_async(settings, pixeljoy_paths);
+            }
         }
 
         std::string cleanup_warning;
@@ -6065,6 +6093,9 @@ std::string ImageViewerServer::build_settings_page(
          << "<div><label for=\"pixeljoy_address\">PixelJoy BLE address (optional)</label>"
          << "<input id=\"pixeljoy_address\" name=\"pixeljoy_address\" type=\"text\" value=\""
          << escape_html(settings.pixeljoy_address) << "\" placeholder=\"e.g. 07:53:A2:27:70:E9\" autocomplete=\"off\"></div></div>"
+         << "<div class=\"row\"><div><label for=\"pixeljoy_model\">PixelJoy model PID (optional, skips scanning)</label>"
+         << "<input id=\"pixeljoy_model\" name=\"pixeljoy_model\" type=\"text\" value=\""
+         << escape_html(settings.pixeljoy_model) << "\" placeholder=\"e.g. P0AD\" autocomplete=\"off\"></div></div>"
          << "<div class=\"row\"><div><label for=\"pixeljoy_color\">PixelJoy text color</label>"
          << "<select id=\"pixeljoy_color\" name=\"pixeljoy_color\">";
     {
@@ -6103,7 +6134,18 @@ std::string ImageViewerServer::build_settings_page(
          << "<option value=\"no\"" << select_option("no", bool_option(settings.pixeljoy_flip)) << ">Off</option>"
          << "<option value=\"yes\"" << select_option("yes", bool_option(settings.pixeljoy_flip)) << ">On</option>"
          << "</select></div></div>"
-         << "<div class=\"small\">When On, AutoBot chat replies are sent to the PixelJoy BLE LED panel in a left-scrolling marquee. Leave the address blank to scan for the first PixelJoy panel. Font size and scroll speed affect only the LED rendering; Mixed / Rainbow cycles colors across words; Flip rotates the text 180° for an upside-down mounted panel. Uses the bundled pixeljoy bridge (python3 + bleak + Pillow).</div></div>"
+         << "<div class=\"row\"><div><label for=\"pixeljoy_source\">PixelJoy content source</label>"
+         << "<select id=\"pixeljoy_source\" name=\"pixeljoy_source\">";
+    {
+        const auto selected_source = app::autoBotPixelJoySourceId(settings.pixeljoy_source);
+        for (std::size_t index = 0; index < app::kAutoBotPixelJoySourceIds.size(); ++index) {
+            html << "<option value=\"" << escape_html(std::string(app::kAutoBotPixelJoySourceIds[index])) << "\""
+                 << select_option(app::kAutoBotPixelJoySourceIds[index], selected_source) << ">"
+                 << escape_html(std::string(app::kAutoBotPixelJoySourceLabels[index])) << "</option>";
+        }
+    }
+    html << "</select></div></div>"
+         << "<div class=\"small\">When On, AutoBot replies/thoughts are sent to the PixelJoy BLE LED panel in a left-scrolling marquee. Content source: Chat replies (new AutoBot chat replies), History (saved AutoBot thoughts playlist when AutoBot opens or a new thought arrives), or Both (default). Setting the model PID (e.g. P0AD) lets the helper connect directly without scanning; leave address blank to scan for the first PixelJoy panel. Font size and scroll speed affect only the LED rendering; Mixed / Rainbow cycles colors across words; Flip rotates the text 180° for an upside-down mounted panel. Uses the bundled pixeljoy bridge (python3 + bleak + Pillow).</div></div>"
          << "<div class=\"row\"><div><label for=\"autobot_latitude\">Latitude</label>"
          << "<input id=\"autobot_latitude\" name=\"autobot_latitude\" type=\"text\" value=\""
          << escape_html(settings.autobot_latitude) << "\" placeholder=\"e.g. 40.7128\" autocomplete=\"off\"></div>"
@@ -6814,10 +6856,14 @@ code{background:#222;padding:2px 5px;border-radius:4px;}
          << (settings.pixeljoy_address.empty()
                  ? std::string(" (scan)")
                  : " • " + escape_html(settings.pixeljoy_address))
+         << (settings.pixeljoy_model.empty()
+                 ? std::string()
+                 : " (" + escape_html(settings.pixeljoy_model) + ")")
          << " • " << escape_html(std::string(app::kAutoBotPixelJoyColors[app::autoBotPixelJoyColorIndex(settings.pixeljoy_color)].label))
          << " • " << escape_html(std::string(app::kAutoBotPixelJoyFontLabels[app::autoBotPixelJoyFontIndex(settings.pixeljoy_font_size)]))
          << " • " << escape_html(std::string(app::kAutoBotPixelJoySpeedLabels[app::autoBotPixelJoySpeedIndex(settings.pixeljoy_speed)]))
          << " • Flip " << (settings.pixeljoy_flip ? "On" : "Off")
+         << " • " << escape_html(std::string(app::kAutoBotPixelJoySourceLabels[app::autoBotPixelJoySourceIndex(settings.pixeljoy_source)]))
          << R"HTML(</dd>
 <dt>NWS coordinates</dt><dd>)HTML"
          << (settings.autobot_latitude.empty() || settings.autobot_longitude.empty()

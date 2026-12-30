@@ -8,6 +8,7 @@
 
 #include "autobot_config.h"
 #include "paths.h"
+#include "autobot_store.h"
 #include "settings.h"
 
 #include <algorithm>
@@ -47,6 +48,16 @@ std::string shell_quote(std::string_view value) {
 }
 
 std::atomic<std::uint64_t> next_job_id{0};
+
+std::mutex& last_pixeljoy_text_mutex() {
+    static std::mutex mutex;
+    return mutex;
+}
+
+std::string& last_pixeljoy_text() {
+    static std::string text;
+    return text;
+}
 
 std::string make_text_file(const std::filesystem::path& temp_dir,
                            std::string_view text) {
@@ -110,7 +121,12 @@ void send_pixeljoy_text_async(const Settings& settings,
     if (message.empty()) {
         return;
     }
+    {
+        std::lock_guard<std::mutex> lock(last_pixeljoy_text_mutex());
+        last_pixeljoy_text() = message;
+    }
     const std::string address = settings.pixeljoy_address;
+    const std::string model = autoBotPixelJoyModelId(settings.pixeljoy_model);
     const std::string color = autoBotPixelJoyColorId(settings.pixeljoy_color);
     const int font_height = autoBotPixelJoyFontHeight(settings.pixeljoy_font_size);
     const int speed = autoBotPixelJoySpeedValue(settings.pixeljoy_speed);
@@ -118,7 +134,7 @@ void send_pixeljoy_text_async(const Settings& settings,
     const auto temp_dir = paths.temp_dir();
     const auto logs_dir = paths.logs_dir();
 
-    std::thread([message = std::move(message), address, color, font_height, speed, flip, temp_dir, logs_dir]() mutable {
+    std::thread([message = std::move(message), address, model, color, font_height, speed, flip, temp_dir, logs_dir]() mutable {
         static std::mutex pixeljoy_mutex;
         std::lock_guard<std::mutex> lock(pixeljoy_mutex);
 
@@ -141,6 +157,9 @@ void send_pixeljoy_text_async(const Settings& settings,
         if (!address.empty()) {
             command += " --address " + shell_quote(address);
         }
+        if (!model.empty()) {
+            command += " --model " + shell_quote(model);
+        }
         command += " >> " + shell_quote((logs_dir / "pixeljoy.log").string()) + " 2>&1";
         const int rc = std::system(command.c_str());
         if (rc != 0) {
@@ -151,6 +170,82 @@ void send_pixeljoy_text_async(const Settings& settings,
         }
         std::filesystem::remove(text_path, fs_error);
     }).detach();
+}
+
+void resend_pixeljoy_text_async(const Settings& settings,
+                                const Paths& paths) {
+    if (!settings.pixeljoy_enabled) {
+        return;
+    }
+    std::string text;
+    {
+        std::lock_guard<std::mutex> lock(last_pixeljoy_text_mutex());
+        text = last_pixeljoy_text();
+    }
+    if (text.empty()) {
+        text = "PIXELJOY READY";
+    }
+    send_pixeljoy_text_async(settings, paths, text);
+}
+
+std::string build_pixeljoy_history_playlist(
+    const std::vector<platform::autobot::HistoryEntry>& entries,
+    std::size_t max_chars) {
+    if (max_chars == 0) {
+        return {};
+    }
+    constexpr std::string_view separator = "   ***   ";
+    std::string playlist;
+    for (const auto& entry : entries) {
+        if (entry.text.empty()) {
+            continue;
+        }
+        if (playlist.empty()) {
+            playlist = entry.text;
+            if (playlist.size() > max_chars) {
+                playlist.resize(max_chars);
+            }
+            if (playlist.size() >= max_chars) {
+                break;
+            }
+            continue;
+        }
+        if (playlist.size() + separator.size() + entry.text.size() > max_chars) {
+            break;
+        }
+        playlist.append(separator);
+        playlist.append(entry.text);
+    }
+    return playlist;
+}
+
+void send_pixeljoy_current_preview_async(const Settings& settings,
+                                         const Paths& paths) {
+    if (!settings.pixeljoy_enabled) {
+        return;
+    }
+    const auto root = paths.autobot_dir();
+    std::string error;
+    std::string preview;
+    if (autoBotPixelJoySendsHistory(settings.pixeljoy_source)) {
+        std::vector<platform::autobot::HistoryEntry> history;
+        (void) platform::autobot::load_history(root, history, error);
+        preview = build_pixeljoy_history_playlist(history);
+    }
+    if (preview.empty() && autoBotPixelJoySendsReplies(settings.pixeljoy_source)) {
+        platform::autobot::ChatState chat;
+        (void) platform::autobot::load_chat(root, chat, error);
+        for (auto it = chat.messages.rbegin(); it != chat.messages.rend(); ++it) {
+            if (it->role == "assistant" && !it->content.empty()) {
+                preview = it->content;
+                break;
+            }
+        }
+    }
+    if (preview.empty()) {
+        preview = "PIXELJOY READY";
+    }
+    send_pixeljoy_text_async(settings, paths, preview);
 }
 
 PixelJoyCommandResult scan_pixeljoy_panels(const Paths& paths,
@@ -190,6 +285,9 @@ PixelJoyCommandResult test_pixeljoy_text(const Settings& settings,
     command += " --timeout 15";
     if (!settings.pixeljoy_address.empty()) {
         command += " --address " + shell_quote(settings.pixeljoy_address);
+    }
+    if (!settings.pixeljoy_model.empty()) {
+        command += " --model " + shell_quote(settings.pixeljoy_model);
     }
     command += " 2>&1";
     auto result = run_capture(command);

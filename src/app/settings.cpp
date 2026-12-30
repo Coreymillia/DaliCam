@@ -767,6 +767,9 @@ bool Settings::load(const std::filesystem::path& path, std::string& error) {
             else if (key == "pixeljoy_address") {
                 pixeljoy_address = trim(value);
             }
+            else if (key == "pixeljoy_model") {
+                pixeljoy_model = autoBotPixelJoyModelId(value);
+            }
             else if (key == "pixeljoy_color") {
                 pixeljoy_color = autoBotPixelJoyColorId(value);
             }
@@ -775,6 +778,9 @@ bool Settings::load(const std::filesystem::path& path, std::string& error) {
             }
             else if (key == "pixeljoy_speed") {
                 pixeljoy_speed = autoBotPixelJoySpeedId(value);
+            }
+            else if (key == "pixeljoy_source") {
+                pixeljoy_source = autoBotPixelJoySourceId(value);
             }
             else if (key == "pixeljoy_flip") {
                 if (!parse_bool(value, pixeljoy_flip)) {
@@ -929,9 +935,11 @@ bool Settings::load(const std::filesystem::path& path, std::string& error) {
     autobot_chat_model = normalize_autobot_chat_model(autobot_chat_provider,
                                                       autobot_chat_model);
     pixeljoy_address = trim(pixeljoy_address);
+    pixeljoy_model = autoBotPixelJoyModelId(pixeljoy_model);
     pixeljoy_color = autoBotPixelJoyColorId(pixeljoy_color);
     pixeljoy_font_size = autoBotPixelJoyFontId(pixeljoy_font_size);
     pixeljoy_speed = autoBotPixelJoySpeedId(pixeljoy_speed);
+    pixeljoy_source = autoBotPixelJoySourceId(pixeljoy_source);
     if (autobot_chat_provider == "groq") {
         if (!autobot_groq_model_loaded &&
             is_supported_autobot_groq_model(autobot_chat_model)) {
@@ -1067,9 +1075,11 @@ bool Settings::save(const std::filesystem::path& path, std::string& error) const
     output << "budget_rev=1\n";
     output << "pixeljoy_enabled=" << (pixeljoy_enabled ? "yes" : "no") << '\n';
     output << "pixeljoy_address=" << pixeljoy_address << '\n';
+    output << "pixeljoy_model=" << autoBotPixelJoyModelId(pixeljoy_model) << '\n';
     output << "pixeljoy_color=" << autoBotPixelJoyColorId(pixeljoy_color) << '\n';
     output << "pixeljoy_font_size=" << autoBotPixelJoyFontId(pixeljoy_font_size) << '\n';
     output << "pixeljoy_speed=" << autoBotPixelJoySpeedId(pixeljoy_speed) << '\n';
+    output << "pixeljoy_source=" << autoBotPixelJoySourceId(pixeljoy_source) << '\n';
     output << "pixeljoy_flip=" << (pixeljoy_flip ? "yes" : "no") << '\n';
     output << "chat_provider=" << autobot_provider_to_save << '\n';
     output << "chat_model="

@@ -15,6 +15,7 @@
 #include "linux_input.h"
 #include "logger.h"
 #include "paths.h"
+#include "pixeljoy_client.h"
 #include "settings.h"
 #include "theme.h"
 
@@ -81,6 +82,7 @@ AutoBotScreen::AutoBotScreen(viewmodel::BaseViewModel& view_model_ref,
     start_typing(current_thought_, current_mood_);
     refresh_mode_ui();
     refresh_trivia_ui();
+    send_pixeljoy_history_playlist();
     timer_ = lv_timer_create(timer_cb, 40, this);
     start_worker(std::move(engine));
 }
@@ -514,6 +516,17 @@ void AutoBotScreen::stop_worker() {
     worker_state_->cv.notify_all();
 }
 
+void AutoBotScreen::send_pixeljoy_history_playlist() {
+    if (!settings_.pixeljoy_enabled ||
+        !app::autoBotPixelJoySendsHistory(settings_.pixeljoy_source)) {
+        return;
+    }
+    const auto playlist = app::build_pixeljoy_history_playlist(playback_entries_);
+    if (!playlist.empty()) {
+        app::send_pixeljoy_text_async(settings_, paths_, playlist);
+    }
+}
+
 void AutoBotScreen::apply_generation_result(const app::AutoBotGenerationResult& result) {
     last_status_ = result.status;
     has_status_result_ = true;
@@ -544,6 +557,7 @@ void AutoBotScreen::apply_generation_result(const app::AutoBotGenerationResult& 
                      result.content_source,
                      result.thought);
             start_typing(current_thought_, current_mood_);
+            send_pixeljoy_history_playlist();
             break;
         }
         case app::AutoBotGenerationResult::Status::SkippedPaused:
