@@ -64,14 +64,20 @@ class PatchedPixelJoy(PixelJoy):
 
 
 def fit_panel_text(text: str, limit: int) -> str:
-    """Trim to the panel's supported glyph count at a word boundary."""
+    """Trim to the panel's glyph limit, preferring a clause boundary + ellipsis."""
     if len(text) <= limit:
         return text
-    cut = text[:limit]
+    if limit <= 3:
+        return text[:limit]
+    cut = text[:limit - 3]
+    for punct in (".", "!", "?", ",", ";", ":"):
+        pos = cut.rfind(punct)
+        if pos >= max(8, limit // 2):
+            return (cut[:pos + 1].rstrip() + "...")[:limit]
     space = cut.rfind(" ")
     if space >= max(1, limit // 2):
         cut = cut[:space]
-    return cut.rstrip()
+    return cut.rstrip()[:limit - 3].rstrip() + "..."
 
 
 COLOR_PRESETS = {
@@ -264,10 +270,16 @@ async def send_text(text: str, address: str | None, name: str | None,
                 # Exceeding the panel's glyph buffer on older firmware (P0AD
                 # 1.6.5) causes garbled glyphs or a watchdog reboot.
                 max_chars = 600 if (props and props.support_600_txt) else 100
-                effective_text = fit_panel_text(text, max_chars)
-                if len(effective_text) < len(text):
+                # PixelJoy's scroll loop repeats the final glyph across the loop
+                # gap; end with blank spacer glyphs so the seam is blank instead
+                # of repeating the last character (e.g. "oooo..." / "TTTT...").
+                trailing_spaces = 8
+                content_limit = max(1, max_chars - trailing_spaces)
+                content = fit_panel_text(text, content_limit)
+                if len(content) < len(text):
                     log.info("trimmed text from %d to %d chars for panel limit",
-                             len(text), len(effective_text))
+                             len(text), len(content))
+                effective_text = content + (" " * trailing_spaces)
                 requested_height = max(6, min(int(font_height), model.height))
                 glyphs = render_glyphs(effective_text, requested_height)
                 if not glyphs:
