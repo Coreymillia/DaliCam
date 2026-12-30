@@ -9,14 +9,17 @@
 #include "paths.h"
 #include "settings.h"
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <mutex>
 #include <string>
 #include <system_error>
+#include <sys/wait.h>
 #include <thread>
 
 #ifndef APP_PIXELJOY_SCRIPT_PATH
@@ -43,6 +46,52 @@ std::string shell_quote(std::string_view value) {
 }
 
 std::atomic<std::uint64_t> next_job_id{0};
+
+std::string make_text_file(const std::filesystem::path& temp_dir,
+                           std::string_view text) {
+    std::error_code fs_error;
+    std::filesystem::create_directories(temp_dir, fs_error);
+    const auto stamp = std::chrono::duration_cast<std::chrono::milliseconds>(
+                           std::chrono::steady_clock::now().time_since_epoch())
+                           .count();
+    const auto job_id = next_job_id.fetch_add(1);
+    const auto path = temp_dir /
+                      ("pixeljoy-" + std::to_string(stamp) + "-" +
+                       std::to_string(job_id) + ".txt");
+    std::ofstream output(path, std::ios::trunc);
+    if (!output) {
+        return {};
+    }
+    output << text;
+    return path.string();
+}
+
+PixelJoyCommandResult run_capture(const std::string& command) {
+    PixelJoyCommandResult result;
+    FILE* pipe = popen(command.c_str(), "r");
+    if (!pipe) {
+        result.exit_code = -1;
+        result.output = "could not start command";
+        return result;
+    }
+    std::string output;
+    char buffer[512];
+    while (fgets(buffer, sizeof(buffer), pipe) != nullptr) {
+        output.append(buffer);
+        if (output.size() > 16384) {
+            output.resize(16384);
+            break;
+        }
+    }
+    const int status = pclose(pipe);
+    result.exit_code = (status >= 0 && WIFEXITED(status)) ? WEXITSTATUS(status) : status;
+    result.ok = result.exit_code == 0;
+    while (!output.empty() && (output.back() == '\n' || output.back() == '\r')) {
+        output.pop_back();
+    }
+    result.output = std::move(output);
+    return result;
+}
 
 } // namespace
 
@@ -72,26 +121,15 @@ void send_pixeljoy_text_async(const Settings& settings,
         std::lock_guard<std::mutex> lock(pixeljoy_mutex);
 
         std::error_code fs_error;
-        std::filesystem::create_directories(temp_dir, fs_error);
         std::filesystem::create_directories(logs_dir, fs_error);
-        const auto stamp = std::chrono::duration_cast<std::chrono::milliseconds>(
-                               std::chrono::steady_clock::now().time_since_epoch())
-                               .count();
-        const auto job_id = next_job_id.fetch_add(1);
-        const auto text_path = temp_dir /
-                               ("pixeljoy-" + std::to_string(stamp) + "-" +
-                                std::to_string(job_id) + ".txt");
-        {
-            std::ofstream output(text_path, std::ios::trunc);
-            if (!output) {
-                return;
-            }
-            output << message;
+        const std::string text_path = make_text_file(temp_dir, message);
+        if (text_path.empty()) {
+            return;
         }
 
         std::string command = "python3 ";
         command += shell_quote(APP_PIXELJOY_SCRIPT_PATH);
-        command += " --text-file " + shell_quote(text_path.string());
+        command += " --text-file " + shell_quote(text_path);
         command += " --color " + shell_quote(color);
         if (!address.empty()) {
             command += " --address " + shell_quote(address);
@@ -106,6 +144,46 @@ void send_pixeljoy_text_async(const Settings& settings,
         }
         std::filesystem::remove(text_path, fs_error);
     }).detach();
+}
+
+PixelJoyCommandResult scan_pixeljoy_panels(const Paths& paths,
+                                           int timeout_seconds) {
+    (void) paths;
+    const int timeout = std::max(3, std::min(timeout_seconds, 20));
+    std::string command = "python3 ";
+    command += shell_quote(APP_PIXELJOY_SCRIPT_PATH);
+    command += " --scan --timeout " + std::to_string(timeout);
+    command += " 2>&1";
+    return run_capture(command);
+}
+
+PixelJoyCommandResult test_pixeljoy_text(const Settings& settings,
+                                         const Paths& paths,
+                                         std::string_view text) {
+    std::string message(text);
+    const std::string text_path = make_text_file(paths.temp_dir(), message);
+    if (text_path.empty()) {
+        PixelJoyCommandResult result;
+        result.exit_code = -1;
+        result.output = "could not write temporary text file";
+        return result;
+    }
+    const std::string color = settings.pixeljoy_color.empty()
+                                  ? std::string("ff0000")
+                                  : settings.pixeljoy_color;
+    std::string command = "python3 ";
+    command += shell_quote(APP_PIXELJOY_SCRIPT_PATH);
+    command += " --text-file " + shell_quote(text_path);
+    command += " --color " + shell_quote(color);
+    command += " --timeout 15";
+    if (!settings.pixeljoy_address.empty()) {
+        command += " --address " + shell_quote(settings.pixeljoy_address);
+    }
+    command += " 2>&1";
+    auto result = run_capture(command);
+    std::error_code fs_error;
+    std::filesystem::remove(text_path, fs_error);
+    return result;
 }
 
 } // namespace app

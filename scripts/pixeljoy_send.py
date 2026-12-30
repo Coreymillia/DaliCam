@@ -77,6 +77,28 @@ async def find_panel(timeout: float, address: str | None, name: str | None):
     return hits[-1]
 
 
+async def scan_panels(timeout: float) -> int:
+    models = P.load_models()
+    seen = await BleakScanner.discover(timeout=timeout, return_adv=True)
+    rows = []
+    for dev, adv in seen.values():
+        adv_name = adv.local_name or dev.name or ""
+        model = P.match_model(adv_name, adv.service_uuids, models) or infer_model(adv_name, models)
+        if model is None:
+            continue
+        rows.append((adv.rssi if adv.rssi is not None else -999,
+                     dev.address,
+                     adv_name,
+                     f"{model.name} {model.width}x{model.height}"))
+    rows.sort(reverse=True)
+    if not rows:
+        print("No PixelJoy panels found.")
+        return 1
+    for rssi, address, name, model in rows:
+        print(f"{name}\t{address}\t{model}\trssi={rssi}")
+    return 0
+
+
 async def send_text(text: str, address: str | None, name: str | None,
                     color: tuple[int, int, int], speed: int, timeout: float) -> None:
     dev, model, adv_name = await find_panel(timeout, address, name)
@@ -110,10 +132,18 @@ def main() -> int:
     parser.add_argument("--name", default="")
     parser.add_argument("--color", default="ff0000")
     parser.add_argument("--speed", type=int, default=50)
-    parser.add_argument("--timeout", type=float, default=8.0)
+    parser.add_argument("--timeout", type=float, default=12.0)
+    parser.add_argument("--scan", action="store_true")
     args = parser.parse_args()
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+
+    if args.scan:
+        try:
+            return asyncio.run(scan_panels(args.timeout))
+        except Exception as exc:  # noqa: BLE001
+            print(f"error: {type(exc).__name__}: {exc}", file=sys.stderr)
+            return 1
 
     if args.text_file:
         try:

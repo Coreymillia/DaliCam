@@ -20,6 +20,7 @@
 #include "../app/meta_video_client.h"
 #include "../app/openai_client.h"
 #include "../app/paths.h"
+#include "../app/pixeljoy_client.h"
 #include "../app/prompt_presets.h"
 #include "../app/settings.h"
 #include "../app/word_games.h"
@@ -2052,6 +2053,35 @@ bool ImageViewerServer::handle_client(int client_fd) {
         return send_text(client_fd, 200, "OK", "text/html; charset=utf-8", body);
     }
 
+    if (request.method == "POST" && path == "/autobot/pixeljoy/scan") {
+        app::Paths autobot_paths(settings_path_.parent_path());
+        const auto result = app::scan_pixeljoy_panels(autobot_paths, 12);
+        const bool ok = result.ok && result.output.find("rssi=") != std::string::npos;
+        const auto body = build_autobot_page(
+            message_box("PixelJoy scan",
+                        result.output.empty()
+                            ? (ok ? std::string("Scan complete.") : std::string("No PixelJoy panels found."))
+                            : result.output,
+                        ok));
+        return send_text(client_fd, ok ? 200 : 502, ok ? "OK" : "Bad Gateway",
+                         "text/html; charset=utf-8", body);
+    }
+
+    if (request.method == "POST" && path == "/autobot/pixeljoy/test") {
+        const auto settings = load_settings_snapshot();
+        app::Paths autobot_paths(settings_path_.parent_path());
+        const auto result = app::test_pixeljoy_text(settings, autobot_paths, "MOTE TEST");
+        const auto body = build_autobot_page(
+            message_box(result.ok ? "PixelJoy test sent" : "PixelJoy test failed",
+                        result.output.empty()
+                            ? (result.ok ? std::string("Text sent to PixelJoy.")
+                                         : std::string("PixelJoy send failed."))
+                            : result.output,
+                        result.ok));
+        return send_text(client_fd, result.ok ? 200 : 502, result.ok ? "OK" : "Bad Gateway",
+                         "text/html; charset=utf-8", body);
+    }
+
     if (request.method == "POST" && path == "/autobot/clear-chat") {
         app::Paths autobot_paths(settings_path_.parent_path());
         const auto root = autobot_paths.autobot_dir();
@@ -3822,10 +3852,6 @@ bool ImageViewerServer::handle_client(int client_fd) {
         if (const auto it = fields.find("groq_api_key"); it != fields.end() && !it->second.empty()) {
             settings.groq_api_key = it->second;
         }
-        if (const auto it = fields.find("autobot_groq_model"); it != fields.end()) {
-            settings.autobot_groq_model =
-                app::Settings::normalize_autobot_groq_model(trim(it->second));
-        }
         if (const auto it = fields.find("autobot_groq_soft_limit"); it != fields.end()) {
             std::uint32_t parsed = 0;
             if (!parse_uint32(it->second, parsed) ||
@@ -3864,12 +3890,8 @@ bool ImageViewerServer::handle_client(int client_fd) {
         if (const auto it = fields.find("autobot_chat_model"); it != fields.end()) {
             settings.autobot_chat_model = app::Settings::normalize_autobot_chat_model(
                 settings.autobot_chat_provider, it->second);
-        }
-        if (settings.autobot_chat_provider == "groq") {
-            if (fields.find("autobot_groq_model") != fields.end()) {
-                settings.autobot_chat_model = settings.autobot_groq_model;
-            }
-            else if (app::Settings::is_supported_autobot_groq_model(settings.autobot_chat_model)) {
+            if (settings.autobot_chat_provider == "groq" &&
+                app::Settings::is_supported_autobot_groq_model(settings.autobot_chat_model)) {
                 settings.autobot_groq_model = settings.autobot_chat_model;
             }
         }
@@ -6010,13 +6032,6 @@ std::string ImageViewerServer::build_settings_page(
          << "<div class=\"row\"><div><label for=\"groq_api_key\">Groq API key (AutoBot only)</label>"
          << "<input id=\"groq_api_key\" name=\"groq_api_key\" type=\"password\" value=\"\" placeholder=\"Leave blank to keep the current key\" autocomplete=\"off\" spellcheck=\"false\">"
          << "<div class=\"small\">Status: <strong>" << (settings.groq_api_key.empty() ? "not configured" : "key configured") << "</strong></div></div>"
-         << "<div><label for=\"autobot_groq_model\">AutoBot Groq model (preferred)</label><select id=\"autobot_groq_model\" name=\"autobot_groq_model\">";
-    for (const auto& model : app::kAutoBotGroqModels) {
-        html << "<option value=\"" << escape_html(model.id) << "\""
-             << select_option(std::string(model.id), settings.autobot_groq_model) << ">"
-             << escape_html(model.label) << "</option>";
-    }
-    html << "</select></div></div>"
          << "<div class=\"row\"><div><label for=\"autobot_groq_soft_limit\">Switch model at (per model)</label>"
          << "<input id=\"autobot_groq_soft_limit\" name=\"autobot_groq_soft_limit\" type=\"number\" min=\""
          << app::kAutoBotMinGroqSoftLimit << "\" max=\"" << app::kAutoBotMaxGroqSoftLimit
@@ -6059,8 +6074,8 @@ std::string ImageViewerServer::build_settings_page(
          << app::kAutoBotMaxNwsMixPerDay << "\" step=\"1\" value=\""
          << settings.autobot_nws_mix_per_day << "\"></div></div>"
          << "<div class=\"small\">The free Groq tier provides about 100 requests/day per model across the three models (~300/day total). Higher limits are allowed for paid keys; AutoBot chat can instead use the selected DaliCam chat provider/model without consuming Groq requests.</div>"
-         << "<div class=\"small\">AutoBot prefers " << escape_html(settings.autobot_groq_model)
-         << " and fails over to the other two Groq models automatically.</div>"
+         << "<div class=\"small\">For Groq, choose the preferred model in <strong>AutoBot chat model</strong> above (GPT-OSS 20B / GPT-OSS 120B / QWEN3.8 27B); AutoBot fails over to the other two Groq models automatically. AutoBot thoughts/trivia use "
+         << escape_html(settings.autobot_groq_model) << ".</div>"
          << "<div class=\"row\"><div><label for=\"pixeljoy_enabled\">AutoBot PixelJoy LED replies</label><select id=\"pixeljoy_enabled\" name=\"pixeljoy_enabled\">"
          << "<option value=\"no\"" << select_option("no", bool_option(settings.pixeljoy_enabled)) << ">Off</option>"
          << "<option value=\"yes\"" << select_option("yes", bool_option(settings.pixeljoy_enabled)) << ">On</option>"
@@ -6795,7 +6810,11 @@ code{background:#222;padding:2px 5px;border-radius:4px;}
                  : escape_html(settings.autobot_latitude + ", " + settings.autobot_longitude))
          << R"HTML(</dd>
 </dl>
-<div class="small" style="margin-top:10px">Manage the Groq key, AutoBot chat provider/model, content source, request limit, NWS coordinates, and pause control in <a href="/settings">Settings → AutoBot (Groq)</a>.</div>
+<div class="actions" style="margin-top:10px">
+<form method="post" action="/autobot/pixeljoy/scan"><button type="submit" class="secondary">Scan PixelJoy panels</button></form>
+<form method="post" action="/autobot/pixeljoy/test"><button type="submit" class="secondary">Test PixelJoy (MOTE TEST)</button></form>
+</div>
+<div class="small" style="margin-top:10px">Scan lists nearby PixelJoy panels and addresses; Test sends "MOTE TEST" using the configured address/color (blank address scans for the first panel). Manage the Groq key, AutoBot chat provider/model, content source, request limit, NWS coordinates, and pause control in <a href="/settings">Settings → AutoBot (Groq)</a>.</div>
 <div style="margin-top:14px;border-top:1px solid #2b2b2b;padding-top:12px">
 <div class="small"><strong>Latest private thought</strong></div>
 )HTML";

@@ -658,24 +658,6 @@ void ButterScreen::build_content(lv_obj_t* content) {
     lv_textarea_set_placeholder_text(autobot_groq_key_textarea_, "Paste Groq key (AutoBot only)");
     lv_textarea_set_cursor_pos(autobot_groq_key_textarea_, LV_TEXTAREA_CURSOR_LAST);
 
-    autobot_groq_model_row_ = make_row("Groq model");
-    autobot_groq_model_dropdown_ = lv_dropdown_create(autobot_groq_model_row_);
-    style_control(autobot_groq_model_dropdown_);
-    {
-        std::string options;
-        for (std::size_t index = 0; index < app::kAutoBotGroqModelCount; ++index) {
-            if (index > 0) {
-                options.push_back('\n');
-            }
-            options.append(app::kAutoBotGroqModels[index].label);
-        }
-        lv_dropdown_set_options(autobot_groq_model_dropdown_, options.c_str());
-    }
-    lv_obj_add_event_cb(autobot_groq_model_dropdown_,
-                        autobot_groq_model_dropdown_changed_cb,
-                        LV_EVENT_VALUE_CHANGED,
-                        this);
-
     autobot_groq_switch_row_ = make_row("Switch at");
     autobot_groq_switch_label_ = lv_label_create(autobot_groq_switch_row_);
     lv_obj_set_width(autobot_groq_switch_label_, 210);
@@ -1969,7 +1951,6 @@ bool ButterScreen::field_visible(FocusField field) const {
         case FocusField::WordGamePlay:
             return word_game_group_expanded_;
         case FocusField::AutoBotGroqKey:
-        case FocusField::AutoBotGroqModel:
         case FocusField::AutoBotGroqSwitch:
         case FocusField::AutoBotChatProvider:
         case FocusField::AutoBotChatModel:
@@ -2266,7 +2247,7 @@ void ButterScreen::set_focus(FocusField field) {
 }
 
 void ButterScreen::focus_previous() {
-    static constexpr std::array<FocusField, 43> kOrder = {
+    static constexpr std::array<FocusField, 42> kOrder = {
         FocusField::ApiGroup,
         FocusField::Provider,
         FocusField::ApiKey,
@@ -2296,7 +2277,6 @@ void ButterScreen::focus_previous() {
         FocusField::Falcon,
         FocusField::AutoBotGroup,
         FocusField::AutoBotGroqKey,
-        FocusField::AutoBotGroqModel,
         FocusField::AutoBotGroqSwitch,
         FocusField::AutoBotChatProvider,
         FocusField::AutoBotChatModel,
@@ -2325,7 +2305,7 @@ void ButterScreen::focus_previous() {
 }
 
 void ButterScreen::focus_next() {
-    static constexpr std::array<FocusField, 43> kOrder = {
+    static constexpr std::array<FocusField, 42> kOrder = {
         FocusField::ApiGroup,
         FocusField::Provider,
         FocusField::ApiKey,
@@ -2355,7 +2335,6 @@ void ButterScreen::focus_next() {
         FocusField::Falcon,
         FocusField::AutoBotGroup,
         FocusField::AutoBotGroqKey,
-        FocusField::AutoBotGroqModel,
         FocusField::AutoBotGroqSwitch,
         FocusField::AutoBotChatProvider,
         FocusField::AutoBotChatModel,
