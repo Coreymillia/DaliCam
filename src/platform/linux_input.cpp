@@ -395,6 +395,8 @@ uint32_t map_evdev_key(uint16_t code, bool shift_active) {
             return kKeyChatFontSmaller;
         case KEY_F4:
             return kKeyChatFontLarger;
+        case KEY_F5:
+            return kKeyAutoBot;
         case KEY_F12:
             return kKeyMic;
         case KEY_PLAYPAUSE:
@@ -729,6 +731,8 @@ const char* describe_key(uint32_t key) {
             return "ChatFontSmaller";
         case kKeyChatFontLarger:
             return "ChatFontLarger";
+        case kKeyAutoBot:
+            return "AutoBot";
         case '\t':
             return "Tab";
         default:

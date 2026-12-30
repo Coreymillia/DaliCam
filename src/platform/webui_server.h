@@ -165,6 +165,7 @@ private:
     std::string build_videos_page() const;
     std::string build_video_gallery_page(std::optional<std::string> message = std::nullopt) const;
     std::string build_games_page(std::optional<std::string> message = std::nullopt) const;
+    std::string build_autobot_page(std::optional<std::string> message = std::nullopt) const;
 
     std::filesystem::path camera_dir_;
     std::filesystem::path generated_dir_;

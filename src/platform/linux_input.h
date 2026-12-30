@@ -31,6 +31,7 @@ constexpr uint32_t kKeyScreensaver = kSpecialKeyBase | 36U;
 constexpr uint32_t kKeyReadMode = kSpecialKeyBase | 37U;
 constexpr uint32_t kKeyChatFontSmaller = kSpecialKeyBase | 38U;
 constexpr uint32_t kKeyChatFontLarger = kSpecialKeyBase | 39U;
+constexpr uint32_t kKeyAutoBot = kSpecialKeyBase | 40U;
 
 using KeyReleaseListener = void (*)(uint32_t key, const char* key_name, void* user_data);
 using KeyRepeatListener = bool (*)(uint32_t key, void* user_data);

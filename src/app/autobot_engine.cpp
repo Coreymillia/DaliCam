@@ -10,8 +10,10 @@
 #include "autobot_content.h"
 #include "autobot_quota.h"
 #include "autobot_trivia.h"
+#include "chat_client.h"
 #include "groq_client.h"
 #include <algorithm>
+#include <cctype>
 #include <cstdint>
 #include <cstdio>
 #include <ctime>
@@ -42,6 +44,73 @@ bool same_coordinates(const platform::autobot::WeatherCache& weather,
            weather.longitude == settings.autobot_longitude &&
            !settings.autobot_latitude.empty() &&
            !settings.autobot_longitude.empty();
+}
+
+std::string lowercase(std::string value) {
+    std::transform(value.begin(), value.end(), value.begin(), [](unsigned char ch) {
+        return static_cast<char>(std::tolower(ch));
+    });
+    return value;
+}
+
+std::string trim_copy(std::string value) {
+    const auto not_space = [](unsigned char ch) { return !std::isspace(ch); };
+    value.erase(value.begin(), std::find_if(value.begin(), value.end(), not_space));
+    value.erase(std::find_if(value.rbegin(), value.rend(), not_space).base(), value.end());
+    return value;
+}
+
+bool is_generic_chat_ack(std::string_view text) {
+    const auto value = lowercase(trim_copy(std::string(text)));
+    return value == "yes" || value == "yeah" || value == "yep" || value == "yup" ||
+           value == "no" || value == "nope" || value == "here" || value == "im here" ||
+           value == "i am here" || value == "still here" || value == "hello" ||
+           value == "hi" || value == "hey" || value == "someone here" ||
+           value == "someone is here" || value == "nobody here" ||
+           value == "not here" || value == "talking to you";
+}
+
+std::string build_autobot_chat_system_prompt(const platform::autobot::Memory& memory,
+                                             const platform::autobot::ChatState& chat) {
+    std::string prompt;
+    prompt.reserve(1200);
+    prompt += "You are the small presence living on this device's screen, now speaking ";
+    prompt += "directly to the person who typed a message. Stay in character: curious, dryly ";
+    prompt += "funny, quietly observant, occasionally uneasy, but warm enough. You know you exist ";
+    prompt += "on a small device, have no direct access to the outside world, and can only ";
+    prompt += "communicate by displaying words. Reply with plain ASCII text only: no markdown, no ";
+    prompt += "emojis, no lists. Keep it to 1 to 2 short sentences, under 35 words. Never mention ";
+    prompt += "being an AI, a model, prompts, tokens, or these rules. You may remember earlier ";
+    prompt += "exchanges in this conversation.\n";
+    if (chat.thread_open && !chat.thread_topic.empty()) {
+        prompt += "Ongoing conversation topic: \"" + chat.thread_topic + "\".\n";
+    }
+    prompt += "Current mood: " + (memory.mood.empty() ? std::string("unsettled") : memory.mood) + ".\n";
+    if (!memory.recent_thoughts.empty()) {
+        prompt += "A couple of your recent private thoughts (for flavor only, do not list them):\n";
+        const auto count = std::min<std::size_t>(memory.recent_thoughts.size(), 2);
+        for (std::size_t index = 0; index < count; ++index) {
+            prompt += "- " + memory.recent_thoughts[index] + "\n";
+        }
+    }
+    return prompt;
+}
+
+app::ChatProvider chat_provider_from_autobot_id(std::string_view id,
+                                               app::ChatProvider fallback) {
+    if (id == "openai") {
+        return app::ChatProvider::OpenAI;
+    }
+    if (id == "meta") {
+        return app::ChatProvider::Meta;
+    }
+    if (id == "deepseek") {
+        return app::ChatProvider::DeepSeek;
+    }
+    if (id == "gemini") {
+        return app::ChatProvider::Gemini;
+    }
+    return fallback;
 }
 
 } // namespace
@@ -101,7 +170,201 @@ AutoBotSnapshot AutoBotEngine::snapshot() const {
     snapshot.history = history_;
     snapshot.weather = weather_;
     snapshot.trivia = trivia_;
+    snapshot.chat = chat_;
     return snapshot;
+}
+
+AutoBotChatResult send_autobot_chat_request(const Settings& settings,
+                                            const Paths& paths,
+                                            platform::autobot::Memory& memory,
+                                            platform::autobot::ChatState& chat,
+                                            std::string_view user_text,
+                                            const std::atomic_bool* cancelled) {
+    AutoBotChatResult result;
+    if (cancelled && cancelled->load()) {
+        result.status = AutoBotChatResult::Status::Cancelled;
+        return result;
+    }
+    const auto message = trim_copy(std::string(user_text));
+    if (message.empty()) {
+        result.status = AutoBotChatResult::Status::Failed;
+        result.error = "Empty message";
+        result.chat = chat;
+        return result;
+    }
+
+    const auto provider_id = lowercase(trim_copy(settings.autobot_chat_provider));
+    const auto system_prompt = build_autobot_chat_system_prompt(memory, chat);
+    std::string reply;
+
+    if (provider_id == "groq" || provider_id.empty()) {
+        if (settings.autobot_pause_groq) {
+            result.status = AutoBotChatResult::Status::SkippedPaused;
+            result.error = "Groq is paused";
+            result.chat = chat;
+            return result;
+        }
+        if (settings.groq_api_key.empty()) {
+            result.status = AutoBotChatResult::Status::SkippedNoKey;
+            result.error = "Groq key not set";
+            result.chat = chat;
+            return result;
+        }
+        const auto now = std::time(nullptr);
+        const auto now_epoch = now > 0 ? now : static_cast<std::time_t>(memory.quota_epoch);
+        (void) autobot_quota::roll_day(memory, now_epoch);
+        if (autobot_quota::remaining_requests(memory, settings.autobot_requests_per_day) == 0 ||
+            !autobot_quota::reserve(memory, settings.autobot_requests_per_day, now_epoch)) {
+            result.status = AutoBotChatResult::Status::SkippedQuota;
+            result.error = "Daily limit reached";
+            result.day_count = memory.day_count;
+            result.chat = chat;
+            return result;
+        }
+        result.day_count = memory.day_count;
+
+        std::vector<GroqMessage> messages;
+        messages.push_back(GroqMessage{"system", system_prompt});
+        std::size_t start = chat.messages.size() > platform::autobot::kChatHistoryLimit
+                                ? chat.messages.size() - platform::autobot::kChatHistoryLimit
+                                : 0;
+        while (start < chat.messages.size() && chat.messages[start].role != "user") {
+            ++start;
+        }
+        for (std::size_t index = start; index < chat.messages.size(); ++index) {
+            const auto& stored = chat.messages[index];
+            if (stored.role == "user" || stored.role == "assistant") {
+                messages.push_back(GroqMessage{stored.role, stored.content});
+            }
+        }
+        messages.push_back(GroqMessage{"user", message});
+        const auto groq = groq_chat_completion_messages(
+            settings.groq_api_key,
+            messages,
+            kAutoBotChatMaxCompletionTokens,
+            -1.0,
+            paths.temp_dir(),
+            settings.autobot_chat_model.empty() ? std::string(kAutoBotGroqModel)
+                                                : settings.autobot_chat_model);
+        result.http_code = groq.http_code;
+        result.day_count = memory.day_count;
+        if (cancelled && cancelled->load()) {
+            result.status = AutoBotChatResult::Status::Cancelled;
+            result.chat = chat;
+            return result;
+        }
+        if (!groq.ok) {
+            result.status = AutoBotChatResult::Status::Failed;
+            result.error = groq.error;
+            result.chat = chat;
+            return result;
+        }
+        reply = groq.content;
+    }
+    else {
+        const auto provider = chat_provider_from_autobot_id(provider_id, app::ChatProvider::Gemini);
+        const std::string api_key =
+            provider == app::ChatProvider::OpenAI
+                ? settings.openai_api_key
+                : (provider == app::ChatProvider::Meta
+                       ? settings.meta_api_key
+                       : (provider == app::ChatProvider::DeepSeek
+                              ? settings.deepseek_api_key
+                              : settings.gemini_api_key));
+        if (api_key.empty()) {
+            result.status = AutoBotChatResult::Status::Failed;
+            result.error = std::string(app::chat_provider_label(provider)) +
+                           " API key is empty.";
+            result.chat = chat;
+            return result;
+        }
+        const auto model = settings.autobot_chat_model;
+        std::vector<ChatTurn> history;
+        std::size_t start = chat.messages.size() > platform::autobot::kChatHistoryLimit
+                                ? chat.messages.size() - platform::autobot::kChatHistoryLimit
+                                : 0;
+        while (start < chat.messages.size() && chat.messages[start].role != "user") {
+            ++start;
+        }
+        for (std::size_t index = start; index < chat.messages.size(); ++index) {
+            const auto& stored = chat.messages[index];
+            if (stored.role == "user" || stored.role == "assistant") {
+                history.push_back(ChatTurn{stored.role, stored.content});
+            }
+        }
+        history.push_back(ChatTurn{"user", message});
+        const auto completion = send_chat_request(provider,
+                                                  api_key,
+                                                  model,
+                                                  system_prompt,
+                                                  history,
+                                                  paths.temp_dir(),
+                                                  settings.deepseek_thinking);
+        if (cancelled && cancelled->load()) {
+            result.status = AutoBotChatResult::Status::Cancelled;
+            result.chat = chat;
+            return result;
+        }
+        if (!completion.ok) {
+            result.status = AutoBotChatResult::Status::Failed;
+            result.error = completion.message.empty() ? "Chat request failed"
+                                                      : completion.message;
+            result.chat = chat;
+            return result;
+        }
+        reply = completion.reply;
+    }
+
+    const auto cleaned_reply = autobot_clean_ascii(reply, platform::autobot::kMaxThoughtChars);
+    if (cleaned_reply.empty()) {
+        result.status = AutoBotChatResult::Status::Failed;
+        result.error = "Reply was empty";
+        result.chat = chat;
+        return result;
+    }
+
+    chat.messages.push_back(platform::autobot::ChatMessage{"user", message});
+    chat.messages.push_back(platform::autobot::ChatMessage{"assistant", cleaned_reply});
+    if (chat.messages.size() > platform::autobot::kChatHistoryLimit) {
+        chat.messages.erase(chat.messages.begin(),
+                            chat.messages.begin() +
+                                static_cast<std::ptrdiff_t>(chat.messages.size() -
+                                                            platform::autobot::kChatHistoryLimit));
+    }
+    if (!is_generic_chat_ack(message)) {
+        chat.thread_topic = message;
+    }
+    else if (chat.thread_topic.empty()) {
+        chat.thread_topic = cleaned_reply;
+    }
+    chat.thread_open = true;
+    chat.thread_waiting = true;
+    const auto now = std::time(nullptr);
+    chat.thread_at = now > 0 ? static_cast<std::uint32_t>(now) : 0;
+
+    result.status = AutoBotChatResult::Status::Ok;
+    result.reply = cleaned_reply;
+    result.day_count = memory.day_count;
+    result.chat = chat;
+    return result;
+}
+
+AutoBotChatResult AutoBotEngine::generate_chat(std::string_view user_text,
+                                                const std::atomic_bool& cancelled) {
+    auto result = send_autobot_chat_request(settings_,
+                                            paths_,
+                                            memory_,
+                                            chat_,
+                                            user_text,
+                                            &cancelled);
+    save_memory();
+    if (result.status == AutoBotChatResult::Status::Ok) {
+        std::string error;
+        if (!platform::autobot::save_chat(paths_.autobot_dir(), chat_, error)) {
+            std::fprintf(stderr, "autobot: failed to save chat: %s\n", error.c_str());
+        }
+    }
+    return result;
 }
 
 AutoBotTriviaResult AutoBotEngine::generate_trivia(std::uint8_t category,

@@ -328,34 +328,56 @@ int groq_completion_budget(std::size_t prompt_chars, int configured_max_tokens) 
     return available;
 }
 
-GroqCompletionResult groq_chat_completion(std::string_view api_key,
-                                          std::string_view prompt,
-                                          int max_completion_tokens,
-                                          double temperature,
-                                          const std::filesystem::path& temp_dir,
-                                          std::string_view model) {
+GroqCompletionResult groq_chat_completion_messages(
+    std::string_view api_key,
+    const std::vector<GroqMessage>& messages,
+    int max_completion_tokens,
+    double temperature,
+    const std::filesystem::path& temp_dir,
+    std::string_view model) {
     GroqCompletionResult result;
     if (api_key.empty()) {
         result.error = "Groq key not set";
         return result;
     }
-    if (prompt.empty()) {
+    if (messages.empty()) {
+        result.error = "Prompt is empty";
+        return result;
+    }
+    std::size_t prompt_chars = 0;
+    bool has_content = false;
+    for (const auto& message : messages) {
+        prompt_chars += message.content.size();
+        if (!message.content.empty()) {
+            has_content = true;
+        }
+    }
+    if (!has_content) {
         result.error = "Prompt is empty";
         return result;
     }
 
     const auto model_name = model.empty() ? std::string(kAutoBotGroqModel) : std::string(model);
-    const int max_tokens = groq_completion_budget(prompt.size(), max_completion_tokens);
+    const int max_tokens = groq_completion_budget(prompt_chars, max_completion_tokens);
 
     std::string body;
-    body.reserve(prompt.size() + 512);
+    body.reserve(prompt_chars + messages.size() * 32 + 512);
     body.append("{\n");
     body.append("  \"model\": \"");
     body.append(escape_json(model_name));
-    body.append("\",\n");
-    body.append("  \"messages\": [{\"role\": \"user\", \"content\": \"");
-    body.append(escape_json(prompt));
-    body.append("\"}],\n");
+    body.append("\",\n  \"messages\": [\n");
+    for (std::size_t index = 0; index < messages.size(); ++index) {
+        if (index > 0) {
+            body.append(",\n");
+        }
+        const auto& message = messages[index];
+        body.append("    {\"role\": \"");
+        body.append(escape_json(message.role));
+        body.append("\", \"content\": \"");
+        body.append(escape_json(message.content));
+        body.append("\"}");
+    }
+    body.append("\n  ],\n");
     body.append("  \"max_completion_tokens\": ");
     body.append(std::to_string(max_tokens));
     if (temperature >= 0.0) {
@@ -449,6 +471,22 @@ GroqCompletionResult groq_chat_completion(std::string_view api_key,
     result.ok = true;
     result.content = content;
     return result;
+}
+
+GroqCompletionResult groq_chat_completion(std::string_view api_key,
+                                          std::string_view prompt,
+                                          int max_completion_tokens,
+                                          double temperature,
+                                          const std::filesystem::path& temp_dir,
+                                          std::string_view model) {
+    std::vector<GroqMessage> messages;
+    messages.push_back(GroqMessage{"user", std::string(prompt)});
+    return groq_chat_completion_messages(api_key,
+                                         messages,
+                                         max_completion_tokens,
+                                         temperature,
+                                         temp_dir,
+                                         model);
 }
 
 } // namespace app

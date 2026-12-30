@@ -11,7 +11,7 @@ set(APP_DEBIAN_REVISION "rev1" CACHE STRING "Debian package revision/vendor suff
 set(APP_DEBIAN_ARCHITECTURE "arm64" CACHE STRING "Debian package architecture")
 # Set this to the real package maintainer identity before publishing.
 set(APP_MAINTAINER "Corey Millia <coreymillia@gmail.com>" CACHE STRING "Debian package maintainer")
-set(APP_PACKAGE_DESCRIPTION "CardputerZero AI camera, image, video, and chatbot workflow app with Gemini, OpenAI, Meta, and DeepSeek chat models plus optional offline Falcon chat" CACHE STRING "Debian package summary")
+set(APP_PACKAGE_DESCRIPTION "CardputerZero AI camera, image, video, chatbot, and AutoBot presence app with Gemini, OpenAI, Meta, DeepSeek, Groq AutoBot, and optional offline Falcon chat" CACHE STRING "Debian package summary")
 set(APP_INSTALL_SYSTEMD_SERVICE OFF CACHE BOOL "Install a systemd service file for embedded deployments")
 
 set(APP_GENERATED_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated/package")

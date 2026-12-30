@@ -1,6 +1,6 @@
 # DaliCam
 
-DaliCam is a CardputerZero image, video, and chat workflow app for capturing photos, uploading test images, browsing galleries, generating new images with Gemini, OpenAI, and Meta models, and using a **Chatbot** on the device or in the WebUI. Text chat works with Gemini, OpenAI, Meta, or DeepSeek chat models; the device also supports optional voice input and spoken replies using Gemini transcription and Gemini TTS. **Voice mode requires a Gemini API key**, even when the text Chat provider uses OpenAI, Meta, or DeepSeek. DaliCam also includes a browser-based **Online Listings** workspace that turns an item photo into a copy-ready store listing, a **Video Editor / Video Gallery** powered by Meta Muse Video 2 or Gemini Omni 1.2 Flash using the provider selected in DaliCam settings, detached **Word Games & Stories** presets (Game Bot on the device and WebUI Games page), a playable **Tetris vs CPU** game on the device, and an optional **Falcon offline chat** that downloads the 56 MB Falcon-H1-Tiny-90M model on demand and runs a bundled llama.cpp server locally with no API key.
+DaliCam is a CardputerZero image, video, and chat workflow app for capturing photos, uploading test images, browsing galleries, generating new images with Gemini, OpenAI, and Meta models, and using a **Chatbot** on the device or in the WebUI. Text chat works with Gemini, OpenAI, Meta, or DeepSeek chat models; the device also supports optional voice input and spoken replies using Gemini transcription and Gemini TTS. **Voice mode requires a Gemini API key**, even when the text Chat provider uses OpenAI, Meta, or DeepSeek. DaliCam also includes a browser-based **Online Listings** workspace that turns an item photo into a copy-ready store listing, a **Video Editor / Video Gallery** powered by Meta Muse Video 2 or Gemini Omni 1.2 Flash using the provider selected in DaliCam settings, detached **Word Games & Stories** presets (Game Bot on the device and WebUI Games page), a playable **Tetris vs CPU** game on the device, an optional **Falcon offline chat** that downloads the 56 MB Falcon-H1-Tiny-90M model on demand and runs a bundled llama.cpp server locally with no API key, and **AutoBot**, a Mote presence mode with Calm, Window Scene, Trivia, NWS/wiki/jokes/quotes content polling, and its own optional Groq key plus detached chat.
 
 It is designed to run **stand-alone on the device first**, with a WebUI companion on port `8080` for settings, gallery browsing, uploads, remote capture, and Online Listings.
 
@@ -27,7 +27,9 @@ DaliCam currently provides:
 - **READ mode** toggle (**Fn+2** or the Chat toolbar **READ** icon) that disables the screensaver and spoken replies while keeping voice input available, and pins the conversation view at the beginning of the newest assistant reply instead of auto-scrolling to the bottom
 - universal **Chat font** size setting (Small / Medium / Large) for all Chatbot and Game Bot text output, adjustable with **Fn+3** (smaller) and **Fn+4** (larger) without changing the message input size
 - **Word Games & Stories** presets in a detached **Game Bot** mode on the device and WebUI Games page, including **Illustrated Adventure**, **Photo Adventure**, and **Portrait Story** (one AI-generated illustration per gameplay turn; Photo Adventure anchors the adventure to a starting scene photo, and Portrait Story casts a person from a starting portrait as the main character), with a collapsed **Word Games** settings group and **Fn+I** shortcut for the last selected game
-- device toolbar (**AI**, **Photos**, **Settings**, **Capture**, **Chat**, plus a **Falcon** button that appears after the offline model is installed) for switching between image and chat workflows
+- device toolbar (**Galleries**, **Settings**, **Capture**, **Chat**, **AutoBot**, plus a **Falcon** button when the offline model is installed) for switching between image, chat, and AutoBot workflows; **Galleries** opens a small AI Gallery / Photo Gallery chooser
+- **AutoBot** presence mode with **Calm** (M1), **Window Scene** (M6), and **Trivia** modes, Mote character, WIKI/JOKES/QUOTES/NWS/CHATBOT/MIX content sources, Groq daily request pacing, and a detached AutoBot chat using either the Groq key or DaliCam's existing selectable chat provider/model
+- browser **AutoBot** page (`/autobot`) for Mote chat, mode selection, current status, latest thought, trivia score, and quota view
 - QR code overlay in device settings for WebUI access, the eBay store, YouTube channel, and GitHub repository
 - idle screensaver with selectable timeout (10 seconds through 3 minutes), AI Gallery slideshow, live Camera preview, Mixed (Camera + AI) mode, and procedural Scope, Rain, Matrix Green, Matrix Amber, Jitter Bot, Story Bot, Orbit, Pulse, CRT, Tetriminos, Plasma, and Fractal animations; **Scope**, **Matrix Green**, **Jitter Bot**, and **Story Bot** are audio-reactive using the device output monitor
 - playable **Tetris vs CPU** device game with an AI opponent, ghost piece, Hold, wall kicks, T-spin detection, selectable starting level/speed, and remappable controls in the WebUI **Games** page
@@ -82,7 +84,7 @@ The main screen is the primary workflow screen.
 
 It includes:
 
-- a compact top toolbar over the preview with **AI**, **Photos**, **Settings**, **Capture**, and **Chat** buttons, plus a **Falcon** button when the offline model is installed
+- a compact top toolbar over the preview with **Galleries** (opens **AI Gallery** or **Photo Gallery**), **Settings**, **Capture**, **Chat**, and **AutoBot** buttons, plus a **Falcon** button when the offline model is installed
 - an aspect-preserving, letterboxed preview that fills the main content area
 - a slim prompt strip along the bottom for optional generation instructions
 - a compact header showing the app name, current model, Image Style, and status
@@ -192,8 +194,34 @@ The settings screen uses a compact scrollable row layout with collapsible sectio
 - **QR Codes** — opens a full-screen overlay with QR codes for the WebUI, eBay store, YouTube channel, and GitHub repository, plus the WebUI password hint
 - **Games** — opens **Tetris vs CPU** (also available with the **Fn+U** global hotkey)
 - **Falcon** — optional offline chat; press Enter/click to download the 56 MB Falcon-H1-Tiny-90M model from HuggingFace on demand. When installed, a **Falcon** toolbar button appears on the Home screen for basic offline chat with no API key. While the row shows **Installed**, press Enter/click twice to delete the downloaded model and free 56 MB. The model is stored in `~/.local/share/DaliCam/models/`. Falcon refuses to start if another local model server (for example Kesha) is running or if available RAM is below about 64 MB; close other apps and retry.
+- **AutoBot** — collapsed group for the Mote presence mode:
+  - **Groq key** — optional AutoBot-only Groq API key (not shared with the main image/chat provider selectors)
+  - **Bot chat** / **Bot model** — AutoBot chat provider/model; **Groq** is first/default, followed by the existing Gemini/OpenAI/Meta/DeepSeek providers and their chat models
+  - **Mode** — Calm (M1), Scene (M6), or Trivia
+  - **Source** — Chatbot, Wiki, Jokes, Quotes, Mix, or NWS
+  - **Req/day** — editable daily request limit (default 100; values above 100 display a paid-key warning because the free Groq tier caps near 100/day)
+  - **NWS/day** — number of NWS turns per day in Mix
+  - **Latitude** / **Longitude** — NWS coordinates for free forecast/alerts and the Mode 6 sky
+  - **Pause Groq** — pauses AutoBot Groq requests without closing AutoBot
 
-Up/Down moves between rows (skipping collapsed sections), Enter/Right opens a section or opens QR codes, Left collapses a section, Left/Right changes values, typing edits the active API or DeepSeek key, Backspace deletes characters, Enter saves on normal rows, and Esc returns. Global device hotkeys: **Fn+1** starts the screensaver immediately, **Fn+2** toggles READ mode, **Fn+3 / Fn+4** decrease / increase the universal Chatbot/Game Bot text size, **Fn+B** opens Chatbot, **Fn+E** opens Settings, **Fn+A** opens the AI Gallery, **Fn+W** opens the Photo/Capture Gallery, **Fn+O** opens camera capture, **Fn+Q** opens the WebUI QR popup, **Fn+H** toggles context-sensitive shortcut help, **Fn+P** toggles microphone recording, **Fn+J** takes a screenshot, **Fn+S/Fn+D** adjust volume, **Fn+U** opens the Games screen, **Fn+I** opens the selected Word Game, and **Fn+K** remains the Home key. Select **QR Codes** and press Enter/Right (or click it) to open the QR overlay; press Esc/Back or click the backdrop to close it. **Fn+P** starts and stops microphone recording directly from any natural-language text window (the image prompt box or Chat/Game Bot text input); when recording in Chat, stopping automatically transcribes, sends the message, and speaks the reply. For the on-device Chat/Game Bot toolbar, mode toggle, saved-session list, image viewer, and keyboard controls, see **Device Chat / Game Bot screen controls** below.
+Up/Down moves between rows (skipping collapsed sections), Enter/Right opens a section or opens QR codes, Left collapses a section, Left/Right changes values, typing edits the active API or DeepSeek key, Backspace deletes characters, Enter saves on normal rows, and Esc returns. Global device hotkeys: **Fn+1** starts the screensaver immediately, **Fn+2** toggles READ mode, **Fn+3 / Fn+4** decrease / increase the universal Chatbot/Game Bot text size, **Fn+5** opens AutoBot, **Fn+B** opens Chatbot, **Fn+E** opens Settings, **Fn+A** opens the AI Gallery, **Fn+W** opens the Photo/Capture Gallery, **Fn+O** opens camera capture, **Fn+Q** opens the WebUI QR popup, **Fn+H** toggles context-sensitive shortcut help, **Fn+P** toggles microphone recording, **Fn+J** takes a screenshot, **Fn+S/Fn+D** adjust volume, **Fn+U** opens the Games screen, **Fn+I** opens the selected Word Game, and **Fn+K** remains the Home key. Select **QR Codes** and press Enter/Right (or click it) to open the QR overlay; press Esc/Back or click the backdrop to close it. **Fn+P** starts and stops microphone recording directly from any natural-language text window (the image prompt box or Chat/Game Bot text input); when recording in Chat, stopping automatically transcribes, sends the message, and speaks the reply. For the on-device Chat/Game Bot toolbar, mode toggle, saved-session list, image viewer, and keyboard controls, see **Device Chat / Game Bot screen controls** below.
+
+### AutoBot
+
+**AutoBot** is a device-first Mote presence mode opened from the **AutoBot** Home toolbar button or **Fn+5**. AutoBot is only active while its screen is open, and it disables the screensaver while active.
+
+- **Calm (M1)** — typewriter thought text, blinking cursor, mood colour, auto-scroll/replay for long thoughts.
+- **Window Scene (M6)** — procedural room/window/Mote scene whose sky follows local time of day and NWS weather; cream speech bubble with chunked typewriter replay and a next-thought/status countdown.
+- **Trivia** — five categories (Science, History, Geography, Math, Words), multiple-choice questions with explanations, local answering, score/streak/best persistence, and next/new-game controls.
+
+Controls:
+- **Left/Right** (or **Z/C**) cycles **Calm → Scene → Trivia** and saves `autobot_mode`.
+- **Enter** (Calm/Scene) or **Tab** opens the detached **AutoBot Chat** overlay; inside chat type a message and press Enter to send, **Esc**/**Tab** closes.
+- **R** replays the current thought.
+- Trivia chooser: **Up/Down** or **1–5** selects a category, **Enter** starts. Trivia question: **A–D** or **1–4** answers; after answering **Enter/N** loads the next question and **G** returns to the new-game chooser.
+- **Esc** returns to Home.
+
+AutoBot chat uses the provider/model selected under **Settings → AutoBot** (Groq is available only there, not in the main Chat provider list). If Groq is selected it shares the AutoBot daily quota; choosing an existing DaliCam chat provider uses that provider's key/model without consuming Groq requests. AutoBot thoughts/trivia use Groq (`openai/gpt-oss-20b`), with free WIKI/JOKES/QUOTES/NWS fetches falling back to chatbot if a source fails. A successful chat reply briefly appears in the active Calm/Scene view before the normal thought playback resumes.
 
 ### Games
 
@@ -308,6 +336,7 @@ The WebUI home page contains:
 - **Storage cleanup** controls for thumbnail cache and temporary files
 - **Online Listings** button for the separate listing workspace
 - **Games** button for the detached Game Bot (Word Games & Stories presets) and Tetris settings/key remapping
+- **AutoBot** button/page for the detached Mote chat window, mode selector, latest thought, trivia score, and quota view
 - **Open adventure gallery** button for the WebUI Game Bot illustration gallery (`/adventures`)
 
 ### WebUI Games page
@@ -321,6 +350,10 @@ Open **Games** from the top navigation on the Home page (or `/games`). This page
   - Changes save to the `[games]` section of `settings.ini`.
 - **Adventure Gallery** link for browsing illustrations generated by **Illustrated Adventure**, **Photo Adventure**, and **Portrait Story**, saved in the dedicated `adventures/` folder with prompt/provider/model/game metadata. Starting photos remain in the normal Camera/Uploads galleries.
 
+
+### WebUI AutoBot page
+
+Open **AutoBot** from the top navigation or `/autobot`. The page provides a detached Mote chat window using AutoBot's own provider/model settings, a device mode selector (Calm / Scene / Trivia), current daily request usage, latest private thought, trivia score/current question, and links to Settings → AutoBot (Groq). AutoBot groq free-tier limit warnings appear here and on the Settings page.
 
 ### WebUI prompt box
 
@@ -687,6 +720,11 @@ Typical paths:
 - `~/.local/share/DaliCam/temp/` — temporary render/voice/API files and derived thumbnail cache (`temp/thumbnails/`); cleanable from WebUI Storage settings
 - `~/.local/share/DaliCam/logs/` — runtime logs (including `falcon-server.log`)
 - `~/.local/share/DaliCam/models/` — optional downloaded offline Falcon GGUF model
+- `~/.local/share/DaliCam/autobot/memory.ini` — AutoBot memory, mood, wonders, and UTC-day Groq quota state
+- `~/.local/share/DaliCam/autobot/history.ini` — AutoBot 12-thought history
+- `~/.local/share/DaliCam/autobot/chat.ini` — AutoBot detached chat history and thread state
+- `~/.local/share/DaliCam/autobot/trivia.ini` — AutoBot trivia score/streak/current question
+- `~/.local/share/DaliCam/autobot/weather.ini` — cached NWS forecast/alerts for Mode 6 and NWS content
 - `~/.local/share/DaliCam/listings/uploads/` — Online Listings item images
 - `~/.local/share/DaliCam/listings/personalities.ini` — saved listing styles (file name kept for compatibility)
 - `~/.local/share/DaliCam/listings/state.ini` — active listing image, custom instructions, and last draft

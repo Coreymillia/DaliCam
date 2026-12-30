@@ -11,6 +11,7 @@
 #include <filesystem>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace app {
 
@@ -24,7 +25,20 @@ struct GroqCompletionResult {
     std::uint32_t total_tokens{0};
 };
 
+struct GroqMessage {
+    std::string role;
+    std::string content;
+};
+
 int groq_completion_budget(std::size_t prompt_chars, int configured_max_tokens);
+
+GroqCompletionResult groq_chat_completion_messages(
+    std::string_view api_key,
+    const std::vector<GroqMessage>& messages,
+    int max_completion_tokens,
+    double temperature,
+    const std::filesystem::path& temp_dir,
+    std::string_view model = {});
 
 GroqCompletionResult groq_chat_completion(std::string_view api_key,
                                           std::string_view prompt,

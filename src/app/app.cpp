@@ -328,7 +328,8 @@ private:
 
         if (key == platform::kKeyChatbot || key == platform::kKeySettings ||
             key == platform::kKeyAiGallery || key == platform::kKeyCaptureGallery ||
-            key == platform::kKeyGames || key == platform::kKeyWordGames) {
+            key == platform::kKeyGames || key == platform::kKeyWordGames ||
+            key == platform::kKeyAutoBot) {
             if (!long_pressed) {
                 toast_->hide();
                 if (help_popup_->visible()) {
@@ -339,6 +340,9 @@ private:
                 }
                 if (key == platform::kKeyChatbot) {
                     view_model_.show_chat_page();
+                }
+                else if (key == platform::kKeyAutoBot) {
+                    view_model_.show_autobot_page();
                 }
                 else if (key == platform::kKeySettings) {
                     view_model_.show_butter_page();

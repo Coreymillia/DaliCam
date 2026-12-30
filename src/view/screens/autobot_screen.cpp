@@ -57,6 +57,7 @@ AutoBotScreen::AutoBotScreen(viewmodel::BaseViewModel& view_model_ref,
     const auto snapshot = engine->snapshot();
     weather_ = snapshot.weather;
     trivia_ = snapshot.trivia;
+    autobot_chat_ = snapshot.chat;
     trivia_chooser_active_ = !trivia_.have_question;
     trivia_selected_category_ = std::min<std::size_t>(trivia_.session_category, 4);
     worker_state_->suspend_thoughts.store(is_trivia_mode(mode_index_));
@@ -286,6 +287,96 @@ void AutoBotScreen::build_content(lv_obj_t* content) {
     lv_obj_set_style_text_font(trivia_result_label_, result_font ? result_font : &lv_font_montserrat_10, 0);
     lv_obj_set_style_text_color(trivia_result_label_, lv_color_hex(0xc8c8c8), 0);
     lv_obj_align(trivia_result_label_, LV_ALIGN_TOP_LEFT, 6, 109);
+
+    // AutoBot chat overlay.
+    chat_view_ = lv_obj_create(panel);
+    lv_obj_remove_style_all(chat_view_);
+    lv_obj_set_size(chat_view_, LV_PCT(100), LV_PCT(100));
+    lv_obj_clear_flag(chat_view_, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_style_bg_color(chat_view_, lv_color_hex(0x0e1014), 0);
+    lv_obj_set_style_bg_opa(chat_view_, LV_OPA_COVER, 0);
+    lv_obj_add_flag(chat_view_, LV_OBJ_FLAG_HIDDEN);
+
+    chat_title_label_ = lv_label_create(chat_view_);
+    lv_label_set_text(chat_title_label_, "AutoBot Chat");
+    lv_obj_set_width(chat_title_label_, 120);
+    lv_label_set_long_mode(chat_title_label_, LV_LABEL_LONG_DOT);
+    const lv_font_t* chat_title_font = assets().load_standard_font(9, app::StandardFontWeight::Bold);
+    lv_obj_set_style_text_font(chat_title_label_, chat_title_font ? chat_title_font : &lv_font_montserrat_10, 0);
+    lv_obj_set_style_text_color(chat_title_label_, lv_color_hex(0x8fe0c8), 0);
+    lv_obj_align(chat_title_label_, LV_ALIGN_TOP_LEFT, 6, 3);
+
+    chat_provider_label_ = lv_label_create(chat_view_);
+    lv_label_set_text(chat_provider_label_, "");
+    lv_obj_set_width(chat_provider_label_, 180);
+    lv_label_set_long_mode(chat_provider_label_, LV_LABEL_LONG_DOT);
+    lv_obj_set_style_text_align(chat_provider_label_, LV_TEXT_ALIGN_RIGHT, 0);
+    const lv_font_t* chat_provider_font = assets().load_standard_font(7, app::StandardFontWeight::Regular);
+    lv_obj_set_style_text_font(chat_provider_label_, chat_provider_font ? chat_provider_font : &lv_font_montserrat_10, 0);
+    lv_obj_set_style_text_color(chat_provider_label_, lv_color_hex(0x9aa0aa), 0);
+    lv_obj_align(chat_provider_label_, LV_ALIGN_TOP_RIGHT, -5, 4);
+
+    chat_messages_panel_ = lv_obj_create(chat_view_);
+    lv_obj_remove_style_all(chat_messages_panel_);
+    lv_obj_set_size(chat_messages_panel_, 312, 82);
+    lv_obj_align(chat_messages_panel_, LV_ALIGN_TOP_MID, 0, 18);
+    lv_obj_set_style_radius(chat_messages_panel_, 5, 0);
+    lv_obj_set_style_bg_color(chat_messages_panel_, lv_color_hex(0x11141a), 0);
+    lv_obj_set_style_bg_opa(chat_messages_panel_, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(chat_messages_panel_, 1, 0);
+    lv_obj_set_style_border_color(chat_messages_panel_, lv_color_hex(0x3d4250), 0);
+    lv_obj_set_style_pad_all(chat_messages_panel_, 3, 0);
+    lv_obj_set_style_pad_row(chat_messages_panel_, 3, 0);
+    lv_obj_add_flag(chat_messages_panel_, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_scroll_dir(chat_messages_panel_, LV_DIR_VER);
+    lv_obj_set_scrollbar_mode(chat_messages_panel_, LV_SCROLLBAR_MODE_AUTO);
+    lv_obj_set_flex_flow(chat_messages_panel_, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_flex_align(chat_messages_panel_,
+                          LV_FLEX_ALIGN_START,
+                          LV_FLEX_ALIGN_START,
+                          LV_FLEX_ALIGN_START);
+
+    chat_status_label_ = lv_label_create(chat_view_);
+    lv_label_set_text(chat_status_label_, "Enter send   Esc close");
+    lv_obj_set_width(chat_status_label_, 312);
+    lv_label_set_long_mode(chat_status_label_, LV_LABEL_LONG_DOT);
+    lv_obj_set_style_text_align(chat_status_label_, LV_TEXT_ALIGN_CENTER, 0);
+    const lv_font_t* chat_status_font = assets().load_standard_font(7, app::StandardFontWeight::Regular);
+    lv_obj_set_style_text_font(chat_status_label_, chat_status_font ? chat_status_font : &lv_font_montserrat_10, 0);
+    lv_obj_set_style_text_color(chat_status_label_, lv_color_hex(0x9aa0aa), 0);
+    lv_obj_align(chat_status_label_, LV_ALIGN_TOP_MID, 0, 101);
+
+    chat_input_textarea_ = lv_textarea_create(chat_view_);
+    lv_obj_set_size(chat_input_textarea_, 250, 22);
+    lv_obj_align(chat_input_textarea_, LV_ALIGN_BOTTOM_LEFT, 4, -3);
+    lv_textarea_set_one_line(chat_input_textarea_, true);
+    lv_textarea_set_max_length(chat_input_textarea_, 400);
+    lv_textarea_set_placeholder_text(chat_input_textarea_, "Message AutoBot...");
+    const lv_font_t* chat_input_font = assets().load_standard_font(10, app::StandardFontWeight::Regular);
+    lv_obj_set_style_text_font(chat_input_textarea_, chat_input_font ? chat_input_font : &lv_font_montserrat_10, 0);
+    lv_obj_set_style_bg_color(chat_input_textarea_, lv_color_hex(0x181c24), 0);
+    lv_obj_set_style_text_color(chat_input_textarea_, lv_color_hex(0xf0f0f0), 0);
+    lv_obj_set_style_radius(chat_input_textarea_, 5, 0);
+    lv_obj_set_style_border_width(chat_input_textarea_, 2, 0);
+    lv_obj_set_style_border_color(chat_input_textarea_, lv_color_hex(0x63e2b7), 0);
+    lv_obj_set_style_pad_left(chat_input_textarea_, 5, 0);
+    lv_obj_set_style_pad_right(chat_input_textarea_, 5, 0);
+    lv_obj_set_style_pad_top(chat_input_textarea_, 1, 0);
+    lv_obj_set_style_pad_bottom(chat_input_textarea_, 1, 0);
+
+    chat_send_button_ = lv_button_create(chat_view_);
+    lv_obj_remove_style_all(chat_send_button_);
+    lv_obj_set_size(chat_send_button_, 58, 22);
+    lv_obj_align(chat_send_button_, LV_ALIGN_BOTTOM_RIGHT, -4, -3);
+    lv_obj_set_style_radius(chat_send_button_, 5, 0);
+    lv_obj_set_style_bg_color(chat_send_button_, lv_color_hex(0x63e2b7), 0);
+    lv_obj_set_style_bg_opa(chat_send_button_, LV_OPA_COVER, 0);
+    chat_send_label_ = lv_label_create(chat_send_button_);
+    lv_label_set_text(chat_send_label_, "Send");
+    const lv_font_t* chat_send_font = assets().load_standard_font(9, app::StandardFontWeight::Bold);
+    lv_obj_set_style_text_font(chat_send_label_, chat_send_font ? chat_send_font : &lv_font_montserrat_10, 0);
+    lv_obj_set_style_text_color(chat_send_label_, lv_color_hex(0x0e1014), 0);
+    lv_obj_center(chat_send_label_);
 }
 
 void AutoBotScreen::start_worker(std::unique_ptr<app::AutoBotEngine> engine) {
@@ -299,9 +390,12 @@ void AutoBotScreen::start_worker(std::unique_ptr<app::AutoBotEngine> engine) {
         }
         while (!state->cancelled.load()) {
             bool do_trivia = false;
+            bool do_chat = false;
             bool do_thought = false;
             std::uint8_t trivia_category = 0;
             std::uint64_t trivia_sequence = 0;
+            std::string chat_text;
+            std::uint64_t chat_sequence = 0;
             {
                 std::unique_lock<std::mutex> lock(state->mutex);
                 while (!state->cancelled.load()) {
@@ -311,6 +405,12 @@ void AutoBotScreen::start_worker(std::unique_ptr<app::AutoBotEngine> engine) {
                         trivia_sequence = state->trivia_request_sequence;
                         break;
                     }
+                    if (state->chat_request_pending) {
+                        do_chat = true;
+                        chat_text = state->chat_request_text;
+                        chat_sequence = state->chat_request_sequence;
+                        break;
+                    }
                     if (state->suspend_thoughts.load()) {
                         was_suspended = true;
                         state->cv.wait_for(lock,
@@ -318,6 +418,7 @@ void AutoBotScreen::start_worker(std::unique_ptr<app::AutoBotEngine> engine) {
                                            [&state]() {
                                                return state->cancelled.load() ||
                                                       state->trivia_request_pending ||
+                                                      state->chat_request_pending ||
                                                       !state->suspend_thoughts.load();
                                            });
                         continue;
@@ -338,6 +439,7 @@ void AutoBotScreen::start_worker(std::unique_ptr<app::AutoBotEngine> engine) {
                                        [&state]() {
                                            return state->cancelled.load() ||
                                                   state->trivia_request_pending ||
+                                                  state->chat_request_pending ||
                                                   !state->suspend_thoughts.load();
                                        });
                 }
@@ -352,6 +454,16 @@ void AutoBotScreen::start_worker(std::unique_ptr<app::AutoBotEngine> engine) {
                     state->trivia_result = result;
                     state->trivia_completed_sequence = trivia_sequence;
                     state->trivia_request_pending = false;
+                }
+                continue;
+            }
+            if (do_chat) {
+                auto result = engine->generate_chat(chat_text, state->cancelled);
+                {
+                    std::lock_guard<std::mutex> lock(state->mutex);
+                    state->chat_result = result;
+                    state->chat_completed_sequence = chat_sequence;
+                    state->chat_request_pending = false;
                 }
                 continue;
             }
@@ -633,9 +745,27 @@ void AutoBotScreen::refresh_countdown() {
     lv_label_set_text(next_label_, text.c_str());
 }
 
+void AutoBotScreen::update_worker_suspend() {
+    if (!worker_state_) {
+        return;
+    }
+    worker_state_->suspend_thoughts.store(is_trivia_mode(mode_index_) || chat_open_);
+    worker_state_->cv.notify_all();
+}
+
 void AutoBotScreen::refresh_mode_ui() {
     if (!calm_view_ || !scene_view_) {
         return;
+    }
+    if (chat_open_ && chat_view_) {
+        lv_obj_remove_flag(chat_view_, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_move_foreground(chat_view_);
+        view_model().set_header_status("BOT CHAT");
+        refresh_chat_ui();
+        return;
+    }
+    if (chat_view_) {
+        lv_obj_add_flag(chat_view_, LV_OBJ_FLAG_HIDDEN);
     }
     if (is_scene_mode(mode_index_)) {
         lv_obj_add_flag(calm_view_, LV_OBJ_FLAG_HIDDEN);
@@ -683,10 +813,7 @@ void AutoBotScreen::set_mode_index(std::size_t index, bool persist) {
             LOG_WARN("autobot: failed to save mode: {}", error);
         }
     }
-    if (worker_state_) {
-        worker_state_->suspend_thoughts.store(is_trivia_mode(mode_index_));
-        worker_state_->cv.notify_all();
-    }
+    update_worker_suspend();
     refresh_mode_ui();
     if (is_trivia_mode(mode_index_)) {
         refresh_trivia_ui();
@@ -1024,12 +1151,187 @@ void AutoBotScreen::handle_trivia_key(uint32_t key) {
     }
 }
 
+void AutoBotScreen::refresh_chat_input() {
+    if (!chat_input_textarea_) {
+        return;
+    }
+    lv_textarea_set_text(chat_input_textarea_, chat_input_buffer_.c_str());
+    lv_textarea_set_cursor_pos(chat_input_textarea_, LV_TEXTAREA_CURSOR_LAST);
+}
+
+void AutoBotScreen::refresh_chat_ui() {
+    if (!chat_view_) {
+        return;
+    }
+    if (chat_messages_panel_) {
+        lv_obj_clean(chat_messages_panel_);
+        if (autobot_chat_.messages.empty()) {
+            auto* hint = lv_label_create(chat_messages_panel_);
+            lv_label_set_text(hint, "Say hello to Mote.\nAutoBot chat uses its own chat provider/model.");
+            lv_obj_set_width(hint, LV_PCT(100));
+            lv_label_set_long_mode(hint, LV_LABEL_LONG_WRAP);
+            lv_obj_set_style_text_align(hint, LV_TEXT_ALIGN_CENTER, 0);
+            const lv_font_t* hint_font = assets().load_standard_font(8, app::StandardFontWeight::Regular);
+            lv_obj_set_style_text_font(hint, hint_font ? hint_font : &lv_font_montserrat_10, 0);
+            lv_obj_set_style_text_color(hint, lv_color_hex(0x9aa0aa), 0);
+        }
+        else {
+            for (const auto& message : autobot_chat_.messages) {
+                const bool assistant = message.role == "assistant";
+                auto* card = lv_obj_create(chat_messages_panel_);
+                lv_obj_remove_style_all(card);
+                lv_obj_set_width(card, LV_PCT(100));
+                lv_obj_set_height(card, LV_SIZE_CONTENT);
+                lv_obj_clear_flag(card, LV_OBJ_FLAG_SCROLLABLE);
+                lv_obj_set_style_radius(card, 4, 0);
+                lv_obj_set_style_bg_color(card, lv_color_hex(assistant ? 0x1d2b22 : 0x1d3b66), 0);
+                lv_obj_set_style_bg_opa(card, LV_OPA_COVER, 0);
+                lv_obj_set_style_border_width(card, 1, 0);
+                lv_obj_set_style_border_color(card, lv_color_hex(assistant ? 0x34533f : 0x2f5a94), 0);
+                lv_obj_set_style_pad_all(card, 3, 0);
+                auto* label = lv_label_create(card);
+                lv_obj_set_width(label, LV_PCT(100));
+                lv_label_set_long_mode(label, LV_LABEL_LONG_WRAP);
+                const lv_font_t* font = assets().load_standard_font(9, app::StandardFontWeight::Regular);
+                lv_obj_set_style_text_font(label, font ? font : &lv_font_montserrat_10, 0);
+                lv_obj_set_style_text_color(label, lv_color_hex(0xf0f0f0), 0);
+                const std::string text = (assistant ? "Mote: " : "You: ") + message.content;
+                lv_label_set_text(label, text.c_str());
+            }
+            lv_obj_update_layout(chat_messages_panel_);
+            lv_obj_scroll_to_y(chat_messages_panel_, LV_COORD_MAX, LV_ANIM_OFF);
+        }
+    }
+    if (chat_provider_label_) {
+        const auto provider = settings_.autobot_chat_provider.empty()
+                                  ? std::string("groq")
+                                  : settings_.autobot_chat_provider;
+        std::string provider_name = "Groq";
+        if (provider != "groq") {
+            const auto enum_provider = provider == "openai"
+                                           ? app::ChatProvider::OpenAI
+                                           : (provider == "meta"
+                                                  ? app::ChatProvider::Meta
+                                                  : (provider == "deepseek"
+                                                         ? app::ChatProvider::DeepSeek
+                                                         : app::ChatProvider::Gemini));
+            provider_name = std::string(app::chat_provider_label(enum_provider));
+        }
+        std::string model = settings_.autobot_chat_model;
+        if (model.size() > 24) {
+            model.resize(21);
+            model += "...";
+        }
+        const std::string text = provider_name + " • " + model;
+        lv_label_set_text(chat_provider_label_, text.c_str());
+    }
+    if (chat_status_label_) {
+        std::string text = "Enter send   Esc close";
+        std::uint32_t color = 0x9aa0aa;
+        if (chat_request_in_flight_) {
+            text = "Thinking...";
+            color = 0xf2c97d;
+        }
+        else if (!chat_status_.empty()) {
+            text = chat_status_;
+            color = 0xff9a7a;
+        }
+        lv_label_set_text(chat_status_label_, text.c_str());
+        lv_obj_set_style_text_color(chat_status_label_, lv_color_hex(color), 0);
+    }
+    if (chat_send_label_) {
+        lv_label_set_text(chat_send_label_, chat_request_in_flight_ ? "..." : "Send");
+    }
+    refresh_chat_input();
+}
+
+void AutoBotScreen::open_autobot_chat() {
+    if (chat_open_ || !chat_view_) {
+        return;
+    }
+    chat_open_ = true;
+    chat_input_buffer_.clear();
+    chat_status_.clear();
+    refresh_chat_ui();
+    update_worker_suspend();
+    refresh_mode_ui();
+}
+
+void AutoBotScreen::close_autobot_chat() {
+    if (!chat_open_ || chat_request_in_flight_) {
+        return;
+    }
+    chat_open_ = false;
+    chat_input_buffer_.clear();
+    chat_status_.clear();
+    refresh_mode_ui();
+    update_worker_suspend();
+}
+
+void AutoBotScreen::send_autobot_chat() {
+    if (!chat_open_ || chat_request_in_flight_ || !worker_state_) {
+        return;
+    }
+    const auto message = trim_copy(chat_input_buffer_);
+    if (message.empty()) {
+        chat_status_ = "Type a message first";
+        refresh_chat_ui();
+        return;
+    }
+    pending_chat_text_ = message;
+    chat_input_buffer_.clear();
+    chat_status_.clear();
+    chat_request_in_flight_ = true;
+    ++chat_request_sequence_;
+    {
+        std::lock_guard<std::mutex> lock(worker_state_->mutex);
+        worker_state_->chat_request_pending = true;
+        worker_state_->chat_request_text = message;
+        worker_state_->chat_request_sequence = chat_request_sequence_;
+        worker_state_->suspend_thoughts.store(true);
+    }
+    worker_state_->cv.notify_all();
+    refresh_chat_ui();
+}
+
 bool AutoBotScreen::handle_key(uint32_t key, bool long_pressed) {
     if (key == platform::kKeyPrintScreen) {
         return false;
     }
     if (long_pressed) {
         return false;
+    }
+    if (chat_open_) {
+        if (key == LV_KEY_ESC || key == '\t') {
+            close_autobot_chat();
+            return true;
+        }
+        if (chat_request_in_flight_) {
+            return true;
+        }
+        if (key == LV_KEY_ENTER || key == '\r' || key == '\n') {
+            send_autobot_chat();
+            return true;
+        }
+        if (key == LV_KEY_BACKSPACE || key == LV_KEY_DEL || key == 8u) {
+            if (!chat_input_buffer_.empty()) {
+                chat_input_buffer_.pop_back();
+                refresh_chat_input();
+            }
+            return true;
+        }
+        if (key >= 32 && key <= 126) {
+            if (chat_input_buffer_.size() < 400) {
+                chat_input_buffer_.push_back(static_cast<char>(key));
+                refresh_chat_input();
+            }
+            return true;
+        }
+        return true;
+    }
+    if (key == '\t') {
+        open_autobot_chat();
+        return true;
     }
     if (key == LV_KEY_ESC) {
         view_model().show_apple_page();
@@ -1045,6 +1347,10 @@ bool AutoBotScreen::handle_key(uint32_t key, bool long_pressed) {
     }
     if (is_trivia_mode(mode_index_)) {
         handle_trivia_key(key);
+        return true;
+    }
+    if (key == LV_KEY_ENTER || key == '\r' || key == '\n') {
+        open_autobot_chat();
         return true;
     }
     if (key == 'r' || key == 'R') {
@@ -1145,9 +1451,81 @@ void AutoBotScreen::timer_cb(lv_timer_t* timer) {
                 screen->refresh_trivia_ui();
             }
         }
+        if (screen->chat_request_in_flight_) {
+            bool completed = false;
+            app::AutoBotChatResult chat_result;
+            {
+                std::lock_guard<std::mutex> lock(screen->worker_state_->mutex);
+                if (screen->worker_state_->chat_completed_sequence ==
+                    screen->chat_request_sequence_) {
+                    chat_result = screen->worker_state_->chat_result;
+                    completed = true;
+                }
+            }
+            if (completed) {
+                screen->chat_request_in_flight_ = false;
+                if (chat_result.status == app::AutoBotChatResult::Status::Ok) {
+                    screen->autobot_chat_ = chat_result.chat;
+                    screen->pending_chat_text_.clear();
+                    screen->chat_status_.clear();
+                    if (AutoBotScreen::is_trivia_mode(screen->mode_index_)) {
+                        screen->refresh_chat_ui();
+                    }
+                    else {
+                        screen->transient_active_ = true;
+                        screen->transient_previous_thought_ = screen->current_thought_;
+                        screen->transient_previous_mood_ = screen->current_mood_;
+                        screen->transient_until_ms_ = lv_tick_get() + 6000;
+                        screen->current_thought_ = chat_result.reply;
+                        if (screen->current_mood_.empty()) {
+                            screen->current_mood_ = "curious";
+                        }
+                        screen->chat_open_ = false;
+                        screen->update_worker_suspend();
+                        screen->refresh_mode_ui();
+                        screen->start_typing(screen->current_thought_,
+                                             screen->current_mood_);
+                    }
+                }
+                else {
+                    switch (chat_result.status) {
+                        case app::AutoBotChatResult::Status::SkippedPaused:
+                            screen->chat_status_ = "Groq is paused";
+                            break;
+                        case app::AutoBotChatResult::Status::SkippedNoKey:
+                            screen->chat_status_ = "Groq key not set";
+                            break;
+                        case app::AutoBotChatResult::Status::SkippedQuota:
+                            screen->chat_status_ = "Daily limit reached";
+                            break;
+                        case app::AutoBotChatResult::Status::Cancelled:
+                            screen->chat_status_ = "Cancelled";
+                            break;
+                        default:
+                            screen->chat_status_ = chat_result.error.empty()
+                                                       ? "Chat failed"
+                                                       : chat_result.error;
+                            break;
+                    }
+                    screen->chat_input_buffer_ = screen->pending_chat_text_;
+                    screen->pending_chat_text_.clear();
+                    screen->refresh_chat_ui();
+                }
+            }
+        }
+    }
+    const std::uint32_t now = lv_tick_get();
+    if (screen->transient_active_ &&
+        static_cast<std::int32_t>(now - screen->transient_until_ms_) >= 0) {
+        screen->transient_active_ = false;
+        screen->current_thought_ = screen->transient_previous_thought_;
+        screen->current_mood_ = screen->transient_previous_mood_;
+        if (!screen->chat_open_ &&
+            !AutoBotScreen::is_trivia_mode(screen->mode_index_)) {
+            screen->start_typing(screen->current_thought_, screen->current_mood_);
+        }
     }
     screen->tick_typewriter();
-    const std::uint32_t now = lv_tick_get();
     if (AutoBotScreen::is_scene_mode(screen->mode_index_) &&
         static_cast<std::int32_t>(now - screen->last_scene_ms_) >= 90) {
         screen->last_scene_ms_ = now;

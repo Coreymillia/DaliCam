@@ -15,6 +15,7 @@
 #include <cstdint>
 #include <ctime>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace app {
@@ -24,6 +25,7 @@ struct AutoBotSnapshot {
     std::vector<platform::autobot::HistoryEntry> history;
     platform::autobot::WeatherCache weather;
     platform::autobot::TriviaState trivia;
+    platform::autobot::ChatState chat;
 };
 
 struct AutoBotGenerationResult {
@@ -64,6 +66,31 @@ struct AutoBotTriviaResult {
     platform::autobot::TriviaState trivia;
 };
 
+struct AutoBotChatResult {
+    enum class Status {
+        Ok,
+        SkippedPaused,
+        SkippedNoKey,
+        SkippedQuota,
+        Failed,
+        Cancelled,
+    };
+
+    Status status{Status::Failed};
+    std::string reply;
+    std::string error;
+    int http_code{0};
+    std::uint32_t day_count{0};
+    platform::autobot::ChatState chat;
+};
+
+AutoBotChatResult send_autobot_chat_request(const Settings& settings,
+                                            const Paths& paths,
+                                            platform::autobot::Memory& memory,
+                                            platform::autobot::ChatState& chat,
+                                            std::string_view user_text,
+                                            const std::atomic_bool* cancelled = nullptr);
+
 class AutoBotEngine {
 public:
     AutoBotEngine(const Paths& paths, const Settings& settings);
@@ -73,6 +100,8 @@ public:
     AutoBotGenerationResult generate_thought(const std::atomic_bool& cancelled);
     AutoBotTriviaResult generate_trivia(std::uint8_t category,
                                         const std::atomic_bool& cancelled);
+    AutoBotChatResult generate_chat(std::string_view user_text,
+                                    const std::atomic_bool& cancelled);
 
     // Delay before the next automatic thought attempt.
     std::uint32_t next_delay_seconds(std::time_t now,

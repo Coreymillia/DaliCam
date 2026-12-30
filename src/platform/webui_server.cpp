@@ -8,6 +8,9 @@
 
 #include "camera_capture.h"
 #include "../app/adventure_image.h"
+#include "../app/autobot_engine.h"
+#include "../app/autobot_quota.h"
+#include "../app/autobot_trivia.h"
 #include "../app/chat_client.h"
 #include "../app/gemini_client.h"
 #include "../app/gemini_video_client.h"
@@ -20,6 +23,7 @@
 #include "../app/settings.h"
 #include "../app/word_games.h"
 #include "../app/sync_state.h"
+#include "autobot_store.h"
 #include "chat_store.h"
 #include "listings_store.h"
 #include "video_store.h"
@@ -1963,6 +1967,87 @@ bool ImageViewerServer::handle_client(int client_fd) {
         (void) app::load_sync_state(state_path_, state, state_error);
         const auto body = build_state_json(state, current_image_from_state());
         return send_text(client_fd, 200, "OK", "application/json", body);
+    }
+
+    if (request.method == "GET" && path == "/autobot") {
+        return send_text(client_fd, 200, "OK", "text/html; charset=utf-8", build_autobot_page());
+    }
+
+    if (request.method == "POST" && path == "/autobot/chat") {
+        const auto settings = load_settings_snapshot();
+        const auto fields = parse_urlencoded_form(request.body);
+        const auto it = fields.find("message");
+        const auto message = it == fields.end() ? std::string() : trim(it->second);
+        if (message.empty()) {
+            const auto body = build_autobot_page(
+                message_box("AutoBot chat", "Type a message first.", false));
+            return send_text(client_fd, 400, "Bad Request", "text/html; charset=utf-8", body);
+        }
+        app::Paths autobot_paths(settings_path_.parent_path());
+        const auto root = autobot_paths.autobot_dir();
+        platform::autobot::Memory memory;
+        platform::autobot::ChatState chat;
+        std::string store_error;
+        (void) platform::autobot::ensure_directories(root, store_error);
+        (void) platform::autobot::load_memory(root, memory, store_error);
+        (void) platform::autobot::load_chat(root, chat, store_error);
+        const auto result = app::send_autobot_chat_request(settings,
+                                                           autobot_paths,
+                                                           memory,
+                                                           chat,
+                                                           message,
+                                                           nullptr);
+        std::string save_error;
+        (void) platform::autobot::save_memory(root, memory, save_error);
+        if (result.status == app::AutoBotChatResult::Status::Ok) {
+            (void) platform::autobot::save_chat(root, chat, save_error);
+        }
+        const bool ok = result.status == app::AutoBotChatResult::Status::Ok;
+        const std::string detail = ok
+                                       ? "AutoBot replied and saved the conversation."
+                                       : (result.error.empty() ? "AutoBot chat failed." : result.error);
+        const auto body = build_autobot_page(message_box(ok ? "AutoBot chat" : "AutoBot chat failed",
+                                                         detail,
+                                                         ok));
+        return send_text(client_fd, ok ? 200 : 502, ok ? "OK" : "Bad Gateway",
+                         "text/html; charset=utf-8", body);
+    }
+
+    if (request.method == "POST" && path == "/autobot/mode") {
+        auto settings = load_settings_snapshot();
+        const auto fields = parse_urlencoded_form(request.body);
+        const auto it = fields.find("mode");
+        const auto mode = lowercase(trim(it == fields.end() ? std::string() : it->second));
+        if (!app::Settings::is_supported_autobot_mode(mode)) {
+            const auto body = build_autobot_page(
+                message_box("AutoBot mode not saved", "Choose Calm, Scene, or Trivia.", false));
+            return send_text(client_fd, 400, "Bad Request", "text/html; charset=utf-8", body);
+        }
+        settings.autobot_mode = mode;
+        std::string save_error;
+        if (!settings.save(settings_path_, save_error)) {
+            const auto body = build_autobot_page(
+                message_box("AutoBot mode not saved", save_error, false));
+            return send_text(client_fd, 500, "Internal Server Error", "text/html; charset=utf-8", body);
+        }
+        const auto body = build_autobot_page(
+            message_box("AutoBot mode saved", "AutoBot mode will use this setting the next time it opens on the device.", true));
+        return send_text(client_fd, 200, "OK", "text/html; charset=utf-8", body);
+    }
+
+    if (request.method == "POST" && path == "/autobot/clear-chat") {
+        app::Paths autobot_paths(settings_path_.parent_path());
+        const auto root = autobot_paths.autobot_dir();
+        platform::autobot::ChatState chat;
+        std::string save_error;
+        if (!platform::autobot::save_chat(root, chat, save_error)) {
+            const auto body = build_autobot_page(
+                message_box("AutoBot chat not cleared", save_error, false));
+            return send_text(client_fd, 500, "Internal Server Error", "text/html; charset=utf-8", body);
+        }
+        const auto body = build_autobot_page(
+            message_box("AutoBot chat cleared", "Saved AutoBot chat history was cleared.", true));
+        return send_text(client_fd, 200, "OK", "text/html; charset=utf-8", body);
     }
 
     if (request.method == "GET" && path == "/listings") {
@@ -5004,7 +5089,7 @@ summary .small{font-weight:400;}
 .empty{color:#999;text-align:center;padding:24px 8px;}
 </style></head><body>
 <header><div><h1>Chatbot</h1><div class="sub">Text chat with your selected provider, model, and chat persona.</div></div>
-<div class="actions" style="margin-top:0"><a class="button" href="/">Back to DaliCam Home</a><a class="button" href="/games">Games</a></div></header>
+<div class="actions" style="margin-top:0"><a class="button" href="/">Back to DaliCam Home</a><a class="button" href="/games">Games</a><a class="button" href="/autobot">AutoBot</a></div></header>
 <main>
 <div class="layout">
 <section class="card">
@@ -5902,6 +5987,7 @@ std::string ImageViewerServer::build_settings_page(
          << "<a class=\"button\" href=\"/uploads\">Open uploads gallery</a>"
          << "<a class=\"button\" href=\"/video-gallery\">Open video gallery</a>"
          << "<a class=\"button\" href=\"/listings\">Open Online Listings</a>"
+         << "<a class=\"button\" href=\"/autobot\">Open AutoBot</a>"
          << "</div></form>"
          << "<div style=\"margin-top:14px;border-top:1px solid #2a2a2a;padding-top:12px\">"
          << "<div class=\"section-title\"><strong>Storage cleanup</strong><span class=\"small\">Caches only</span></div>"
@@ -5984,6 +6070,7 @@ code{background:#222;padding:2px 6px;border-radius:4px;}
 <header><div><h1>Games</h1><div class="small">Detached Game Bot, Tetris vs CPU, and device game settings.</div></div>
 <div class="actions" style="margin-top:0"><a class="button" href="/">Home</a>
 <a class="button" href="/chatbot">Chatbot</a>
+<a class="button" href="/autobot">AutoBot</a>
 <a class="button" href="/adventures">Adventure Gallery</a>
 <a class="button" href="/listings">Online Listings</a></div></header><main>
 )HTML";
@@ -6388,6 +6475,206 @@ loadGameBot();
     return html.str();
 }
 
+std::string ImageViewerServer::build_autobot_page(std::optional<std::string> message) const {
+    const auto settings = load_settings_snapshot();
+    app::Paths autobot_paths(settings_path_.parent_path());
+    const auto root = autobot_paths.autobot_dir();
+    platform::autobot::Memory memory;
+    platform::autobot::ChatState chat;
+    platform::autobot::TriviaState trivia;
+    std::vector<platform::autobot::HistoryEntry> history;
+    std::string store_error;
+    (void) platform::autobot::load_memory(root, memory, store_error);
+    (void) platform::autobot::load_chat(root, chat, store_error);
+    (void) platform::autobot::load_trivia(root, trivia, store_error);
+    (void) platform::autobot::load_history(root, history, store_error);
+
+    const auto today = app::autobot_quota::utc_day_key(std::time(nullptr));
+    const auto used = memory.day_key == today ? memory.day_count : 0u;
+    const auto provider_id = settings.autobot_chat_provider.empty()
+                                 ? std::string("groq")
+                                 : settings.autobot_chat_provider;
+    std::string provider_name = "Groq";
+    std::string api_key_status = settings.groq_api_key.empty() ? "not configured" : "configured";
+    if (provider_id != "groq") {
+        const auto provider = provider_id == "openai"
+                                  ? app::ChatProvider::OpenAI
+                                  : (provider_id == "meta"
+                                         ? app::ChatProvider::Meta
+                                         : (provider_id == "deepseek"
+                                                ? app::ChatProvider::DeepSeek
+                                                : app::ChatProvider::Gemini));
+        provider_name = std::string(app::chat_provider_label(provider));
+        const auto& key = provider == app::ChatProvider::OpenAI
+                              ? settings.openai_api_key
+                              : (provider == app::ChatProvider::Meta
+                                     ? settings.meta_api_key
+                                     : (provider == app::ChatProvider::DeepSeek
+                                            ? settings.deepseek_api_key
+                                            : settings.gemini_api_key));
+        api_key_status = key.empty() ? "not configured" : "configured";
+    }
+
+    std::ostringstream html;
+    html << R"HTML(<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AutoBot - DaliCam</title>
+<style>
+:root{color-scheme:dark;}
+*{box-sizing:border-box;}
+body{margin:0;font-family:system-ui,-apple-system,BlinkMacSystemFont,Segoe UI,sans-serif;background:#101010;color:#eee;}
+a{color:#9fd3ff;text-decoration:none;}
+header{display:flex;flex-wrap:wrap;gap:12px;justify-content:space-between;align-items:center;padding:14px 18px;background:#181818;border-bottom:1px solid #333;}
+header h1{margin:0;font-size:1.35rem;}
+header .sub{color:#bbb;font-size:.9rem;margin-top:3px;}
+main{padding:14px;max-width:1120px;margin:0 auto;}
+.layout{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(280px,1fr);gap:14px;align-items:start;}
+@media(max-width:860px){.layout{grid-template-columns:1fr;}}
+.card{background:#151515;border:1px solid #2f2f2f;border-radius:10px;padding:14px;min-width:0;}
+.section-title{display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin-bottom:10px;}
+.small{color:#b8b8b8;font-size:.9rem;}
+.message{padding:12px 14px;border-radius:10px;border:1px solid transparent;margin-bottom:12px;}
+.message.ok{background:#112414;border-color:#2f6d3a;}
+.message.error{background:#2a1414;border-color:#7a3333;}
+.message.warn{background:#2a2412;border-color:#7a6420;color:#ffe8b0;}
+.msg{max-width:88%;padding:9px 11px;border-radius:10px;margin-bottom:8px;}
+.msg.user{margin-left:auto;background:#1d3b66;border:1px solid #2f5a94;}
+.msg.assistant{background:#1d2b22;border:1px solid #34533f;}
+.msg .who{font-size:.75rem;color:#bbb;margin-bottom:4px;font-weight:700;}
+.msg .bubble{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.45;}
+.empty{color:#999;text-align:center;padding:20px 8px;}
+textarea,input,select{width:100%;background:#0d0d0d;color:#eee;border:1px solid #444;border-radius:8px;padding:9px;font:inherit;}
+textarea{resize:vertical;}
+label{display:block;font-weight:600;margin-bottom:5px;font-size:.92rem;}
+button,a.button{border:none;border-radius:8px;padding:9px 13px;font:inherit;cursor:pointer;display:inline-block;text-decoration:none;}
+button{background:#2d7dff;color:#fff;}
+button.secondary,a.button{background:#2a2a2a;color:#fff;}
+.actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:10px;}
+.field{margin-top:10px;}
+.status{min-height:1.2em;font-size:.9rem;color:#9fd3ff;margin-top:8px;}
+.status.error{color:#ff8a8a;}
+.kv{display:grid;grid-template-columns:auto 1fr;gap:6px 12px;font-size:.92rem;}
+.kv dt{color:#aaa;}
+.kv dd{margin:0;overflow-wrap:anywhere;}
+code{background:#222;padding:2px 5px;border-radius:4px;}
+</style></head><body>
+<header><div><h1>AutoBot</h1><div class="sub">Mote's private thoughts, quizzes, and detached chat window using AutoBot's own provider settings.</div></div>
+<div class="actions" style="margin-top:0"><a class="button" href="/">Back to DaliCam Home</a><a class="button" href="/chatbot">Chatbot</a><a class="button" href="/games">Games</a></div></header>
+<main>
+)HTML";
+    if (message) {
+        html << *message << "\n";
+    }
+
+    if (settings.autobot_requests_per_day > app::kAutoBotFreeRequestsPerDay) {
+        html << "<div class=\"message warn\"><strong>Groq paid-tier limit warning</strong><div>AutoBot requests/day is set to "
+             << settings.autobot_requests_per_day
+             << ", above the free Groq tier of 100/day. Make sure your Groq key has paid capacity.</div></div>\n";
+    }
+
+    html << R"HTML(<div class="layout">
+<div class="card">
+<div class="section-title"><strong>AutoBot Chat</strong><span class="small">)HTML"
+         << escape_html(provider_name) << " • " << escape_html(settings.autobot_chat_model)
+         << " • key " << escape_html(api_key_status) << R"HTML(</span></div>
+<div class="small">This chat uses AutoBot's own provider/model setting. Groq is available only inside AutoBot settings; choosing another configured DaliCam chat provider does not consume Groq requests.</div>
+<div id="autobotMessages" style="margin-top:12px;max-height:460px;overflow-y:auto;">
+)HTML";
+    if (chat.messages.empty()) {
+        html << "<div class=\"empty\">Say hello to Mote. AutoBot chat history is stored separately from the main Chatbot.</div>\n";
+    }
+    else {
+        for (const auto& chat_message : chat.messages) {
+            const bool assistant = chat_message.role == "assistant";
+            html << "<div class=\"msg " << (assistant ? "assistant" : "user") << "\">"
+                 << "<div class=\"who\">" << (assistant ? "Mote" : "You") << "</div>"
+                 << "<div class=\"bubble\">" << escape_html(chat_message.content) << "</div></div>\n";
+        }
+    }
+    html << R"HTML(</div>
+<form method="post" action="/autobot/chat" style="margin-top:12px">
+<label for="autobotMessage">Message Mote</label>
+<textarea id="autobotMessage" name="message" rows="2" placeholder="Type a short message..." required></textarea>
+<div class="actions"><button type="submit">Send</button></div>
+</form>
+<form method="post" action="/autobot/clear-chat" style="margin-top:10px" onsubmit="return confirm('Clear saved AutoBot chat history?');">
+<button type="submit" class="secondary">Clear AutoBot chat</button>
+</form>
+</div>
+<div class="card">
+<div class="section-title"><strong>AutoBot Status</strong><span class="small">Device-first presence</span></div>
+<form method="post" action="/autobot/mode" style="margin-bottom:12px">
+<label for="autobotMode">Device display mode</label>
+<div style="display:flex;gap:8px;align-items:center"><select id="autobotMode" name="mode">)HTML";
+    const auto mode_index = [&](std::string_view value) {
+        for (std::size_t index = 0; index < app::kAutoBotModeIds.size(); ++index) {
+            if (app::kAutoBotModeIds[index] == value) {
+                return index;
+            }
+        }
+        return std::size_t{0};
+    };
+    for (std::size_t index = 0; index < app::kAutoBotModeIds.size(); ++index) {
+        html << "<option value=\"" << app::kAutoBotModeIds[index] << "\""
+             << (index == mode_index(settings.autobot_mode) ? " selected" : "") << ">"
+             << app::kAutoBotModeLabels[index] << "</option>";
+    }
+    html << R"HTML(</select><button type="submit">Save mode</button></div>
+</form>
+<dl class="kv">
+<dt>Content source</dt><dd>)HTML"
+         << escape_html(settings.autobot_content_source) << R"HTML(</dd>
+<dt>Groq key</dt><dd>)HTML"
+         << (settings.groq_api_key.empty() ? "not configured" : "configured")
+         << R"HTML(</dd>
+<dt>AutoBot chat</dt><dd>)HTML"
+         << escape_html(provider_name) << " / " << escape_html(settings.autobot_chat_model)
+         << R"HTML(</dd>
+<dt>Requests today</dt><dd>)HTML"
+         << used << " / " << settings.autobot_requests_per_day
+         << R"HTML(</dd>
+<dt>NWS coordinates</dt><dd>)HTML"
+         << (settings.autobot_latitude.empty() || settings.autobot_longitude.empty()
+                 ? std::string("not set")
+                 : escape_html(settings.autobot_latitude + ", " + settings.autobot_longitude))
+         << R"HTML(</dd>
+</dl>
+<div class="small" style="margin-top:10px">Manage the Groq key, AutoBot chat provider/model, content source, request limit, NWS coordinates, and pause control in <a href="/settings">Settings → AutoBot (Groq)</a>.</div>
+<div style="margin-top:14px;border-top:1px solid #2b2b2b;padding-top:12px">
+<div class="small"><strong>Latest private thought</strong></div>
+)HTML";
+    if (!history.empty()) {
+        html << "<div style=\"margin-top:4px\">" << escape_html(history.front().text)
+             << "</div><div class=\"small\" style=\"margin-top:4px\">Mood: "
+             << escape_html(history.front().mood) << "</div>";
+    }
+    else {
+        html << "<div class=\"small\" style=\"margin-top:4px\">No thoughts saved yet.</div>";
+    }
+    html << R"HTML(</div>
+<div style="margin-top:14px;border-top:1px solid #2b2b2b;padding-top:12px">
+<div class="small"><strong>Trivia</strong></div>
+)HTML";
+    if (trivia.have_question || trivia.asked > 0) {
+        html << "<div class=\"small\" style=\"margin-top:4px\">"
+             << escape_html(app::autobot_trivia_category_name(trivia.category)) << " • Score "
+             << trivia.correct << "/" << trivia.asked << " • Streak " << trivia.streak
+             << " • Best " << trivia.best_streak << "</div>";
+        if (trivia.have_question) {
+            html << "<div style=\"margin-top:4px\">" << escape_html(trivia.question) << "</div>";
+        }
+    }
+    else {
+        html << "<div class=\"small\" style=\"margin-top:4px\">No trivia game saved yet.</div>";
+    }
+    html << R"HTML(</div>
+</div>
+</div>
+</main></body></html>)HTML";
+    return html.str();
+}
+
 std::string ImageViewerServer::build_listings_page() const {
     return R"HTML(<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
@@ -6435,7 +6722,7 @@ input[type=checkbox]{width:auto;}
 <body>
 <header>
   <div><h1>Online Listings</h1><div class="sub">Upload an item image and let DaliCam write a ready-to-post listing with your selected AI provider and model. DeepSeek can be enabled below for listings only.</div></div>
-  <div class="actions" style="margin-top:0"><span id="dailyUploadCounter" class="badge">Today: 0 uploads</span><a class="button" href="/">Back to DaliCam Home</a><a class="button" href="/games">Games</a></div>
+  <div class="actions" style="margin-top:0"><span id="dailyUploadCounter" class="badge">Today: 0 uploads</span><a class="button" href="/">Back to DaliCam Home</a><a class="button" href="/games">Games</a><a class="button" href="/autobot">AutoBot</a></div>
 </header>
 <main>
   <div class="top-grid">

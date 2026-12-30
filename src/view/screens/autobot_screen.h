@@ -52,6 +52,11 @@ private:
         std::uint64_t trivia_request_sequence{0};
         std::uint64_t trivia_completed_sequence{0};
         app::AutoBotTriviaResult trivia_result;
+        bool chat_request_pending{false};
+        std::string chat_request_text;
+        std::uint64_t chat_request_sequence{0};
+        std::uint64_t chat_completed_sequence{0};
+        app::AutoBotChatResult chat_result;
     };
 
     void build_content(lv_obj_t* content) override;
@@ -68,6 +73,12 @@ private:
     void refresh_mode_ui();
     void refresh_trivia_ui();
     void handle_trivia_key(uint32_t key);
+    void open_autobot_chat();
+    void close_autobot_chat();
+    void send_autobot_chat();
+    void refresh_chat_ui();
+    void refresh_chat_input();
+    void update_worker_suspend();
     void start_trivia_game(std::size_t category);
     void request_trivia_question();
     void answer_trivia(int index);
@@ -125,6 +136,14 @@ private:
     std::array<lv_obj_t*, 4> trivia_option_labels_{};
     lv_obj_t* trivia_result_label_{nullptr};
     lv_obj_t* trivia_hint_label_{nullptr};
+    lv_obj_t* chat_view_{nullptr};
+    lv_obj_t* chat_title_label_{nullptr};
+    lv_obj_t* chat_provider_label_{nullptr};
+    lv_obj_t* chat_messages_panel_{nullptr};
+    lv_obj_t* chat_status_label_{nullptr};
+    lv_obj_t* chat_input_textarea_{nullptr};
+    lv_obj_t* chat_send_button_{nullptr};
+    lv_obj_t* chat_send_label_{nullptr};
 
     platform::autobot::TriviaState trivia_;
     bool trivia_chooser_active_{true};
@@ -134,6 +153,17 @@ private:
     std::uint64_t trivia_request_sequence_{0};
     std::uint64_t trivia_completed_sequence_{0};
     app::AutoBotTriviaResult trivia_result_;
+    platform::autobot::ChatState autobot_chat_;
+    bool chat_open_{false};
+    bool chat_request_in_flight_{false};
+    std::string chat_input_buffer_;
+    std::string chat_status_;
+    std::string pending_chat_text_;
+    std::uint64_t chat_request_sequence_{0};
+    bool transient_active_{false};
+    std::string transient_previous_thought_;
+    std::string transient_previous_mood_;
+    std::uint32_t transient_until_ms_{0};
     std::vector<std::uint8_t> scene_buffer_;
     lv_timer_t* timer_{nullptr};
 };

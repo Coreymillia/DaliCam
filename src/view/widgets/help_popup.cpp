@@ -24,7 +24,7 @@ struct HelpRow {
 constexpr std::array<HelpRow, 9> kAppleRows = {{
     {"Fn+H", "Toggle help"},
     {"Fn+1/2 · 3/4", "Saver/READ · Font -/+"},
-    {"Fn+B/E/U/I", "Chat / Settings / Game / Play"},
+    {"Fn+B/E/U/I/5", "Chat/Settings/Game/Play/AutoBot"},
     {"Fn+A / Fn+W", "AI / Photos gallery"},
     {"Fn+O / Fn+P", "Capture / Voice mic"},
     {"Fn+Q / Fn+J", "WebUI QR / Screenshot"},
@@ -67,6 +67,18 @@ constexpr std::array<HelpRow, 9> kWordGameRows = {{
     {"Fn+H", "Toggle help"},
     {"Esc", "Back to images"},
     {"Fn+1/2 · 3/4", "Saver/READ · Font -/+"},
+}};
+
+constexpr std::array<HelpRow, 9> kAutoBotRows = {{
+    {"Left / Right", "Cycle Calm / Scene / Trivia"},
+    {"Enter / Tab", "Open AutoBot chat"},
+    {"R", "Replay current thought"},
+    {"A-D or 1-4", "Answer trivia"},
+    {"Enter / N", "Next trivia question"},
+    {"G", "New trivia game"},
+    {"Up / Down", "Choose category / scroll"},
+    {"Esc", "Back to images"},
+    {"Fn+5", "Open AutoBot from anywhere"},
 }};
 
 constexpr std::array<HelpRow, 9> kFalconRows = {{
@@ -224,6 +236,11 @@ void HelpPopup::update_rows(model::AppPage page) {
         badge = "FALCON";
         table = kFalconRows.data();
         count = kFalconRows.size();
+    }
+    else if (page == model::AppPage::AutoBot) {
+        badge = "AUTOBOT";
+        table = kAutoBotRows.data();
+        count = kAutoBotRows.size();
     }
     lv_label_set_text(page_badge_, badge);
     for (std::size_t i = 0; i < rows_.size(); ++i) {
