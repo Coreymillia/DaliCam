@@ -81,6 +81,7 @@ private:
         AutoBotPixelJoy,
         AutoBotPixelJoyAddress,
         AutoBotPixelJoyColor,
+        AutoBotPixelJoyFont,
     };
 
     void build_content(lv_obj_t* content) override;
@@ -122,6 +123,7 @@ private:
     void refresh_autobot_pixeljoy_display();
     void refresh_autobot_pixeljoy_address_display();
     void refresh_autobot_pixeljoy_color_display();
+    void refresh_autobot_pixeljoy_font_display();
     void refresh_autobot_numeric_display();
     void toggle_autobot_group();
     void start_pixeljoy_scan();
@@ -211,6 +213,12 @@ private:
     void select_previous_autobot_pixeljoy();
     void select_next_autobot_pixeljoy();
     void select_autobot_pixeljoy_by_index(std::size_t index);
+    void select_previous_autobot_pixeljoy_color();
+    void select_next_autobot_pixeljoy_color();
+    void select_autobot_pixeljoy_color_by_index(std::size_t index);
+    void select_previous_autobot_pixeljoy_font();
+    void select_next_autobot_pixeljoy_font();
+    void select_autobot_pixeljoy_font_by_index(std::size_t index);
     void adjust_autobot_requests(int delta);
     void adjust_autobot_nws_mix(int delta);
     std::string_view selected_autobot_chat_provider() const;
@@ -285,6 +293,8 @@ private:
     static void autobot_source_dropdown_changed_cb(lv_event_t* event);
     static void autobot_pause_dropdown_changed_cb(lv_event_t* event);
     static void autobot_pixeljoy_dropdown_changed_cb(lv_event_t* event);
+    static void autobot_pixeljoy_color_dropdown_changed_cb(lv_event_t* event);
+    static void autobot_pixeljoy_font_dropdown_changed_cb(lv_event_t* event);
     static void pixeljoy_scan_row_clicked_cb(lv_event_t* event);
     static void pixeljoy_timer_cb(lv_timer_t* timer);
     static void qr_overlay_clicked_cb(lv_event_t* event);
@@ -339,6 +349,8 @@ private:
     std::uint32_t autobot_nws_mix_per_day_{app::kAutoBotDefaultNwsMixPerDay};
     std::uint32_t autobot_groq_soft_limit_{app::kAutoBotDefaultGroqSoftLimit};
     std::size_t selected_autobot_pixeljoy_index_{0};
+    std::size_t selected_autobot_pixeljoy_color_index_{0};
+    std::size_t selected_autobot_pixeljoy_font_index_{0};
     bool autobot_pause_groq_{false};
     FocusField focus_{FocusField::ApiGroup};
     lv_obj_t* root_panel_{nullptr};
@@ -410,6 +422,7 @@ private:
     lv_obj_t* autobot_pixeljoy_address_row_{nullptr};
     lv_obj_t* autobot_pixeljoy_address_label_{nullptr};
     lv_obj_t* autobot_pixeljoy_color_row_{nullptr};
+    lv_obj_t* autobot_pixeljoy_font_row_{nullptr};
     lv_obj_t* autobot_requests_label_{nullptr};
     lv_obj_t* autobot_nws_mix_label_{nullptr};
     lv_timer_t* falcon_timer_{nullptr};
@@ -445,7 +458,8 @@ private:
     lv_obj_t* autobot_longitude_textarea_{nullptr};
     lv_obj_t* autobot_pause_dropdown_{nullptr};
     lv_obj_t* autobot_pixeljoy_dropdown_{nullptr};
-    lv_obj_t* autobot_pixeljoy_color_textarea_{nullptr};
+    lv_obj_t* autobot_pixeljoy_color_dropdown_{nullptr};
+    lv_obj_t* autobot_pixeljoy_font_dropdown_{nullptr};
     lv_timer_t* pixeljoy_timer_{nullptr};
     std::shared_ptr<PixelJoyScanState> pixeljoy_scan_state_;
     std::vector<std::string> pixeljoy_scan_addresses_;

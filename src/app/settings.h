@@ -44,7 +44,8 @@ public:
     std::uint32_t autobot_budget_rev = 0;
     bool pixeljoy_enabled = false;
     std::string pixeljoy_address;
-    std::string pixeljoy_color = "ff0000";
+    std::string pixeljoy_color = "red";
+    std::string pixeljoy_font_size = "small";
     std::string autobot_mode = "calm";
     std::string autobot_content_source = "chatbot";
     std::uint32_t autobot_requests_per_day = kAutoBotDefaultRequestsPerDay;

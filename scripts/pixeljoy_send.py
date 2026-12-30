@@ -32,14 +32,82 @@ class PatchedPixelJoy(PixelJoy):
         return 512
 
 
+COLOR_PRESETS = {
+    "red": "ff0000",
+    "green": "00ff44",
+    "blue": "2f7cff",
+    "cyan": "00e5ff",
+    "yellow": "ffe000",
+    "orange": "ff8a00",
+    "purple": "b14cff",
+    "white": "ffffff",
+}
+MIXED_PALETTE = [
+    (255, 0, 0),
+    (255, 138, 0),
+    (255, 224, 0),
+    (0, 255, 68),
+    (0, 229, 255),
+    (47, 124, 255),
+    (177, 76, 255),
+]
+
+
 def parse_color(value: str) -> tuple[int, int, int]:
-    text = (value or "").strip().lstrip("#")
+    raw = (value or "").strip().lower()
+    if raw in COLOR_PRESETS:
+        raw = COLOR_PRESETS[raw]
+    text = raw.lstrip("#")
     if len(text) != 6:
         return (255, 0, 0)
     try:
         return (int(text[0:2], 16), int(text[2:4], 16), int(text[4:6], 16))
     except ValueError:
         return (255, 0, 0)
+
+
+def mixed_color_runs(text: str) -> list[tuple[int, int, tuple[int, int, int]]]:
+    """Assign a rotating palette color to each word, covering every character."""
+    runs: list[tuple[int, int, tuple[int, int, int]]] = []
+    word_index = 0
+    i = 0
+    n = len(text)
+    while i < n:
+        if text[i].isspace():
+            j = i + 1
+            while j < n and text[j].isspace():
+                j += 1
+            color = MIXED_PALETTE[word_index % len(MIXED_PALETTE)]
+            runs.append((i, j - 1, color))
+            i = j
+            continue
+        j = i
+        while j < n and not text[j].isspace():
+            j += 1
+        color = MIXED_PALETTE[word_index % len(MIXED_PALETTE)]
+        runs.append((i, j - 1, color))
+        word_index += 1
+        i = j
+    if not runs:
+        runs.append((0, 0, MIXED_PALETTE[0]))
+    return runs
+
+
+def pad_glyphs_to_height(glyphs: list[P.Glyph], target_height: int) -> list[P.Glyph]:
+    """Center smaller rasterised glyphs inside the panel's native glyph height."""
+    if target_height <= 0:
+        return glyphs
+    padded: list[P.Glyph] = []
+    for glyph in glyphs:
+        rows = [list(row) for row in glyph.rows]
+        height = len(rows)
+        if height < target_height:
+            top = (target_height - height) // 2
+            bottom = target_height - height - top
+            blank = [0] * glyph.width
+            rows = [[*blank] for _ in range(top)] + rows + [[*blank] for _ in range(bottom)]
+        padded.append(P.Glyph(rows))
+    return padded
 
 
 def infer_model(name: str | None, models: list[P.Model]) -> P.Model | None:
@@ -100,17 +168,27 @@ async def scan_panels(timeout: float) -> int:
 
 
 async def send_text(text: str, address: str | None, name: str | None,
-                    color: tuple[int, int, int], speed: int, timeout: float) -> None:
+                    color: str, speed: int, timeout: float,
+                    font_height: int = 16) -> None:
     dev, model, adv_name = await find_panel(timeout, address, name)
     log.info("panel %s (%s) model=%s", adv_name, dev.address, model.name)
     last_error: Exception | None = None
     for attempt in range(2):
         try:
             async with PatchedPixelJoy(dev, model, auto_time_sync=False) as pj:
-                glyphs = render_glyphs(text, model.height)
+                requested_height = max(6, min(int(font_height), model.height))
+                glyphs = render_glyphs(text, requested_height)
                 if not glyphs:
                     raise RuntimeError("empty text")
-                style = P.TextStyle(color=color, speed=max(0, min(255, speed)))
+                if requested_height < model.height:
+                    glyphs = pad_glyphs_to_height(glyphs, model.height)
+                mixed = (color or "").strip().lower() == "mixed"
+                if mixed:
+                    style = P.TextStyle(color_runs=mixed_color_runs(text),
+                                        speed=max(0, min(255, speed)))
+                else:
+                    style = P.TextStyle(color=parse_color(color),
+                                        speed=max(0, min(255, speed)))
                 await pj.show_text(glyphs, style)
                 await asyncio.sleep(0.8)
                 log.info("text sent (%d chars, %d glyphs)", len(text), len(glyphs))
@@ -130,7 +208,10 @@ def main() -> int:
     parser.add_argument("--text-file", default="")
     parser.add_argument("--address", default="")
     parser.add_argument("--name", default="")
-    parser.add_argument("--color", default="ff0000")
+    parser.add_argument("--color", default="red",
+                        help="Color id (red/green/blue/cyan/yellow/orange/purple/white), hex RRGGBB, or mixed")
+    parser.add_argument("--font-height", type=int, default=16,
+                        help="Rasterised glyph height in pixels (padded/centered to panel height)")
     parser.add_argument("--speed", type=int, default=50)
     parser.add_argument("--timeout", type=float, default=12.0)
     parser.add_argument("--scan", action="store_true")
@@ -164,9 +245,10 @@ def main() -> int:
         asyncio.run(send_text(text,
                               args.address.strip() or None,
                               args.name.strip() or None,
-                              parse_color(args.color),
+                              args.color,
                               args.speed,
-                              args.timeout))
+                              args.timeout,
+                              args.font_height))
     except Exception as exc:  # noqa: BLE001
         print(f"error: {type(exc).__name__}: {exc}", file=sys.stderr)
         return 1

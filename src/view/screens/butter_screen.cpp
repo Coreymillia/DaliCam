@@ -197,7 +197,7 @@ ButterScreen::ButterScreen(viewmodel::BaseViewModel& view_model,
       autobot_latitude_buffer_(settings.autobot_latitude),
       autobot_longitude_buffer_(settings.autobot_longitude),
       autobot_pixeljoy_address_buffer_(settings.pixeljoy_address),
-      autobot_pixeljoy_color_buffer_(settings.pixeljoy_color),
+      autobot_pixeljoy_color_buffer_(app::autoBotPixelJoyColorId(settings.pixeljoy_color)),
       selected_provider_index_(app::provider_from_string(settings.generation_provider) == app::GenerationProvider::OpenAI
                                    ? 1U
                                    : (app::provider_from_string(settings.generation_provider) == app::GenerationProvider::Meta ? 2U : 0U)),
@@ -241,6 +241,10 @@ ButterScreen::ButterScreen(viewmodel::BaseViewModel& view_model,
           app::kAutoBotMinGroqSoftLimit,
           app::kAutoBotMaxGroqSoftLimit)),
       selected_autobot_pixeljoy_index_(settings.pixeljoy_enabled ? 1U : 0U),
+      selected_autobot_pixeljoy_color_index_(
+          app::autoBotPixelJoyColorIndex(settings.pixeljoy_color)),
+      selected_autobot_pixeljoy_font_index_(
+          app::autoBotPixelJoyFontIndex(settings.pixeljoy_font_size)),
       autobot_pause_groq_(settings.autobot_pause_groq),
       chat_provider_explicit_(!settings.chat_provider.empty()) {
     {
@@ -307,9 +311,9 @@ ButterScreen::ButterScreen(viewmodel::BaseViewModel& view_model,
     settings_.autobot_longitude = autobot_longitude_buffer_;
     settings_.pixeljoy_enabled = selected_autobot_pixeljoy_index_ != 0;
     settings_.pixeljoy_address = autobot_pixeljoy_address_buffer_;
-    settings_.pixeljoy_color = autobot_pixeljoy_color_buffer_.empty()
-                                   ? std::string("ff0000")
-                                   : autobot_pixeljoy_color_buffer_;
+    settings_.pixeljoy_color = app::autoBotPixelJoyColorId(autobot_pixeljoy_color_buffer_);
+    settings_.pixeljoy_font_size = std::string(app::kAutoBotPixelJoyFontIds[
+        std::min(selected_autobot_pixeljoy_font_index_, app::kAutoBotPixelJoyFontIds.size() - 1)]);
     settings_.autobot_pause_groq = autobot_pause_groq_;
     settings_.autobot_chat_provider = std::string(selected_autobot_chat_provider());
     settings_.autobot_chat_model = std::string(selected_autobot_chat_model());
@@ -787,12 +791,38 @@ void ButterScreen::build_content(lv_obj_t* content) {
                          reactive::ThemeRole::Text);
 
     autobot_pixeljoy_color_row_ = make_row("PJ color");
-    autobot_pixeljoy_color_textarea_ = lv_textarea_create(autobot_pixeljoy_color_row_);
-    style_control(autobot_pixeljoy_color_textarea_);
-    lv_textarea_set_one_line(autobot_pixeljoy_color_textarea_, true);
-    lv_textarea_set_max_length(autobot_pixeljoy_color_textarea_, 8);
-    lv_textarea_set_placeholder_text(autobot_pixeljoy_color_textarea_, "ff0000");
-    lv_textarea_set_cursor_pos(autobot_pixeljoy_color_textarea_, LV_TEXTAREA_CURSOR_LAST);
+    autobot_pixeljoy_color_dropdown_ = lv_dropdown_create(autobot_pixeljoy_color_row_);
+    style_control(autobot_pixeljoy_color_dropdown_);
+    std::string pixeljoy_color_options;
+    for (std::size_t index = 0; index < app::kAutoBotPixelJoyColors.size(); ++index) {
+        if (index > 0) {
+            pixeljoy_color_options.push_back('\n');
+        }
+        pixeljoy_color_options.append(app::kAutoBotPixelJoyColors[index].label);
+    }
+    lv_dropdown_set_options(autobot_pixeljoy_color_dropdown_,
+                            pixeljoy_color_options.c_str());
+    lv_obj_add_event_cb(autobot_pixeljoy_color_dropdown_,
+                        autobot_pixeljoy_color_dropdown_changed_cb,
+                        LV_EVENT_VALUE_CHANGED,
+                        this);
+
+    autobot_pixeljoy_font_row_ = make_row("PJ font");
+    autobot_pixeljoy_font_dropdown_ = lv_dropdown_create(autobot_pixeljoy_font_row_);
+    style_control(autobot_pixeljoy_font_dropdown_);
+    std::string pixeljoy_font_options;
+    for (std::size_t index = 0; index < app::kAutoBotPixelJoyFontLabels.size(); ++index) {
+        if (index > 0) {
+            pixeljoy_font_options.push_back('\n');
+        }
+        pixeljoy_font_options.append(app::kAutoBotPixelJoyFontLabels[index]);
+    }
+    lv_dropdown_set_options(autobot_pixeljoy_font_dropdown_,
+                            pixeljoy_font_options.c_str());
+    lv_obj_add_event_cb(autobot_pixeljoy_font_dropdown_,
+                        autobot_pixeljoy_font_dropdown_changed_cb,
+                        LV_EVENT_VALUE_CHANGED,
+                        this);
 
     refresh_provider_display();
     refresh_active_api_key_display();
@@ -1139,7 +1169,11 @@ bool ButterScreen::handle_key(uint32_t key, bool long_pressed) {
                 start_pixeljoy_scan();
                 return true;
             case FocusField::AutoBotPixelJoyColor:
-                return false;
+                select_previous_autobot_pixeljoy_color();
+                return true;
+            case FocusField::AutoBotPixelJoyFont:
+                select_previous_autobot_pixeljoy_font();
+                return true;
         }
     }
 
@@ -1278,7 +1312,11 @@ bool ButterScreen::handle_key(uint32_t key, bool long_pressed) {
                 start_pixeljoy_scan();
                 return true;
             case FocusField::AutoBotPixelJoyColor:
-                return false;
+                select_next_autobot_pixeljoy_color();
+                return true;
+            case FocusField::AutoBotPixelJoyFont:
+                select_next_autobot_pixeljoy_font();
+                return true;
         }
     }
 
@@ -1364,15 +1402,6 @@ bool ButterScreen::handle_key(uint32_t key, bool long_pressed) {
                 refresh_status_display();
             }
         }
-        else if (focus_ == FocusField::AutoBotPixelJoyColor) {
-            if (!autobot_pixeljoy_color_buffer_.empty()) {
-                autobot_pixeljoy_color_buffer_.pop_back();
-                dirty_ = true;
-                action_status_.clear();
-                refresh_autobot_pixeljoy_color_display();
-                refresh_status_display();
-            }
-        }
         return true;
     }
 
@@ -1407,21 +1436,6 @@ bool ButterScreen::handle_key(uint32_t key, bool long_pressed) {
         }
         return true;
     }
-    if (focus_ == FocusField::AutoBotPixelJoyColor) {
-        const char ch = static_cast<char>(key);
-        const bool color_char = (ch >= '0' && ch <= '9') ||
-                                (ch >= 'a' && ch <= 'f') ||
-                                (ch >= 'A' && ch <= 'F') || ch == '#';
-        if (color_char && autobot_pixeljoy_color_buffer_.size() < 8) {
-            autobot_pixeljoy_color_buffer_.push_back(ch);
-            dirty_ = true;
-            action_status_.clear();
-            refresh_autobot_pixeljoy_color_display();
-            refresh_status_display();
-        }
-        return true;
-    }
-
     if (focus_ != FocusField::ApiKey && focus_ != FocusField::DeepSeekKey) {
         return false;
     }
@@ -1742,6 +1756,7 @@ void ButterScreen::refresh_autobot_display() {
     refresh_autobot_pixeljoy_display();
     refresh_autobot_pixeljoy_address_display();
     refresh_autobot_pixeljoy_color_display();
+    refresh_autobot_pixeljoy_font_display();
     refresh_autobot_numeric_display();
     refresh_autobot_group_display();
 }
@@ -1870,11 +1885,20 @@ void ButterScreen::refresh_autobot_pixeljoy_address_display() {
 }
 
 void ButterScreen::refresh_autobot_pixeljoy_color_display() {
-    if (autobot_pixeljoy_color_textarea_) {
-        lv_textarea_set_text(autobot_pixeljoy_color_textarea_,
-                             autobot_pixeljoy_color_buffer_.c_str());
-        lv_textarea_set_cursor_pos(autobot_pixeljoy_color_textarea_,
-                                   LV_TEXTAREA_CURSOR_LAST);
+    if (autobot_pixeljoy_color_dropdown_) {
+        const auto index = app::autoBotPixelJoyColorIndex(autobot_pixeljoy_color_buffer_);
+        selected_autobot_pixeljoy_color_index_ = index;
+        lv_dropdown_set_selected(autobot_pixeljoy_color_dropdown_,
+                                 static_cast<uint16_t>(index));
+    }
+}
+
+void ButterScreen::refresh_autobot_pixeljoy_font_display() {
+    if (autobot_pixeljoy_font_dropdown_) {
+        const auto index = std::min(selected_autobot_pixeljoy_font_index_,
+                                    app::kAutoBotPixelJoyFontIds.size() - 1);
+        lv_dropdown_set_selected(autobot_pixeljoy_font_dropdown_,
+                                 static_cast<uint16_t>(index));
     }
 }
 
@@ -1972,6 +1996,7 @@ void ButterScreen::apply_group_visibility() {
     set_hidden(autobot_pixeljoy_row_, autobot_hidden);
     set_hidden(autobot_pixeljoy_address_row_, autobot_hidden);
     set_hidden(autobot_pixeljoy_color_row_, autobot_hidden);
+    set_hidden(autobot_pixeljoy_font_row_, autobot_hidden);
 }
 
 void ButterScreen::toggle_api_group() {
@@ -2036,6 +2061,7 @@ bool ButterScreen::field_visible(FocusField field) const {
         case FocusField::AutoBotPixelJoy:
         case FocusField::AutoBotPixelJoyAddress:
         case FocusField::AutoBotPixelJoyColor:
+        case FocusField::AutoBotPixelJoyFont:
             return autobot_group_expanded_;
         default:
             return true;
@@ -2099,6 +2125,7 @@ void ButterScreen::refresh_focus_display() {
     set_row_style(autobot_pixeljoy_row_, focus_ == FocusField::AutoBotPixelJoy);
     set_row_style(autobot_pixeljoy_address_row_, focus_ == FocusField::AutoBotPixelJoyAddress);
     set_row_style(autobot_pixeljoy_color_row_, focus_ == FocusField::AutoBotPixelJoyColor);
+    set_row_style(autobot_pixeljoy_font_row_, focus_ == FocusField::AutoBotPixelJoyFont);
 
     lv_obj_t* focus_row = nullptr;
     lv_obj_t* focus_widget = nullptr;
@@ -2260,11 +2287,15 @@ void ButterScreen::refresh_focus_display() {
             break;
         case FocusField::AutoBotPixelJoyColor:
             focus_row = autobot_pixeljoy_color_row_;
-            focus_widget = autobot_pixeljoy_color_textarea_;
+            focus_widget = autobot_pixeljoy_color_dropdown_;
+            break;
+        case FocusField::AutoBotPixelJoyFont:
+            focus_row = autobot_pixeljoy_font_row_;
+            focus_widget = autobot_pixeljoy_font_dropdown_;
             break;
     }
 
-    const std::array<lv_obj_t*, 30> widgets = {
+    const std::array<lv_obj_t*, 31> widgets = {
         provider_dropdown_,
         api_key_textarea_,
         model_dropdown_,
@@ -2294,7 +2325,8 @@ void ButterScreen::refresh_focus_display() {
         autobot_longitude_textarea_,
         autobot_pause_dropdown_,
         autobot_pixeljoy_dropdown_,
-        autobot_pixeljoy_color_textarea_,
+        autobot_pixeljoy_color_dropdown_,
+        autobot_pixeljoy_font_dropdown_,
     };
     for (auto* widget : widgets) {
         if (widget) {
@@ -2319,7 +2351,7 @@ void ButterScreen::set_focus(FocusField field) {
 }
 
 void ButterScreen::focus_previous() {
-    static constexpr std::array<FocusField, 41> kOrder = {
+    static constexpr std::array<FocusField, 42> kOrder = {
         FocusField::ApiGroup,
         FocusField::Provider,
         FocusField::ApiKey,
@@ -2361,6 +2393,7 @@ void ButterScreen::focus_previous() {
         FocusField::AutoBotPixelJoy,
         FocusField::AutoBotPixelJoyAddress,
         FocusField::AutoBotPixelJoyColor,
+        FocusField::AutoBotPixelJoyFont,
     };
     const auto current = std::find(kOrder.begin(), kOrder.end(), focus_);
     const auto start_index = current == kOrder.end()
@@ -2376,7 +2409,7 @@ void ButterScreen::focus_previous() {
 }
 
 void ButterScreen::focus_next() {
-    static constexpr std::array<FocusField, 41> kOrder = {
+    static constexpr std::array<FocusField, 42> kOrder = {
         FocusField::ApiGroup,
         FocusField::Provider,
         FocusField::ApiKey,
@@ -2418,6 +2451,7 @@ void ButterScreen::focus_next() {
         FocusField::AutoBotPixelJoy,
         FocusField::AutoBotPixelJoyAddress,
         FocusField::AutoBotPixelJoyColor,
+        FocusField::AutoBotPixelJoyFont,
     };
     const auto current = std::find(kOrder.begin(), kOrder.end(), focus_);
     const auto start_index = current == kOrder.end()
@@ -3316,6 +3350,54 @@ void ButterScreen::select_autobot_pixeljoy_by_index(std::size_t index) {
     refresh_status_display();
 }
 
+void ButterScreen::select_previous_autobot_pixeljoy_color() {
+    const auto total = app::kAutoBotPixelJoyColors.size();
+    select_autobot_pixeljoy_color_by_index(
+        (selected_autobot_pixeljoy_color_index_ + total - 1) % total);
+}
+
+void ButterScreen::select_next_autobot_pixeljoy_color() {
+    const auto total = app::kAutoBotPixelJoyColors.size();
+    select_autobot_pixeljoy_color_by_index(
+        (selected_autobot_pixeljoy_color_index_ + 1) % total);
+}
+
+void ButterScreen::select_autobot_pixeljoy_color_by_index(std::size_t index) {
+    if (index >= app::kAutoBotPixelJoyColors.size()) {
+        return;
+    }
+    selected_autobot_pixeljoy_color_index_ = index;
+    autobot_pixeljoy_color_buffer_ = std::string(app::kAutoBotPixelJoyColors[index].id);
+    dirty_ = true;
+    action_status_.clear();
+    refresh_autobot_pixeljoy_color_display();
+    refresh_status_display();
+}
+
+void ButterScreen::select_previous_autobot_pixeljoy_font() {
+    const auto total = app::kAutoBotPixelJoyFontIds.size();
+    select_autobot_pixeljoy_font_by_index(
+        (selected_autobot_pixeljoy_font_index_ + total - 1) % total);
+}
+
+void ButterScreen::select_next_autobot_pixeljoy_font() {
+    const auto total = app::kAutoBotPixelJoyFontIds.size();
+    select_autobot_pixeljoy_font_by_index(
+        (selected_autobot_pixeljoy_font_index_ + 1) % total);
+}
+
+void ButterScreen::select_autobot_pixeljoy_font_by_index(std::size_t index) {
+    if (index >= app::kAutoBotPixelJoyFontIds.size()) {
+        return;
+    }
+    selected_autobot_pixeljoy_font_index_ = index;
+    settings_.pixeljoy_font_size = std::string(app::kAutoBotPixelJoyFontIds[index]);
+    dirty_ = true;
+    action_status_.clear();
+    refresh_autobot_pixeljoy_font_display();
+    refresh_status_display();
+}
+
 void ButterScreen::adjust_autobot_requests(int delta) {
     const long next = static_cast<long>(autobot_requests_per_day_) + delta;
     const auto clamped = static_cast<std::uint32_t>(std::clamp<long>(
@@ -3475,9 +3557,9 @@ bool ButterScreen::save_settings() {
     settings_.autobot_longitude = autobot_longitude_buffer_;
     settings_.pixeljoy_enabled = selected_autobot_pixeljoy_index_ != 0;
     settings_.pixeljoy_address = autobot_pixeljoy_address_buffer_;
-    settings_.pixeljoy_color = autobot_pixeljoy_color_buffer_.empty()
-                                   ? std::string("ff0000")
-                                   : autobot_pixeljoy_color_buffer_;
+    settings_.pixeljoy_color = app::autoBotPixelJoyColorId(autobot_pixeljoy_color_buffer_);
+    settings_.pixeljoy_font_size = std::string(app::kAutoBotPixelJoyFontIds[
+        std::min(selected_autobot_pixeljoy_font_index_, app::kAutoBotPixelJoyFontIds.size() - 1)]);
     settings_.autobot_pause_groq = autobot_pause_groq_;
     settings_.autobot_chat_provider = std::string(selected_autobot_chat_provider());
     settings_.autobot_chat_model = std::string(selected_autobot_chat_model());
@@ -4025,6 +4107,26 @@ void ButterScreen::autobot_pixeljoy_dropdown_changed_cb(lv_event_t* event) {
     screen->action_status_.clear();
     screen->refresh_autobot_display();
     screen->refresh_status_display();
+}
+
+void ButterScreen::autobot_pixeljoy_color_dropdown_changed_cb(lv_event_t* event) {
+    auto* screen = static_cast<ButterScreen*>(lv_event_get_user_data(event));
+    if (!screen || !screen->autobot_pixeljoy_color_dropdown_) {
+        return;
+    }
+    const auto selected = lv_dropdown_get_selected(screen->autobot_pixeljoy_color_dropdown_);
+    screen->set_focus(FocusField::AutoBotPixelJoyColor);
+    screen->select_autobot_pixeljoy_color_by_index(selected);
+}
+
+void ButterScreen::autobot_pixeljoy_font_dropdown_changed_cb(lv_event_t* event) {
+    auto* screen = static_cast<ButterScreen*>(lv_event_get_user_data(event));
+    if (!screen || !screen->autobot_pixeljoy_font_dropdown_) {
+        return;
+    }
+    const auto selected = lv_dropdown_get_selected(screen->autobot_pixeljoy_font_dropdown_);
+    screen->set_focus(FocusField::AutoBotPixelJoyFont);
+    screen->select_autobot_pixeljoy_font_by_index(selected);
 }
 
 bool ButterScreen::pixeljoy_scan_overlay_visible() const {

@@ -8,6 +8,7 @@
 
 #include "camera_capture.h"
 #include "../app/adventure_image.h"
+#include "../app/autobot_config.h"
 #include "../app/autobot_engine.h"
 #include "../app/autobot_groq_quota.h"
 #include "../app/autobot_quota.h"
@@ -3879,7 +3880,10 @@ bool ImageViewerServer::handle_client(int client_fd) {
             settings.pixeljoy_address = trim(it->second);
         }
         if (const auto it = fields.find("pixeljoy_color"); it != fields.end()) {
-            settings.pixeljoy_color = normalize_hex_color(it->second);
+            settings.pixeljoy_color = app::autoBotPixelJoyColorId(it->second);
+        }
+        if (const auto it = fields.find("pixeljoy_font_size"); it != fields.end()) {
+            settings.pixeljoy_font_size = app::autoBotPixelJoyFontId(it->second);
         }
         if (const auto it = fields.find("autobot_chat_provider"); it != fields.end() && !it->second.empty()) {
             const auto normalized = lowercase(trim(it->second));
@@ -6053,10 +6057,29 @@ std::string ImageViewerServer::build_settings_page(
          << "<div><label for=\"pixeljoy_address\">PixelJoy BLE address (optional)</label>"
          << "<input id=\"pixeljoy_address\" name=\"pixeljoy_address\" type=\"text\" value=\""
          << escape_html(settings.pixeljoy_address) << "\" placeholder=\"e.g. 07:53:A2:27:70:E9\" autocomplete=\"off\"></div></div>"
-         << "<div class=\"row\"><div><label for=\"pixeljoy_color\">PixelJoy text color (RRGGBB)</label>"
-         << "<input id=\"pixeljoy_color\" name=\"pixeljoy_color\" type=\"text\" maxlength=\"7\" value=\""
-         << escape_html(settings.pixeljoy_color) << "\" placeholder=\"ff0000\"></div>"
-         << "<div class=\"small\">When On, AutoBot chat replies are sent to the PixelJoy BLE LED panel. Leave the address blank to scan for the first PixelJoy panel. Uses the bundled pixeljoy bridge (python3 + bleak + Pillow).</div></div>"
+         << "<div class=\"row\"><div><label for=\"pixeljoy_color\">PixelJoy text color</label>"
+         << "<select id=\"pixeljoy_color\" name=\"pixeljoy_color\">";
+    {
+        const auto selected_color = app::autoBotPixelJoyColorId(settings.pixeljoy_color);
+        for (const auto& option : app::kAutoBotPixelJoyColors) {
+            html << "<option value=\"" << escape_html(std::string(option.id)) << "\""
+                 << select_option(option.id, selected_color) << ">"
+                 << escape_html(std::string(option.label)) << "</option>";
+        }
+    }
+    html << "</select></div>"
+         << "<div><label for=\"pixeljoy_font_size\">PixelJoy text size</label>"
+         << "<select id=\"pixeljoy_font_size\" name=\"pixeljoy_font_size\">";
+    {
+        const auto selected_font = app::autoBotPixelJoyFontId(settings.pixeljoy_font_size);
+        for (std::size_t index = 0; index < app::kAutoBotPixelJoyFontIds.size(); ++index) {
+            html << "<option value=\"" << escape_html(std::string(app::kAutoBotPixelJoyFontIds[index])) << "\""
+                 << select_option(app::kAutoBotPixelJoyFontIds[index], selected_font) << ">"
+                 << escape_html(std::string(app::kAutoBotPixelJoyFontLabels[index])) << "</option>";
+        }
+    }
+    html << "</select></div></div>"
+         << "<div class=\"small\">When On, AutoBot chat replies are sent to the PixelJoy BLE LED panel. Leave the address blank to scan for the first PixelJoy panel. Font size controls the LED glyph rendering only; Mixed / Rainbow cycles colors across words. Uses the bundled pixeljoy bridge (python3 + bleak + Pillow).</div></div>"
          << "<div class=\"row\"><div><label for=\"autobot_latitude\">Latitude</label>"
          << "<input id=\"autobot_latitude\" name=\"autobot_latitude\" type=\"text\" value=\""
          << escape_html(settings.autobot_latitude) << "\" placeholder=\"e.g. 40.7128\" autocomplete=\"off\"></div>"
@@ -6767,7 +6790,8 @@ code{background:#222;padding:2px 5px;border-radius:4px;}
          << (settings.pixeljoy_address.empty()
                  ? std::string(" (scan)")
                  : " • " + escape_html(settings.pixeljoy_address))
-         << " • #" << escape_html(settings.pixeljoy_color)
+         << " • " << escape_html(std::string(app::kAutoBotPixelJoyColors[app::autoBotPixelJoyColorIndex(settings.pixeljoy_color)].label))
+         << " • " << escape_html(std::string(app::kAutoBotPixelJoyFontLabels[app::autoBotPixelJoyFontIndex(settings.pixeljoy_font_size)]))
          << R"HTML(</dd>
 <dt>NWS coordinates</dt><dd>)HTML"
          << (settings.autobot_latitude.empty() || settings.autobot_longitude.empty()
@@ -6779,7 +6803,7 @@ code{background:#222;padding:2px 5px;border-radius:4px;}
 <form method="post" action="/autobot/pixeljoy/scan"><button type="submit" class="secondary">Scan PixelJoy panels</button></form>
 <form method="post" action="/autobot/pixeljoy/test"><button type="submit" class="secondary">Test PixelJoy (MOTE TEST)</button></form>
 </div>
-<div class="small" style="margin-top:10px">Scan lists nearby PixelJoy panels and addresses; Test sends "MOTE TEST" using the configured address/color (blank address scans for the first panel). Manage the Groq key, AutoBot chat provider/model, content source, request limit, NWS coordinates, and pause control in <a href="/settings">Settings → AutoBot (Groq)</a>.</div>
+<div class="small" style="margin-top:10px">Scan lists nearby PixelJoy panels and addresses; Test sends "MOTE TEST" using the configured address/color/font (blank address scans for the first panel). Manage the Groq key, AutoBot chat provider/model, content source, request limit, NWS coordinates, and pause control in <a href="/settings">Settings → AutoBot (Groq)</a>.</div>
 <div style="margin-top:14px;border-top:1px solid #2b2b2b;padding-top:12px">
 <div class="small"><strong>Latest private thought</strong></div>
 )HTML";

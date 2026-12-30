@@ -94,6 +94,35 @@ inline constexpr std::array<std::string_view, 5> kAutoBotChatProviderLabels = {{
     "DeepSeek",
 }};
 
+struct AutoBotPixelJoyColorOption {
+    std::string_view id;
+    std::string_view label;
+    std::string_view hex;
+};
+
+inline constexpr std::array<AutoBotPixelJoyColorOption, 9> kAutoBotPixelJoyColors = {{
+    {"red", "Red", "ff0000"},
+    {"green", "Green", "00ff44"},
+    {"blue", "Blue", "2f7cff"},
+    {"cyan", "Cyan", "00e5ff"},
+    {"yellow", "Yellow", "ffe000"},
+    {"orange", "Orange", "ff8a00"},
+    {"purple", "Purple", "b14cff"},
+    {"white", "White", "ffffff"},
+    {"mixed", "Mixed / Rainbow", "mixed"},
+}};
+
+inline constexpr std::array<std::string_view, 3> kAutoBotPixelJoyFontIds = {{
+    "small",
+    "medium",
+    "large",
+}};
+inline constexpr std::array<std::string_view, 3> kAutoBotPixelJoyFontLabels = {{
+    "Small (10px)",
+    "Medium (12px)",
+    "Large (16px)",
+}};
+
 inline std::string autoBotTrim(std::string value) {
     const auto not_space = [](unsigned char ch) { return !std::isspace(ch); };
     value.erase(value.begin(), std::find_if(value.begin(), value.end(), not_space));
@@ -119,6 +148,68 @@ inline std::string autoBotNormalizeGroqModel(std::string_view id) {
         }
     }
     return std::string(kAutoBotGroqModel);
+}
+
+inline std::string autoBotPixelJoyColorId(std::string_view value) {
+    std::string normalized = autoBotTrim(std::string(value));
+    for (char& ch : normalized) {
+        ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    }
+    if (!normalized.empty() && normalized.front() == '#') {
+        normalized.erase(normalized.begin());
+    }
+    for (const auto& option : kAutoBotPixelJoyColors) {
+        if (option.id == normalized || option.hex == normalized) {
+            return std::string(option.id);
+        }
+    }
+    return "red";
+}
+
+inline std::size_t autoBotPixelJoyColorIndex(std::string_view value) {
+    const auto id = autoBotPixelJoyColorId(value);
+    for (std::size_t index = 0; index < kAutoBotPixelJoyColors.size(); ++index) {
+        if (kAutoBotPixelJoyColors[index].id == id) {
+            return index;
+        }
+    }
+    return 0;
+}
+
+inline std::string autoBotPixelJoyColorHex(std::string_view value) {
+    const auto index = autoBotPixelJoyColorIndex(value);
+    return std::string(kAutoBotPixelJoyColors[index].hex);
+}
+
+inline std::string autoBotPixelJoyFontId(std::string_view value) {
+    const auto normalized = autoBotTrim(std::string(value));
+    for (const auto& id : kAutoBotPixelJoyFontIds) {
+        if (id == normalized) {
+            return std::string(id);
+        }
+    }
+    return "small";
+}
+
+inline std::size_t autoBotPixelJoyFontIndex(std::string_view value) {
+    const auto id = autoBotPixelJoyFontId(value);
+    for (std::size_t index = 0; index < kAutoBotPixelJoyFontIds.size(); ++index) {
+        if (kAutoBotPixelJoyFontIds[index] == id) {
+            return index;
+        }
+    }
+    return 0;
+}
+
+inline int autoBotPixelJoyFontHeight(std::string_view value) {
+    const auto index = autoBotPixelJoyFontIndex(value);
+    if (index == 1) {
+        return 12;
+    }
+    if (index == 2) {
+        return 16;
+    }
+    return 10;
 }
 
 inline bool parseAutoBotCoordinate(std::string_view value,

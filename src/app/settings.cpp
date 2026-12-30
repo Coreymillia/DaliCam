@@ -768,7 +768,10 @@ bool Settings::load(const std::filesystem::path& path, std::string& error) {
                 pixeljoy_address = trim(value);
             }
             else if (key == "pixeljoy_color") {
-                pixeljoy_color = normalize_hex_color(value);
+                pixeljoy_color = autoBotPixelJoyColorId(value);
+            }
+            else if (key == "pixeljoy_font_size") {
+                pixeljoy_font_size = autoBotPixelJoyFontId(value);
             }
         }
         else if (section == "storage") {
@@ -916,7 +919,8 @@ bool Settings::load(const std::filesystem::path& path, std::string& error) {
     autobot_chat_model = normalize_autobot_chat_model(autobot_chat_provider,
                                                       autobot_chat_model);
     pixeljoy_address = trim(pixeljoy_address);
-    pixeljoy_color = normalize_hex_color(pixeljoy_color);
+    pixeljoy_color = autoBotPixelJoyColorId(pixeljoy_color);
+    pixeljoy_font_size = autoBotPixelJoyFontId(pixeljoy_font_size);
     if (autobot_chat_provider == "groq") {
         if (!autobot_groq_model_loaded &&
             is_supported_autobot_groq_model(autobot_chat_model)) {
@@ -1052,7 +1056,8 @@ bool Settings::save(const std::filesystem::path& path, std::string& error) const
     output << "budget_rev=1\n";
     output << "pixeljoy_enabled=" << (pixeljoy_enabled ? "yes" : "no") << '\n';
     output << "pixeljoy_address=" << pixeljoy_address << '\n';
-    output << "pixeljoy_color=" << normalize_hex_color(pixeljoy_color) << '\n';
+    output << "pixeljoy_color=" << autoBotPixelJoyColorId(pixeljoy_color) << '\n';
+    output << "pixeljoy_font_size=" << autoBotPixelJoyFontId(pixeljoy_font_size) << '\n';
     output << "chat_provider=" << autobot_provider_to_save << '\n';
     output << "chat_model="
            << normalize_autobot_chat_model(autobot_provider_to_save, autobot_chat_model) << "\n\n";

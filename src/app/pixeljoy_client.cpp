@@ -6,6 +6,7 @@
 
 #include "pixeljoy_client.h"
 
+#include "autobot_config.h"
 #include "paths.h"
 #include "settings.h"
 
@@ -110,13 +111,12 @@ void send_pixeljoy_text_async(const Settings& settings,
         return;
     }
     const std::string address = settings.pixeljoy_address;
-    const std::string color = settings.pixeljoy_color.empty()
-                                  ? std::string("ff0000")
-                                  : settings.pixeljoy_color;
+    const std::string color = autoBotPixelJoyColorId(settings.pixeljoy_color);
+    const int font_height = autoBotPixelJoyFontHeight(settings.pixeljoy_font_size);
     const auto temp_dir = paths.temp_dir();
     const auto logs_dir = paths.logs_dir();
 
-    std::thread([message = std::move(message), address, color, temp_dir, logs_dir]() mutable {
+    std::thread([message = std::move(message), address, color, font_height, temp_dir, logs_dir]() mutable {
         static std::mutex pixeljoy_mutex;
         std::lock_guard<std::mutex> lock(pixeljoy_mutex);
 
@@ -131,6 +131,7 @@ void send_pixeljoy_text_async(const Settings& settings,
         command += shell_quote(APP_PIXELJOY_SCRIPT_PATH);
         command += " --text-file " + shell_quote(text_path);
         command += " --color " + shell_quote(color);
+        command += " --font-height " + std::to_string(font_height);
         if (!address.empty()) {
             command += " --address " + shell_quote(address);
         }
@@ -168,13 +169,13 @@ PixelJoyCommandResult test_pixeljoy_text(const Settings& settings,
         result.output = "could not write temporary text file";
         return result;
     }
-    const std::string color = settings.pixeljoy_color.empty()
-                                  ? std::string("ff0000")
-                                  : settings.pixeljoy_color;
+    const std::string color = autoBotPixelJoyColorId(settings.pixeljoy_color);
+    const int font_height = autoBotPixelJoyFontHeight(settings.pixeljoy_font_size);
     std::string command = "python3 ";
     command += shell_quote(APP_PIXELJOY_SCRIPT_PATH);
     command += " --text-file " + shell_quote(text_path);
     command += " --color " + shell_quote(color);
+    command += " --font-height " + std::to_string(font_height);
     command += " --timeout 15";
     if (!settings.pixeljoy_address.empty()) {
         command += " --address " + shell_quote(settings.pixeljoy_address);
