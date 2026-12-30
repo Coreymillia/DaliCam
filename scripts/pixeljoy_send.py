@@ -260,7 +260,10 @@ async def send_text(text: str, address: str | None, name: str | None,
             async with PatchedPixelJoy(dev, model, auto_time_sync=False) as pj:
                 await pj.refresh_write_size()
                 props = pj.properties
-                max_chars = 600 if (props and props.support_600_txt) else 240
+                # Vendor app caps text at 600 with support600Txt, otherwise 100.
+                # Exceeding the panel's glyph buffer on older firmware (P0AD
+                # 1.6.5) causes garbled glyphs or a watchdog reboot.
+                max_chars = 600 if (props and props.support_600_txt) else 100
                 effective_text = fit_panel_text(text, max_chars)
                 if len(effective_text) < len(text):
                     log.info("trimmed text from %d to %d chars for panel limit",
@@ -288,6 +291,9 @@ async def send_text(text: str, address: str | None, name: str | None,
                     style = P.TextStyle(color=parse_color(color),
                                         font_mode=font_mode,
                                         speed=max(0, min(255, speed)))
+                log.info("sending %d chars, height=%d, speed=%d, flip=%s, mode=%d, color=%s",
+                         len(effective_text), requested_height, speed,
+                         "yes" if flip else "no", font_mode, color)
                 await pj.show_text(glyphs, style)
                 await asyncio.sleep(0.8)
                 log.info("text sent (%d chars, %d glyphs, write=%s)",
