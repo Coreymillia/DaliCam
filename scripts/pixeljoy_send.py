@@ -31,6 +31,48 @@ class PatchedPixelJoy(PixelJoy):
     def mtu(self) -> int:
         return 512
 
+    async def refresh_write_size(self) -> None:
+        """BlueZ can report the characteristic MTU as 20 just after connect.
+
+        Wait briefly for the negotiated value to appear, and fall back to
+        Bleak's AcquireWrite MTU probe if the property stays stale. Using a
+        stale 20-byte chunk size makes file uploads fragment into hundreds of
+        writes and time out on the panel.
+        """
+        char = self._client.services.get_characteristic(self.model.write_uuid)
+        for _ in range(20):
+            size = getattr(char, "max_write_without_response_size", None)
+            if size and size > 20:
+                self._max_write = size
+                return
+            await asyncio.sleep(0.1)
+        backend = getattr(self._client, "_backend", None)
+        acquire = getattr(backend, "_acquire_mtu", None)
+        if acquire is not None:
+            try:
+                await acquire()
+            except Exception as exc:  # noqa: BLE001
+                log.debug("AcquireWrite MTU probe failed: %r", exc)
+        mtu = getattr(backend, "mtu_size", 23) or 23
+        if mtu > 23:
+            self._max_write = min(512, mtu - 3)
+            log.info("acquired BLE MTU %d (write chunk %d)", mtu, self._max_write)
+        else:
+            size = getattr(char, "max_write_without_response_size", None)
+            if size and size > 20:
+                self._max_write = size
+
+
+def fit_panel_text(text: str, limit: int) -> str:
+    """Trim to the panel's supported glyph count at a word boundary."""
+    if len(text) <= limit:
+        return text
+    cut = text[:limit]
+    space = cut.rfind(" ")
+    if space >= max(1, limit // 2):
+        cut = cut[:space]
+    return cut.rstrip()
+
 
 COLOR_PRESETS = {
     "red": "ff0000",
@@ -216,14 +258,21 @@ async def send_text(text: str, address: str | None, name: str | None,
     for attempt in range(2):
         try:
             async with PatchedPixelJoy(dev, model, auto_time_sync=False) as pj:
+                await pj.refresh_write_size()
+                props = pj.properties
+                max_chars = 600 if (props and props.support_600_txt) else 240
+                effective_text = fit_panel_text(text, max_chars)
+                if len(effective_text) < len(text):
+                    log.info("trimmed text from %d to %d chars for panel limit",
+                             len(text), len(effective_text))
                 requested_height = max(6, min(int(font_height), model.height))
-                glyphs = render_glyphs(text, requested_height)
+                glyphs = render_glyphs(effective_text, requested_height)
                 if not glyphs:
                     raise RuntimeError("empty text")
                 if requested_height < model.height:
                     glyphs = pad_glyphs_to_height(glyphs, model.height)
                 mixed = (color or "").strip().lower() == "mixed"
-                color_runs = mixed_color_runs(text) if mixed else []
+                color_runs = mixed_color_runs(effective_text) if mixed else []
                 if flip:
                     glyphs = rotate_glyphs_180(glyphs)
                     if color_runs:
@@ -241,7 +290,8 @@ async def send_text(text: str, address: str | None, name: str | None,
                                         speed=max(0, min(255, speed)))
                 await pj.show_text(glyphs, style)
                 await asyncio.sleep(0.8)
-                log.info("text sent (%d chars, %d glyphs)", len(text), len(glyphs))
+                log.info("text sent (%d chars, %d glyphs, write=%s)",
+                         len(effective_text), len(glyphs), pj._max_write)
                 return
         except Exception as exc:  # noqa: BLE001
             last_error = exc
