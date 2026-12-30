@@ -39,7 +39,7 @@ public:
     ~ChatScreen() override;
 
     bool handle_key(uint32_t key, bool long_pressed) override;
-    void switch_to_mode(bool game_mode, bool auto_start_new_game = false);
+    bool switch_to_mode(bool game_mode, bool auto_start_new_game = false);
 
 private:
     struct WorkerState;
@@ -55,12 +55,15 @@ private:
         History,
         VoiceToggle,
         ReadToggle,
+        ReadingView,
     };
 
     void build_content(lv_obj_t* content) override;
     void load_chat_context();
     void refresh_header();
     void refresh_messages();
+    void refresh_reading_view();
+    void refresh_reading_layout();
     void refresh_input();
     void refresh_buttons();
     void refresh_focus();
@@ -88,6 +91,9 @@ private:
     void cancel_speaking();
     void toggle_voice_mode();
     void toggle_read_mode();
+    void toggle_reading_view();
+    void reset_reading_scroll();
+    bool reading_view_active() const;
     void new_chat();
     void clear_chat();
     void toggle_mode();
@@ -120,6 +126,8 @@ private:
     static void voice_button_cb(lv_event_t* event);
     static void read_button_cb(lv_event_t* event);
     static void read_mode_changed_cb(lv_observer_t* observer, lv_subject_t* subject);
+    static void reading_view_button_cb(lv_event_t* event);
+    static void reading_timer_cb(lv_timer_t* timer);
     static void chat_font_size_changed_cb(lv_observer_t* observer, lv_subject_t* subject);
     static void chat_color_theme_changed_cb(lv_observer_t* observer, lv_subject_t* subject);
     static void history_row_clicked_cb(lv_event_t* event);
@@ -173,6 +181,13 @@ private:
     lv_obj_t* voice_button_{nullptr};
     lv_obj_t* voice_label_{nullptr};
     lv_obj_t* read_button_{nullptr};
+    lv_obj_t* reading_button_{nullptr};
+    lv_obj_t* reading_bubble_{nullptr};
+    lv_obj_t* reading_label_{nullptr};
+    lv_timer_t* reading_timer_{nullptr};
+    double reading_scroll_accum_{0.0};
+    bool reading_end_paused_{false};
+    std::uint32_t reading_end_pause_until_{0};
     lv_observer_t* read_mode_observer_{nullptr};
     lv_observer_t* chat_font_size_observer_{nullptr};
     lv_observer_t* chat_color_theme_observer_{nullptr};

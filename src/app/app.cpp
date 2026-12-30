@@ -419,6 +419,9 @@ private:
             if (key == LV_KEY_ESC && !long_pressed) {
                 help_popup_->hide();
             }
+            else if (!long_pressed) {
+                help_popup_->handle_key(key);
+            }
             return true;
         }
 

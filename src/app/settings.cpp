@@ -200,6 +200,22 @@ std::string normalize_chat_color_theme(std::string value) {
     return "default";
 }
 
+std::string normalize_chat_reading_scroll_mode(std::string value) {
+    value = lowercase(trim(std::move(value)));
+    if (value == "manual" || value == "restart") {
+        return value;
+    }
+    return "auto";
+}
+
+std::string normalize_chat_reading_scroll_speed(std::string value) {
+    value = lowercase(trim(std::move(value)));
+    if (value == "slow" || value == "fast") {
+        return value;
+    }
+    return "normal";
+}
+
 bool parse_bool(const std::string& value, bool& result) {
     const auto normalized = lowercase(trim(value));
     if (normalized == "yes" || normalized == "true" || normalized == "1") {
@@ -286,6 +302,44 @@ std::size_t Settings::chat_color_theme_index(std::string_view value) {
     }
     if (normalized == "sage") {
         return 3;
+    }
+    return 0;
+}
+
+std::string_view Settings::chat_reading_scroll_mode_id(std::size_t index) {
+    switch (index) {
+        case 1: return "restart";
+        case 2: return "manual";
+        default: return "auto";
+    }
+}
+
+std::size_t Settings::chat_reading_scroll_mode_index(std::string_view value) {
+    const auto normalized = lowercase(trim(std::string(value)));
+    if (normalized == "restart") {
+        return 1;
+    }
+    if (normalized == "manual") {
+        return 2;
+    }
+    return 0;
+}
+
+std::string_view Settings::chat_reading_scroll_speed_id(std::size_t index) {
+    switch (index) {
+        case 1: return "normal";
+        case 2: return "fast";
+        default: return "slow";
+    }
+}
+
+std::size_t Settings::chat_reading_scroll_speed_index(std::string_view value) {
+    const auto normalized = lowercase(trim(std::string(value)));
+    if (normalized == "normal") {
+        return 1;
+    }
+    if (normalized == "fast") {
+        return 2;
     }
     return 0;
 }
@@ -504,6 +558,19 @@ bool Settings::load(const std::filesystem::path& path, std::string& error) {
             else if (key == "color_theme") {
                 chat_color_theme = normalize_chat_color_theme(value);
             }
+            else if (key == "reading_view") {
+                if (!parse_bool(value, chat_reading_view)) {
+                    error = "invalid chat reading_view value at line " +
+                            std::to_string(line_number);
+                    return false;
+                }
+            }
+            else if (key == "reading_scroll_mode") {
+                chat_reading_scroll_mode = normalize_chat_reading_scroll_mode(value);
+            }
+            else if (key == "reading_scroll_speed") {
+                chat_reading_scroll_speed = normalize_chat_reading_scroll_speed(value);
+            }
         }
         else if (section == "generation") {
             if (key == "provider") {
@@ -716,6 +783,9 @@ bool Settings::load(const std::filesystem::path& path, std::string& error) {
     generation_provider = normalize_provider(generation_provider);
     default_personality = normalize_personality(default_personality);
     chat_font_size = normalize_chat_font_size(chat_font_size);
+    chat_color_theme = normalize_chat_color_theme(chat_color_theme);
+    chat_reading_scroll_mode = normalize_chat_reading_scroll_mode(chat_reading_scroll_mode);
+    chat_reading_scroll_speed = normalize_chat_reading_scroll_speed(chat_reading_scroll_speed);
     camera_filter = std::string(image_filter_id(image_filter_from_id(lowercase(trim(camera_filter)))));
     screensaver_mode = normalize_screensaver_mode(screensaver_mode);
     screensaver_idle_seconds = normalize_screensaver_idle_seconds(screensaver_idle_seconds);
@@ -897,7 +967,10 @@ bool Settings::save(const std::filesystem::path& path, std::string& error) const
     output << "[chat]\n";
     output << "provider=" << chat_provider << '\n';
     output << "font_size=" << normalize_chat_font_size(chat_font_size) << '\n';
-    output << "color_theme=" << normalize_chat_color_theme(chat_color_theme) << "\n\n";
+    output << "color_theme=" << normalize_chat_color_theme(chat_color_theme) << '\n';
+    output << "reading_view=" << (chat_reading_view ? "yes" : "no") << '\n';
+    output << "reading_scroll_mode=" << normalize_chat_reading_scroll_mode(chat_reading_scroll_mode) << '\n';
+    output << "reading_scroll_speed=" << normalize_chat_reading_scroll_speed(chat_reading_scroll_speed) << "\n\n";
 
     output << "[generation]\n";
     output << "provider=" << normalize_provider(generation_provider) << '\n';

@@ -249,12 +249,14 @@ void draw_sky(const Canvas& canvas, int gx0, int gy0, int gx1, int gy1,
     }
 
     if (cloud) {
-        const float speed = icon == "wind" ? 10.0f : 2.4f;
+        const float speed = icon == "wind" ? 10.0f : 2.8f;
+        const int cloud_margin = 34;
+        const int cloud_span = gx1 - gx0 + cloud_margin * 2;
         for (int index = 0; index < 3; ++index) {
             const float base = hash_float(index * 11 + 5) * 120.0f;
-            const int cx = gx0 - 20 +
+            const int cx = gx0 - cloud_margin +
                            static_cast<int>(std::fmod(base + static_cast<float>(seconds) * speed,
-                                                      static_cast<float>(gx1 - gx0 + 50)));
+                                                      static_cast<float>(cloud_span)));
             const int cy = gy0 + 13 + index * 9;
             const auto shade = storm || rain ? Rgb{78, 82, 92} : Rgb{182, 190, 202};
             canvas.circle_clipped(cx, cy, 9, gx0, gy0, gx1, gy1, shade.r, shade.g, shade.b);
@@ -404,15 +406,24 @@ void draw_room(const Canvas& canvas, int width, int height) {
     canvas.rect(0, 76, 8, 79, 74, 53, 40);
 }
 
+constexpr int kSceneWindowFx0 = 8;
+constexpr int kSceneWindowFx1 = 222;
+constexpr int kSceneWindowFy0 = 6;
+constexpr int kSceneWindowFy1 = 76;
+constexpr int kSceneGlassX0 = 14;
+constexpr int kSceneGlassY0 = 12;
+constexpr int kSceneGlassX1 = 216;
+constexpr int kSceneGlassY1 = 70;
+
 void draw_window_frame(const Canvas& canvas) {
-    const int fx0 = 10;
-    const int fy0 = 6;
-    const int fx1 = 160;
-    const int fy1 = 76;
-    const int glass_x0 = 16;
-    const int glass_y0 = 12;
-    const int glass_x1 = 154;
-    const int glass_y1 = 70;
+    const int fx0 = kSceneWindowFx0;
+    const int fy0 = kSceneWindowFy0;
+    const int fx1 = kSceneWindowFx1;
+    const int fy1 = kSceneWindowFy1;
+    const int glass_x0 = kSceneGlassX0;
+    const int glass_y0 = kSceneGlassY0;
+    const int glass_x1 = kSceneGlassX1;
+    const int glass_y1 = kSceneGlassY1;
     // Frame border around the glass (keep the sky visible inside).
     canvas.rect(fx0, fy0, glass_x0, fy1, 73, 52, 40);
     canvas.rect(glass_x1, fy0, fx1, fy1, 73, 52, 40);
@@ -426,10 +437,10 @@ void draw_window_frame(const Canvas& canvas) {
 }
 
 void draw_mullions(const Canvas& canvas) {
-    const int left = 16;
-    const int right = 154;
-    const int top = 12;
-    const int bottom = 70;
+    const int left = kSceneGlassX0;
+    const int right = kSceneGlassX1;
+    const int top = kSceneGlassY0;
+    const int bottom = kSceneGlassY1;
     canvas.rect((left + right) / 2 - 1, top, (left + right) / 2 + 1, bottom, 73, 52, 40);
     canvas.rect(left, (top + bottom) / 2 - 1, right, (top + bottom) / 2 + 1, 73, 52, 40);
 }
@@ -476,11 +487,7 @@ void render_autobot_scene(std::uint8_t* buffer,
     Canvas canvas{buffer, width, height};
     draw_room(canvas, width, height);
 
-    const int glass_x0 = 16;
-    const int glass_y0 = 12;
-    const int glass_x1 = 154;
-    const int glass_y1 = 70;
-    draw_sky(canvas, glass_x0, glass_y0, glass_x1, glass_y1,
+    draw_sky(canvas, kSceneGlassX0, kSceneGlassY0, kSceneGlassX1, kSceneGlassY1,
              time_of_day_period(), seconds, icon_kind, weather_valid);
     draw_window_frame(canvas);
     draw_mullions(canvas);

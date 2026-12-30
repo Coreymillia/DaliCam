@@ -30,7 +30,7 @@ namespace {
 constexpr std::array<std::string_view, 3> kAutoBotModes = {{"calm", "scene", "trivia"}};
 constexpr int kSceneWidth = view::kAutoBotSceneWidth;
 constexpr int kSceneHeight = view::kAutoBotSceneHeight;
-constexpr std::size_t kSceneBubbleChunkChars = 90;
+constexpr std::size_t kSceneBubbleChunkChars = 105;
 
 std::string trim_copy(std::string value) {
     const auto not_space = [](unsigned char ch) { return !std::isspace(ch); };
@@ -146,8 +146,8 @@ void AutoBotScreen::build_content(lv_obj_t* content) {
 
     bubble_panel_ = lv_obj_create(scene_view_);
     lv_obj_remove_style_all(bubble_panel_);
-    lv_obj_set_size(bubble_panel_, 214, 54);
-    lv_obj_align(bubble_panel_, LV_ALIGN_TOP_LEFT, 8, 78);
+    lv_obj_set_size(bubble_panel_, 214, 55);
+    lv_obj_align(bubble_panel_, LV_ALIGN_TOP_LEFT, 8, 79);
     lv_obj_clear_flag(bubble_panel_, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_set_style_radius(bubble_panel_, 8, 0);
     lv_obj_set_style_bg_color(bubble_panel_, lv_color_hex(0xf5ead2), 0);
@@ -158,12 +158,13 @@ void AutoBotScreen::build_content(lv_obj_t* content) {
     lv_obj_set_style_pad_right(bubble_panel_, 5, 0);
     lv_obj_set_style_pad_top(bubble_panel_, 4, 0);
     lv_obj_set_style_pad_bottom(bubble_panel_, 3, 0);
+    lv_obj_set_style_pad_column(bubble_panel_, 0, 0);
 
     bubble_label_ = lv_label_create(bubble_panel_);
     lv_obj_set_width(bubble_label_, LV_PCT(100));
     lv_label_set_long_mode(bubble_label_, LV_LABEL_LONG_WRAP);
-    const lv_font_t* bubble_font = assets().load_standard_font(10, app::StandardFontWeight::Regular);
-    lv_obj_set_style_text_font(bubble_label_, bubble_font ? bubble_font : &lv_font_montserrat_10, 0);
+    const lv_font_t* bubble_font = assets().load_standard_font(11, app::StandardFontWeight::Regular);
+    lv_obj_set_style_text_font(bubble_label_, bubble_font ? bubble_font : &lv_font_montserrat_12, 0);
     lv_obj_set_style_text_color(bubble_label_, lv_color_hex(0x352a22), 0);
     lv_obj_align(bubble_label_, LV_ALIGN_TOP_LEFT, 0, 0);
 
@@ -536,30 +537,98 @@ void AutoBotScreen::apply_generation_result(const app::AutoBotGenerationResult& 
 std::vector<std::string> AutoBotScreen::split_chunks(const std::string& text,
                                                      std::size_t max_chars) {
     std::vector<std::string> chunks;
-    if (text.empty() || max_chars == 0 || text.size() <= max_chars) {
-        chunks.push_back(text);
+    const std::string cleaned = trim_copy(text);
+    if (cleaned.empty() || max_chars == 0 || cleaned.size() <= max_chars) {
+        chunks.push_back(cleaned.empty() ? text : cleaned);
         return chunks;
     }
-    std::size_t start = 0;
-    while (start < text.size()) {
-        std::size_t end = std::min(text.size(), start + max_chars);
-        if (end < text.size()) {
-            const auto space = text.rfind(' ', end);
-            if (space != std::string::npos && space > start + max_chars / 3) {
-                end = space;
+    // Prefer sentence boundaries so a bubble shows complete thoughts, then pack
+    // whole sentences up to the visible bubble capacity.
+    std::vector<std::string> sentences;
+    std::size_t sentence_start = 0;
+    for (std::size_t i = 0; i < cleaned.size(); ++i) {
+        const char ch = cleaned[i];
+        if (ch == '.' || ch == '!' || ch == '?') {
+            std::size_t end = i + 1;
+            while (end < cleaned.size() &&
+                   (cleaned[end] == '"' || cleaned[end] == '\'' || cleaned[end] == ')')) {
+                ++end;
+            }
+            if (end < cleaned.size() && cleaned[end] == ' ') {
+                auto sentence = trim_copy(cleaned.substr(sentence_start, end - sentence_start));
+                if (!sentence.empty()) {
+                    sentences.push_back(std::move(sentence));
+                }
+                sentence_start = end;
+                while (sentence_start < cleaned.size() && cleaned[sentence_start] == ' ') {
+                    ++sentence_start;
+                }
+                i = sentence_start - 1;
             }
         }
-        auto chunk = trim_copy(text.substr(start, end - start));
-        if (!chunk.empty()) {
-            chunks.push_back(std::move(chunk));
-        }
-        start = end;
-        while (start < text.size() && text[start] == ' ') {
-            ++start;
+    }
+    if (sentence_start < cleaned.size()) {
+        auto tail = trim_copy(cleaned.substr(sentence_start));
+        if (!tail.empty()) {
+            sentences.push_back(std::move(tail));
         }
     }
+    if (sentences.empty()) {
+        sentences.push_back(cleaned);
+    }
+
+    const auto split_long_sentence = [&](const std::string& sentence) {
+        std::vector<std::string> pieces;
+        std::size_t start = 0;
+        while (start < sentence.size()) {
+            std::size_t end = std::min(sentence.size(), start + max_chars);
+            if (end < sentence.size()) {
+                const auto space = sentence.rfind(' ', end);
+                if (space != std::string::npos && space > start + max_chars / 3) {
+                    end = space;
+                }
+            }
+            auto piece = trim_copy(sentence.substr(start, end - start));
+            if (!piece.empty()) {
+                pieces.push_back(std::move(piece));
+            }
+            start = end;
+            while (start < sentence.size() && sentence[start] == ' ') {
+                ++start;
+            }
+        }
+        return pieces;
+    };
+
+    std::string current;
+    const auto flush_current = [&]() {
+        if (!current.empty()) {
+            chunks.push_back(current);
+            current.clear();
+        }
+    };
+    for (const auto& sentence : sentences) {
+        if (sentence.size() > max_chars) {
+            flush_current();
+            for (auto& piece : split_long_sentence(sentence)) {
+                chunks.push_back(std::move(piece));
+            }
+            continue;
+        }
+        // Leave a small margin below the hard limit so words never clip at the bubble edge.
+        const std::size_t packed_size = current.empty() ? sentence.size()
+                                                        : current.size() + 1 + sentence.size();
+        if (packed_size > max_chars && !current.empty()) {
+            flush_current();
+        }
+        if (!current.empty()) {
+            current.push_back(' ');
+        }
+        current += sentence;
+    }
+    flush_current();
     if (chunks.empty()) {
-        chunks.push_back(text);
+        chunks.push_back(cleaned);
     }
     return chunks;
 }
@@ -606,30 +675,32 @@ void AutoBotScreen::tick_typewriter() {
         const auto& chunk = chunks_[std::min(chunk_index_, chunks_.size() - 1)];
         if (visible_chars_ < chunk.size()) {
             const char ch = chunk[visible_chars_++];
-            std::uint32_t delay = 52;
+            std::uint32_t delay = 40;
             if (ch == '.' || ch == '!' || ch == '?') {
-                delay = 260;
+                delay = 200;
             }
             else if (ch == ',' || ch == ';' || ch == ':') {
-                delay = 140;
+                delay = 100;
             }
             else if (ch == ' ') {
-                delay = 42;
+                delay = 30;
             }
             next_char_ms_ = now + delay;
             refresh_typewriter_display();
             if (visible_chars_ >= chunk.size()) {
                 typing_ = false;
                 typing_complete_ = true;
-                hold_until_ms_ = now + 2600u +
-                                 static_cast<std::uint32_t>(
-                                     std::min<std::size_t>(chunk.size() * 28U, 3800U));
+                const bool more_chunks = chunk_index_ + 1 < chunks_.size();
+                hold_until_ms_ = now + (more_chunks
+                                            ? 1050u + static_cast<std::uint32_t>(
+                                                           std::min<std::size_t>(chunk.size() * 8U, 650U))
+                                            : 3000u);
             }
         }
         else {
             typing_ = false;
             typing_complete_ = true;
-            hold_until_ms_ = now + 2800u;
+            hold_until_ms_ = now + 1600u;
         }
         return;
     }
@@ -649,7 +720,7 @@ void AutoBotScreen::tick_typewriter() {
         visible_chars_ = 0;
         typing_ = true;
         typing_complete_ = false;
-        next_char_ms_ = now + 350;
+        next_char_ms_ = now + 450;
         refresh_typewriter_display();
     }
     else {

@@ -43,6 +43,10 @@ constexpr std::string_view kChatProviderDropdownOptions = "Gemini\nOpenAI\nMeta\
 constexpr std::string_view kVoiceModeOptions = "Off\nOn";
 constexpr std::string_view kChatFontSizeOptions = "Small\nMedium\nLarge";
 constexpr std::string_view kChatThemeOptions = "Default\nSepia\nSlate\nSage";
+constexpr std::string_view kChatReadingViewOptions = "Standard\nReading";
+constexpr std::string_view kChatReadingScrollOptions =
+    "Auto scroll\nRestart after pause\nManual";
+constexpr std::string_view kChatReadingSpeedOptions = "Slow\nNormal\nFast";
 constexpr std::string_view kCameraFilterOptions =
     "Original\nSolarize\nNeon Edge\nThermal\nComic\nGame Boy\nVHS\nGlitch\nNoir\nBloom";
 constexpr std::string_view kScreensaverModeOptions =
@@ -203,6 +207,11 @@ ButterScreen::ButterScreen(viewmodel::BaseViewModel& view_model,
       selected_personality_index_(personality_index_for(settings.default_personality)),
       selected_chat_font_size_index_(app::Settings::chat_font_size_index(settings.chat_font_size)),
       selected_chat_theme_index_(app::Settings::chat_color_theme_index(settings.chat_color_theme)),
+      selected_chat_reading_view_index_(settings.chat_reading_view ? 1U : 0U),
+      selected_chat_reading_scroll_index_(
+          app::Settings::chat_reading_scroll_mode_index(settings.chat_reading_scroll_mode)),
+      selected_chat_reading_speed_index_(
+          app::Settings::chat_reading_scroll_speed_index(settings.chat_reading_scroll_speed)),
       selected_voice_mode_index_(settings.voice_mode_enabled ? 1U : 0U),
       selected_voice_index_(voice_index_for(settings.voice_name)),
       selected_word_game_index_(word_game_preset_index_for(settings.word_game_preset)),
@@ -269,6 +278,11 @@ ButterScreen::ButterScreen(viewmodel::BaseViewModel& view_model,
         app::Settings::chat_font_size_id(selected_chat_font_size_index_));
     settings_.chat_color_theme = std::string(
         app::Settings::chat_color_theme_id(selected_chat_theme_index_));
+    settings_.chat_reading_view = selected_chat_reading_view_index_ != 0;
+    settings_.chat_reading_scroll_mode = std::string(
+        app::Settings::chat_reading_scroll_mode_id(selected_chat_reading_scroll_index_));
+    settings_.chat_reading_scroll_speed = std::string(
+        app::Settings::chat_reading_scroll_speed_id(selected_chat_reading_speed_index_));
     settings_.voice_mode_enabled = selected_voice_mode_index_ != 0;
     settings_.voice_name = std::string(selected_voice_name());
     settings_.groq_api_key = groq_api_key_buffer_;
@@ -455,6 +469,35 @@ void ButterScreen::build_content(lv_obj_t* content) {
     style_control(chat_theme_dropdown_);
     lv_dropdown_set_options(chat_theme_dropdown_, kChatThemeOptions.data());
     lv_obj_add_event_cb(chat_theme_dropdown_, chat_theme_dropdown_changed_cb, LV_EVENT_VALUE_CHANGED, this);
+
+    chat_reading_view_row_ = make_row("Reading view");
+    chat_reading_view_dropdown_ = lv_dropdown_create(chat_reading_view_row_);
+    style_control(chat_reading_view_dropdown_);
+    lv_dropdown_set_options(chat_reading_view_dropdown_, kChatReadingViewOptions.data());
+    lv_obj_add_event_cb(chat_reading_view_dropdown_,
+                        chat_reading_view_dropdown_changed_cb,
+                        LV_EVENT_VALUE_CHANGED,
+                        this);
+
+    chat_reading_scroll_row_ = make_row("Read scroll");
+    chat_reading_scroll_dropdown_ = lv_dropdown_create(chat_reading_scroll_row_);
+    style_control(chat_reading_scroll_dropdown_);
+    lv_dropdown_set_options(chat_reading_scroll_dropdown_,
+                            kChatReadingScrollOptions.data());
+    lv_obj_add_event_cb(chat_reading_scroll_dropdown_,
+                        chat_reading_scroll_dropdown_changed_cb,
+                        LV_EVENT_VALUE_CHANGED,
+                        this);
+
+    chat_reading_speed_row_ = make_row("Scroll speed");
+    chat_reading_speed_dropdown_ = lv_dropdown_create(chat_reading_speed_row_);
+    style_control(chat_reading_speed_dropdown_);
+    lv_dropdown_set_options(chat_reading_speed_dropdown_,
+                            kChatReadingSpeedOptions.data());
+    lv_obj_add_event_cb(chat_reading_speed_dropdown_,
+                        chat_reading_speed_dropdown_changed_cb,
+                        LV_EVENT_VALUE_CHANGED,
+                        this);
 
     voice_mode_row_ = make_row("Voice mode");
     voice_mode_dropdown_ = lv_dropdown_create(voice_mode_row_);
@@ -684,6 +727,9 @@ void ButterScreen::build_content(lv_obj_t* content) {
     refresh_chat_personality_display();
     refresh_chat_font_display();
     refresh_chat_theme_display();
+    refresh_chat_reading_view_display();
+    refresh_chat_reading_scroll_display();
+    refresh_chat_reading_speed_display();
     refresh_voice_mode_display();
     refresh_voice_display();
     refresh_word_game_group_display();
@@ -838,6 +884,15 @@ bool ButterScreen::handle_key(uint32_t key, bool long_pressed) {
             case FocusField::ChatTheme:
                 select_previous_chat_theme();
                 return true;
+            case FocusField::ChatReadingView:
+                select_previous_chat_reading_view();
+                return true;
+            case FocusField::ChatReadingScroll:
+                select_previous_chat_reading_scroll();
+                return true;
+            case FocusField::ChatReadingSpeed:
+                select_previous_chat_reading_speed();
+                return true;
             case FocusField::VoiceMode:
                 selected_voice_mode_index_ = selected_voice_mode_index_ == 0 ? 1U : 0U;
                 settings_.voice_mode_enabled = selected_voice_mode_index_ != 0;
@@ -952,6 +1007,15 @@ bool ButterScreen::handle_key(uint32_t key, bool long_pressed) {
                 return true;
             case FocusField::ChatTheme:
                 select_next_chat_theme();
+                return true;
+            case FocusField::ChatReadingView:
+                select_next_chat_reading_view();
+                return true;
+            case FocusField::ChatReadingScroll:
+                select_next_chat_reading_scroll();
+                return true;
+            case FocusField::ChatReadingSpeed:
+                select_next_chat_reading_speed();
                 return true;
             case FocusField::VoiceMode:
                 selected_voice_mode_index_ = selected_voice_mode_index_ == 0 ? 1U : 0U;
@@ -1297,6 +1361,27 @@ void ButterScreen::refresh_chat_theme_display() {
     }
 }
 
+void ButterScreen::refresh_chat_reading_view_display() {
+    if (chat_reading_view_dropdown_) {
+        lv_dropdown_set_selected(chat_reading_view_dropdown_,
+                                 static_cast<uint16_t>(selected_chat_reading_view_index_));
+    }
+}
+
+void ButterScreen::refresh_chat_reading_scroll_display() {
+    if (chat_reading_scroll_dropdown_) {
+        lv_dropdown_set_selected(chat_reading_scroll_dropdown_,
+                                 static_cast<uint16_t>(selected_chat_reading_scroll_index_));
+    }
+}
+
+void ButterScreen::refresh_chat_reading_speed_display() {
+    if (chat_reading_speed_dropdown_) {
+        lv_dropdown_set_selected(chat_reading_speed_dropdown_,
+                                 static_cast<uint16_t>(selected_chat_reading_speed_index_));
+    }
+}
+
 void ButterScreen::refresh_voice_mode_display() {
     if (voice_mode_dropdown_) {
         lv_dropdown_set_selected(voice_mode_dropdown_,
@@ -1592,6 +1677,9 @@ void ButterScreen::apply_group_visibility() {
     set_hidden(chat_personality_row_, !chat_group_expanded_);
     set_hidden(chat_font_row_, !chat_group_expanded_);
     set_hidden(chat_theme_row_, !chat_group_expanded_);
+    set_hidden(chat_reading_view_row_, !chat_group_expanded_);
+    set_hidden(chat_reading_scroll_row_, !chat_group_expanded_);
+    set_hidden(chat_reading_speed_row_, !chat_group_expanded_);
     set_hidden(voice_mode_row_, !chat_group_expanded_);
     set_hidden(voice_row_, !chat_group_expanded_);
     set_hidden(word_game_preset_row_, !word_game_group_expanded_);
@@ -1649,6 +1737,9 @@ bool ButterScreen::field_visible(FocusField field) const {
         case FocusField::ChatPersonality:
         case FocusField::ChatFont:
         case FocusField::ChatTheme:
+        case FocusField::ChatReadingView:
+        case FocusField::ChatReadingScroll:
+        case FocusField::ChatReadingSpeed:
         case FocusField::VoiceMode:
         case FocusField::Voice:
             return chat_group_expanded_;
@@ -1694,6 +1785,9 @@ void ButterScreen::refresh_focus_display() {
     set_row_style(chat_personality_row_, focus_ == FocusField::ChatPersonality);
     set_row_style(chat_font_row_, focus_ == FocusField::ChatFont);
     set_row_style(chat_theme_row_, focus_ == FocusField::ChatTheme);
+    set_row_style(chat_reading_view_row_, focus_ == FocusField::ChatReadingView);
+    set_row_style(chat_reading_scroll_row_, focus_ == FocusField::ChatReadingScroll);
+    set_row_style(chat_reading_speed_row_, focus_ == FocusField::ChatReadingSpeed);
     set_row_style(voice_mode_row_, focus_ == FocusField::VoiceMode);
     set_row_style(voice_row_, focus_ == FocusField::Voice);
     set_row_style(word_game_group_row_, focus_ == FocusField::WordGameGroup);
@@ -1769,6 +1863,18 @@ void ButterScreen::refresh_focus_display() {
         case FocusField::ChatTheme:
             focus_row = chat_theme_row_;
             focus_widget = chat_theme_dropdown_;
+            break;
+        case FocusField::ChatReadingView:
+            focus_row = chat_reading_view_row_;
+            focus_widget = chat_reading_view_dropdown_;
+            break;
+        case FocusField::ChatReadingScroll:
+            focus_row = chat_reading_scroll_row_;
+            focus_widget = chat_reading_scroll_dropdown_;
+            break;
+        case FocusField::ChatReadingSpeed:
+            focus_row = chat_reading_speed_row_;
+            focus_widget = chat_reading_speed_dropdown_;
             break;
         case FocusField::VoiceMode:
             focus_row = voice_mode_row_;
@@ -1852,7 +1958,7 @@ void ButterScreen::refresh_focus_display() {
             break;
     }
 
-    const std::array<lv_obj_t*, 24> widgets = {
+    const std::array<lv_obj_t*, 27> widgets = {
         provider_dropdown_,
         api_key_textarea_,
         model_dropdown_,
@@ -1863,6 +1969,9 @@ void ButterScreen::refresh_focus_display() {
         chat_personality_dropdown_,
         chat_font_dropdown_,
         chat_theme_dropdown_,
+        chat_reading_view_dropdown_,
+        chat_reading_scroll_dropdown_,
+        chat_reading_speed_dropdown_,
         voice_mode_dropdown_,
         voice_dropdown_,
         word_game_preset_dropdown_,
@@ -1901,7 +2010,7 @@ void ButterScreen::set_focus(FocusField field) {
 }
 
 void ButterScreen::focus_previous() {
-    static constexpr std::array<FocusField, 35> kOrder = {
+    static constexpr std::array<FocusField, 38> kOrder = {
         FocusField::ApiGroup,
         FocusField::Provider,
         FocusField::ApiKey,
@@ -1913,6 +2022,9 @@ void ButterScreen::focus_previous() {
         FocusField::ChatPersonality,
         FocusField::ChatFont,
         FocusField::ChatTheme,
+        FocusField::ChatReadingView,
+        FocusField::ChatReadingScroll,
+        FocusField::ChatReadingSpeed,
         FocusField::VoiceMode,
         FocusField::Voice,
         FocusField::Personality,
@@ -1952,7 +2064,7 @@ void ButterScreen::focus_previous() {
 }
 
 void ButterScreen::focus_next() {
-    static constexpr std::array<FocusField, 35> kOrder = {
+    static constexpr std::array<FocusField, 38> kOrder = {
         FocusField::ApiGroup,
         FocusField::Provider,
         FocusField::ApiKey,
@@ -1964,6 +2076,9 @@ void ButterScreen::focus_next() {
         FocusField::ChatPersonality,
         FocusField::ChatFont,
         FocusField::ChatTheme,
+        FocusField::ChatReadingView,
+        FocusField::ChatReadingScroll,
+        FocusField::ChatReadingSpeed,
         FocusField::VoiceMode,
         FocusField::Voice,
         FocusField::Personality,
@@ -2308,6 +2423,73 @@ void ButterScreen::select_chat_theme_by_index(std::size_t index) {
     dirty_ = true;
     action_status_.clear();
     refresh_chat_theme_display();
+    refresh_status_display();
+}
+
+void ButterScreen::select_previous_chat_reading_view() {
+    select_chat_reading_view_by_index((selected_chat_reading_view_index_ + 1U) % 2U);
+}
+
+void ButterScreen::select_next_chat_reading_view() {
+    select_chat_reading_view_by_index((selected_chat_reading_view_index_ + 1U) % 2U);
+}
+
+void ButterScreen::select_chat_reading_view_by_index(std::size_t index) {
+    selected_chat_reading_view_index_ = index >= 1U ? 1U : 0U;
+    settings_.chat_reading_view = selected_chat_reading_view_index_ != 0;
+    dirty_ = true;
+    action_status_.clear();
+    refresh_chat_reading_view_display();
+    refresh_status_display();
+}
+
+void ButterScreen::select_previous_chat_reading_scroll() {
+    const std::size_t total = app::Settings::kChatReadingScrollModeCount;
+    select_chat_reading_scroll_by_index(
+        (selected_chat_reading_scroll_index_ + total - 1U) % total);
+}
+
+void ButterScreen::select_next_chat_reading_scroll() {
+    const std::size_t total = app::Settings::kChatReadingScrollModeCount;
+    select_chat_reading_scroll_by_index(
+        (selected_chat_reading_scroll_index_ + 1U) % total);
+}
+
+void ButterScreen::select_chat_reading_scroll_by_index(std::size_t index) {
+    if (index >= app::Settings::kChatReadingScrollModeCount) {
+        return;
+    }
+    selected_chat_reading_scroll_index_ = index;
+    settings_.chat_reading_scroll_mode =
+        std::string(app::Settings::chat_reading_scroll_mode_id(index));
+    dirty_ = true;
+    action_status_.clear();
+    refresh_chat_reading_scroll_display();
+    refresh_status_display();
+}
+
+void ButterScreen::select_previous_chat_reading_speed() {
+    const std::size_t total = app::Settings::kChatReadingScrollSpeedCount;
+    select_chat_reading_speed_by_index(
+        (selected_chat_reading_speed_index_ + total - 1U) % total);
+}
+
+void ButterScreen::select_next_chat_reading_speed() {
+    const std::size_t total = app::Settings::kChatReadingScrollSpeedCount;
+    select_chat_reading_speed_by_index(
+        (selected_chat_reading_speed_index_ + 1U) % total);
+}
+
+void ButterScreen::select_chat_reading_speed_by_index(std::size_t index) {
+    if (index >= app::Settings::kChatReadingScrollSpeedCount) {
+        return;
+    }
+    selected_chat_reading_speed_index_ = index;
+    settings_.chat_reading_scroll_speed =
+        std::string(app::Settings::chat_reading_scroll_speed_id(index));
+    dirty_ = true;
+    action_status_.clear();
+    refresh_chat_reading_speed_display();
     refresh_status_display();
 }
 
@@ -2894,6 +3076,11 @@ bool ButterScreen::save_settings() {
         app::Settings::chat_font_size_id(selected_chat_font_size_index_));
     settings_.chat_color_theme = std::string(
         app::Settings::chat_color_theme_id(selected_chat_theme_index_));
+    settings_.chat_reading_view = selected_chat_reading_view_index_ != 0;
+    settings_.chat_reading_scroll_mode = std::string(
+        app::Settings::chat_reading_scroll_mode_id(selected_chat_reading_scroll_index_));
+    settings_.chat_reading_scroll_speed = std::string(
+        app::Settings::chat_reading_scroll_speed_id(selected_chat_reading_speed_index_));
     settings_.voice_mode_enabled = selected_voice_mode_index_ != 0;
     settings_.voice_name = std::string(selected_voice_name());
     settings_.groq_api_key = groq_api_key_buffer_;
@@ -3217,6 +3404,36 @@ void ButterScreen::chat_theme_dropdown_changed_cb(lv_event_t* event) {
     const auto selected = lv_dropdown_get_selected(screen->chat_theme_dropdown_);
     screen->set_focus(FocusField::ChatTheme);
     screen->select_chat_theme_by_index(selected);
+}
+
+void ButterScreen::chat_reading_view_dropdown_changed_cb(lv_event_t* event) {
+    auto* screen = static_cast<ButterScreen*>(lv_event_get_user_data(event));
+    if (!screen || !screen->chat_reading_view_dropdown_) {
+        return;
+    }
+    const auto selected = lv_dropdown_get_selected(screen->chat_reading_view_dropdown_);
+    screen->set_focus(FocusField::ChatReadingView);
+    screen->select_chat_reading_view_by_index(selected);
+}
+
+void ButterScreen::chat_reading_scroll_dropdown_changed_cb(lv_event_t* event) {
+    auto* screen = static_cast<ButterScreen*>(lv_event_get_user_data(event));
+    if (!screen || !screen->chat_reading_scroll_dropdown_) {
+        return;
+    }
+    const auto selected = lv_dropdown_get_selected(screen->chat_reading_scroll_dropdown_);
+    screen->set_focus(FocusField::ChatReadingScroll);
+    screen->select_chat_reading_scroll_by_index(selected);
+}
+
+void ButterScreen::chat_reading_speed_dropdown_changed_cb(lv_event_t* event) {
+    auto* screen = static_cast<ButterScreen*>(lv_event_get_user_data(event));
+    if (!screen || !screen->chat_reading_speed_dropdown_) {
+        return;
+    }
+    const auto selected = lv_dropdown_get_selected(screen->chat_reading_speed_dropdown_);
+    screen->set_focus(FocusField::ChatReadingSpeed);
+    screen->select_chat_reading_speed_by_index(selected);
 }
 
 void ButterScreen::voice_mode_dropdown_changed_cb(lv_event_t* event) {

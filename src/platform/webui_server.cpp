@@ -3747,6 +3747,23 @@ bool ImageViewerServer::handle_client(int client_fd) {
         if (const auto it = fields.find("save_generated_images"); it != fields.end()) {
             settings.save_generated_images = it->second == "yes";
         }
+        if (const auto it = fields.find("chat_reading_view"); it != fields.end()) {
+            const auto normalized = lowercase(trim(it->second));
+            settings.chat_reading_view = normalized == "reading" || normalized == "yes" ||
+                                         normalized == "on" || normalized == "1";
+        }
+        if (const auto it = fields.find("chat_reading_scroll_mode"); it != fields.end()) {
+            const auto normalized = lowercase(trim(it->second));
+            if (normalized == "auto" || normalized == "restart" || normalized == "manual") {
+                settings.chat_reading_scroll_mode = normalized;
+            }
+        }
+        if (const auto it = fields.find("chat_reading_scroll_speed"); it != fields.end()) {
+            const auto normalized = lowercase(trim(it->second));
+            if (normalized == "slow" || normalized == "normal" || normalized == "fast") {
+                settings.chat_reading_scroll_speed = normalized;
+            }
+        }
         if (const auto it = fields.find("chat_history_limit_mb"); it != fields.end()) {
             std::uint32_t parsed = 0;
             const bool valid_number = parse_uint32(it->second, parsed);
@@ -5871,6 +5888,28 @@ std::string ImageViewerServer::build_settings_page(
          << "<button type=\"submit\" name=\"settings_action\" value=\"save\">Save custom style</button>"
          << "<button type=\"submit\" name=\"settings_action\" value=\"delete\" class=\"danger\">Delete</button>"
          << "</div></details>"
+         << "<details class=\"settings-group\" id=\"chat-reading-settings\""
+         << (settings.chat_reading_view ? " open" : "") << ">"
+         << "<summary>Chat reading view</summary>"
+         << "<div class=\"row\"><div><label for=\"chat_reading_view\">Chatbot view</label>"
+         << "<select id=\"chat_reading_view\" name=\"chat_reading_view\">"
+         << "<option value=\"standard\"" << select_option("standard", settings.chat_reading_view ? "reading" : "standard") << ">Standard</option>"
+         << "<option value=\"reading\"" << select_option("reading", settings.chat_reading_view ? "reading" : "standard") << ">Reading (latest reply, large text)</option>"
+         << "</select></div>"
+         << "<div><label for=\"chat_reading_scroll_mode\">Reading scroll</label>"
+         << "<select id=\"chat_reading_scroll_mode\" name=\"chat_reading_scroll_mode\">"
+         << "<option value=\"auto\"" << select_option("auto", settings.chat_reading_scroll_mode) << ">Auto scroll</option>"
+         << "<option value=\"restart\"" << select_option("restart", settings.chat_reading_scroll_mode) << ">Restart after pause</option>"
+         << "<option value=\"manual\"" << select_option("manual", settings.chat_reading_scroll_mode) << ">Manual</option>"
+         << "</select></div></div>"
+         << "<div class=\"row\"><div><label for=\"chat_reading_scroll_speed\">Reading scroll speed</label>"
+         << "<select id=\"chat_reading_scroll_speed\" name=\"chat_reading_scroll_speed\">"
+         << "<option value=\"slow\"" << select_option("slow", settings.chat_reading_scroll_speed) << ">Slow</option>"
+         << "<option value=\"normal\"" << select_option("normal", settings.chat_reading_scroll_speed) << ">Normal</option>"
+         << "<option value=\"fast\"" << select_option("fast", settings.chat_reading_scroll_speed) << ">Fast</option>"
+         << "</select></div></div>"
+         << "<div class=\"small\">Reading view shows only the latest assistant reply in a large top bubble for regular Chatbot (not Game Bot). Restart after pause re-scrolls from the beginning after a brief hold at the end.</div>"
+         << "</details>"
          << "<details class=\"settings-group\" id=\"storage-settings\""
          << ((generated_warning || chat_warning ||
               settings.chat_history_limit_mb != app::Settings::kDefaultChatHistoryLimitMb ||

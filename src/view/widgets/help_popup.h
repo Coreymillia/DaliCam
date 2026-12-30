@@ -31,6 +31,7 @@ public:
     void show(model::AppPage page);
     void hide();
     bool visible() const;
+    bool handle_key(uint32_t key);
 
 private:
     struct RowWidgets {
@@ -39,7 +40,7 @@ private:
         lv_obj_t* action{nullptr};
     };
 
-    void update_rows(model::AppPage page);
+    void update_rows();
     void apply_theme();
     static void backdrop_clicked_cb(lv_event_t* event);
     static void theme_observer_cb(lv_observer_t* observer, lv_subject_t* subject);
@@ -51,6 +52,7 @@ private:
     lv_obj_t* page_badge_{nullptr};
     lv_obj_t* footer_{nullptr};
     std::array<RowWidgets, 9> rows_{};
+    std::size_t active_topic_{0};
 };
 
 } // namespace view::widgets

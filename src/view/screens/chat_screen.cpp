@@ -124,6 +124,7 @@ ChatScreen::ChatScreen(viewmodel::BaseViewModel& view_model_ref,
       allow_auto_capture_(allow_auto_capture) {
     init();
     worker_timer_ = lv_timer_create(worker_timer_cb, 120, this);
+    reading_timer_ = lv_timer_create(reading_timer_cb, 33, this);
     read_mode_observer_ = reactive::observe_target(view_model().read_mode_subject(),
                                                    read_mode_changed_cb,
                                                    this,
@@ -191,6 +192,10 @@ ChatScreen::~ChatScreen() {
         lv_timer_delete(worker_timer_);
         worker_timer_ = nullptr;
     }
+    if (reading_timer_) {
+        lv_timer_delete(reading_timer_);
+        reading_timer_ = nullptr;
+    }
 }
 
 void ChatScreen::build_content(lv_obj_t* content) {
@@ -254,10 +259,11 @@ void ChatScreen::build_content(lv_obj_t* content) {
     voice_button_ = make_icon_button(view::ICON_MICROPHONE_SLASH, "VOICE", 149, voice_button_cb);
     voice_label_ = lv_obj_get_child(voice_button_, 0);
     read_button_ = make_icon_button(view::ICON_BOOK_OPEN, "READ", 178, read_button_cb);
+    reading_button_ = make_icon_button(view::ICON_TEXT_BOLD, "FOCUS", 207, reading_view_button_cb);
 
     header_label_ = lv_label_create(panel);
     lv_label_set_text(header_label_, "Chat");
-    lv_obj_set_size(header_label_, 110, 18);
+    lv_obj_set_size(header_label_, 78, 18);
     lv_label_set_long_mode(header_label_, LV_LABEL_LONG_DOT);
     lv_obj_set_style_text_align(header_label_, LV_TEXT_ALIGN_RIGHT, 0);
     lv_obj_align(header_label_, LV_ALIGN_TOP_RIGHT, -4, 3);
@@ -284,6 +290,35 @@ void ChatScreen::build_content(lv_obj_t* content) {
                           LV_FLEX_ALIGN_START,
                           LV_FLEX_ALIGN_START,
                           LV_FLEX_ALIGN_START);
+
+    reading_bubble_ = lv_obj_create(panel);
+    lv_obj_remove_style_all(reading_bubble_);
+    lv_obj_set_size(reading_bubble_, 312, 104);
+    lv_obj_align(reading_bubble_, LV_ALIGN_TOP_MID, 0, 2);
+    lv_obj_set_style_radius(reading_bubble_, 10, 0);
+    lv_obj_set_style_bg_color(reading_bubble_, colors.surface, 0);
+    lv_obj_set_style_bg_opa(reading_bubble_, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(reading_bubble_, 1, 0);
+    lv_obj_set_style_border_color(reading_bubble_, colors.border, 0);
+    lv_obj_set_style_pad_left(reading_bubble_, 10, 0);
+    lv_obj_set_style_pad_right(reading_bubble_, 10, 0);
+    lv_obj_set_style_pad_top(reading_bubble_, 8, 0);
+    lv_obj_set_style_pad_bottom(reading_bubble_, 8, 0);
+    lv_obj_add_flag(reading_bubble_, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_scroll_dir(reading_bubble_, LV_DIR_VER);
+    lv_obj_set_scrollbar_mode(reading_bubble_, LV_SCROLLBAR_MODE_OFF);
+    lv_obj_add_flag(reading_bubble_, LV_OBJ_FLAG_HIDDEN);
+
+    reading_label_ = lv_label_create(reading_bubble_);
+    lv_obj_set_width(reading_label_, LV_PCT(100));
+    lv_label_set_long_mode(reading_label_, LV_LABEL_LONG_WRAP);
+    const lv_font_t* reading_font = assets().load_standard_font(14, app::StandardFontWeight::Regular);
+    lv_obj_set_style_text_font(reading_label_,
+                               reading_font ? reading_font : &lv_font_montserrat_14,
+                               0);
+    lv_obj_set_style_text_color(reading_label_, colors.text, 0);
+    lv_label_set_text(reading_label_, "No reply yet.");
+    lv_obj_align(reading_label_, LV_ALIGN_TOP_LEFT, 0, 0);
 
     input_textarea_ = lv_textarea_create(panel);
     lv_obj_set_size(input_textarea_, 252, 24);
@@ -731,15 +766,23 @@ void ChatScreen::load_chat_context() {
     }
 }
 
-void ChatScreen::switch_to_mode(bool game_mode, bool auto_start_new_game) {
-    if (conversation_actions_locked()) {
-        set_status("Wait for the current reply to finish");
-        return;
-    }
+bool ChatScreen::switch_to_mode(bool game_mode, bool auto_start_new_game) {
     const bool current_game_mode = !active_word_game_id_.empty();
     if (current_game_mode == game_mode) {
-        return;
+        return true;
     }
+    if (recording_) {
+        std::string stop_error;
+        app::stop_voice_recording(stop_error);
+        recording_ = false;
+        std::error_code remove_error;
+        std::filesystem::remove(pending_audio_path_, remove_error);
+    }
+    worker_state_.reset();
+    busy_ = false;
+    transcribe_state_.reset();
+    transcribing_ = false;
+    image_state_.reset();
     cancel_speaking();
     close_history();
     close_image_viewer();
@@ -779,13 +822,10 @@ void ChatScreen::switch_to_mode(bool game_mode, bool auto_start_new_game) {
     if (should_auto_start) {
         start_word_game_starter();
     }
+    return true;
 }
 
 void ChatScreen::toggle_mode() {
-    if (conversation_actions_locked()) {
-        set_status("Wait for the current reply to finish");
-        return;
-    }
     if (active_word_game_id_.empty()) {
         view_model().show_word_game_page();
     }
@@ -1161,8 +1201,89 @@ void ChatScreen::refresh_header() {
     lv_label_set_text(header_label_, text.c_str());
 }
 
+bool ChatScreen::reading_view_active() const {
+    return settings_.chat_reading_view && active_word_game_id_.empty();
+}
+
+void ChatScreen::reset_reading_scroll() {
+    reading_scroll_accum_ = 0.0;
+    reading_end_paused_ = false;
+    reading_end_pause_until_ = 0;
+    if (reading_bubble_ && lv_obj_is_valid(reading_bubble_)) {
+        lv_obj_scroll_to_y(reading_bubble_, 0, LV_ANIM_OFF);
+    }
+}
+
+void ChatScreen::refresh_reading_layout() {
+    if (!messages_panel_ || !reading_bubble_) {
+        return;
+    }
+    const bool reading = reading_view_active();
+    const auto set_hidden = [](lv_obj_t* obj, bool hidden) {
+        if (!obj) {
+            return;
+        }
+        if (hidden) {
+            lv_obj_add_flag(obj, LV_OBJ_FLAG_HIDDEN);
+        }
+        else {
+            lv_obj_remove_flag(obj, LV_OBJ_FLAG_HIDDEN);
+        }
+    };
+    for (lv_obj_t* button : {back_button_,
+                             mode_button_,
+                             new_chat_button_,
+                             clear_chat_button_,
+                             history_button_,
+                             voice_button_,
+                             read_button_}) {
+        set_hidden(button, reading);
+    }
+    set_hidden(reading_button_, reading || !active_word_game_id_.empty());
+    set_hidden(header_label_, reading);
+    set_hidden(messages_panel_, reading);
+    set_hidden(reading_bubble_, !reading);
+    if (reading) {
+        const auto chat_palette = chat_color_palette(view_model().chat_color_theme());
+        lv_obj_set_style_bg_color(reading_bubble_, lv_color_hex(chat_palette.assistant_bg), 0);
+        lv_obj_set_style_border_color(reading_bubble_, lv_color_hex(chat_palette.assistant_border), 0);
+        lv_obj_move_foreground(reading_bubble_);
+    }
+}
+
+void ChatScreen::refresh_reading_view() {
+    if (!reading_label_ || !reading_bubble_ || !lv_obj_is_valid(reading_label_)) {
+        return;
+    }
+    std::string reply;
+    if (busy_) {
+        reply = "Thinking...";
+    }
+    else {
+        for (auto it = messages_.rbegin(); it != messages_.rend(); ++it) {
+            if (it->role == "assistant") {
+                reply = it->content;
+                break;
+            }
+        }
+        if (reply.empty()) {
+            reply = "No reply yet.";
+        }
+    }
+    const auto chat_palette = chat_color_palette(view_model().chat_color_theme());
+    lv_obj_set_style_text_color(reading_label_, lv_color_hex(chat_palette.text), 0);
+    lv_label_set_text(reading_label_, reply.c_str());
+    lv_obj_update_layout(reading_bubble_);
+}
+
 void ChatScreen::refresh_messages() {
     if (!messages_panel_ || !lv_obj_is_valid(messages_panel_)) {
+        return;
+    }
+    refresh_reading_layout();
+    if (reading_view_active()) {
+        reset_reading_scroll();
+        refresh_reading_view();
         return;
     }
     lv_obj_clean(messages_panel_);
@@ -1427,6 +1548,19 @@ void ChatScreen::refresh_buttons() {
                  focus_control_ == FocusControl::ReadToggle,
                  true,
                  view_model().is_read_mode() ? colors.primary : colors.text);
+    if (reading_button_) {
+        const bool available = active_word_game_id_.empty();
+        if (available && !reading_view_active()) {
+            lv_obj_remove_flag(reading_button_, LV_OBJ_FLAG_HIDDEN);
+        }
+        else {
+            lv_obj_add_flag(reading_button_, LV_OBJ_FLAG_HIDDEN);
+        }
+        style_button(reading_button_,
+                     focus_control_ == FocusControl::ReadingView,
+                     available,
+                     reading_view_active() ? colors.primary : colors.text);
+    }
 }
 
 bool ChatScreen::conversation_actions_locked() const {
@@ -1601,7 +1735,57 @@ bool ChatScreen::handle_key(uint32_t key, bool long_pressed) {
         return true;
     }
 
-    if (key == LV_KEY_ESC) {
+    if (reading_view_active()) {
+        const auto manual_scroll = [&](int32_t step) {
+            if (reading_bubble_ && lv_obj_is_valid(reading_bubble_)) {
+                lv_obj_scroll_by_bounded(reading_bubble_, 0, step, LV_ANIM_OFF);
+            }
+            reading_scroll_accum_ = 0.0;
+            reading_end_paused_ = false;
+            reading_end_pause_until_ = 0;
+        };
+        if (key == LV_KEY_ESC) {
+            toggle_reading_view();
+            return true;
+        }
+        if (key == platform::kKeyPageUp) {
+            manual_scroll(64);
+            return true;
+        }
+        if (key == platform::kKeyPageDown) {
+            manual_scroll(-64);
+            return true;
+        }
+        if (key == LV_KEY_UP) {
+            manual_scroll(28);
+            return true;
+        }
+        if (key == LV_KEY_DOWN) {
+            manual_scroll(-28);
+            return true;
+        }
+        if (key == LV_KEY_HOME) {
+            if (reading_bubble_ && lv_obj_is_valid(reading_bubble_)) {
+                lv_obj_scroll_to_y(reading_bubble_, 0, LV_ANIM_OFF);
+            }
+            reading_scroll_accum_ = 0.0;
+            reading_end_paused_ = false;
+            reading_end_pause_until_ = 0;
+            return true;
+        }
+        if (key == LV_KEY_END) {
+            if (reading_bubble_ && lv_obj_is_valid(reading_bubble_)) {
+                lv_obj_scroll_to_y(reading_bubble_, LV_COORD_MAX, LV_ANIM_OFF);
+            }
+            reading_scroll_accum_ = 0.0;
+            reading_end_paused_ = false;
+            reading_end_pause_until_ = 0;
+            return true;
+        }
+        focus_control_ = FocusControl::Input;
+    }
+
+    if (!reading_view_active() && key == LV_KEY_ESC) {
         if (recording_) {
             std::string stop_error;
             app::stop_voice_recording(stop_error);
@@ -1645,7 +1829,7 @@ bool ChatScreen::handle_key(uint32_t key, bool long_pressed) {
         }
     }
 
-    if (focus_control_ != FocusControl::Input) {
+    if (!reading_view_active() && focus_control_ != FocusControl::Input) {
         if (key == LV_KEY_ENTER || key == '\r' || key == '\n' || key == ' ') {
             activate_focused_control();
             return true;
@@ -1653,7 +1837,7 @@ bool ChatScreen::handle_key(uint32_t key, bool long_pressed) {
         if (key == '\t' ||
             key == LV_KEY_LEFT ||
             key == LV_KEY_RIGHT) {
-            static constexpr std::array<FocusControl, 7> kControls = {
+            static constexpr std::array<FocusControl, 8> kControls = {
                 FocusControl::Image,
                 FocusControl::ModeToggle,
                 FocusControl::NewChat,
@@ -1661,6 +1845,7 @@ bool ChatScreen::handle_key(uint32_t key, bool long_pressed) {
                 FocusControl::ClearChat,
                 FocusControl::VoiceToggle,
                 FocusControl::ReadToggle,
+                FocusControl::ReadingView,
             };
             const auto current = std::find(kControls.begin(), kControls.end(), focus_control_);
             std::size_t index = current == kControls.end()
@@ -1689,24 +1874,24 @@ bool ChatScreen::handle_key(uint32_t key, bool long_pressed) {
         return true;
     }
 
-    if (key == '\t') {
+    if (!reading_view_active() && key == '\t') {
         focus_control_ = FocusControl::Image;
         refresh_focus();
         return true;
     }
 
-    if (key == LV_KEY_LEFT) {
+    if (!reading_view_active() && key == LV_KEY_LEFT) {
         focus_control_ = FocusControl::ReadToggle;
         refresh_focus();
         return true;
     }
-    if (key == LV_KEY_RIGHT) {
+    if (!reading_view_active() && key == LV_KEY_RIGHT) {
         focus_control_ = FocusControl::Image;
         refresh_focus();
         return true;
     }
 
-    if (key == LV_KEY_UP || key == LV_KEY_DOWN) {
+    if (!reading_view_active() && (key == LV_KEY_UP || key == LV_KEY_DOWN)) {
         if (messages_panel_) {
             lv_obj_scroll_by_bounded(messages_panel_,
                                      0,
@@ -1783,9 +1968,83 @@ void ChatScreen::activate_focused_control() {
         case FocusControl::ReadToggle:
             toggle_read_mode();
             break;
+        case FocusControl::ReadingView:
+            toggle_reading_view();
+            break;
         case FocusControl::Input:
             break;
     }
+}
+
+void ChatScreen::toggle_reading_view() {
+    if (!active_word_game_id_.empty()) {
+        return;
+    }
+    settings_.chat_reading_view = !settings_.chat_reading_view;
+    focus_control_ = FocusControl::Input;
+    status_text_.clear();
+    std::string save_error;
+    if (!settings_.save(paths_.settings_file(), save_error)) {
+        status_text_ = "Could not save reading view setting";
+    }
+    refresh_reading_layout();
+    refresh_messages();
+    refresh_input();
+    refresh_buttons();
+    refresh_header();
+}
+
+void ChatScreen::reading_view_button_cb(lv_event_t* event) {
+    auto* screen = static_cast<ChatScreen*>(lv_event_get_user_data(event));
+    if (screen) {
+        screen->toggle_reading_view();
+    }
+}
+
+void ChatScreen::reading_timer_cb(lv_timer_t* timer) {
+    auto* screen = static_cast<ChatScreen*>(lv_timer_get_user_data(timer));
+    if (!screen || !screen->reading_view_active() || !screen->reading_bubble_ ||
+        !lv_obj_is_valid(screen->reading_bubble_)) {
+        return;
+    }
+    const std::string& mode = screen->settings_.chat_reading_scroll_mode;
+    if (mode == "manual") {
+        return;
+    }
+    const int32_t remaining = lv_obj_get_scroll_bottom(screen->reading_bubble_);
+    if (remaining <= 0) {
+        if (mode == "restart") {
+            const std::uint32_t now = lv_tick_get();
+            if (!screen->reading_end_paused_) {
+                screen->reading_end_paused_ = true;
+                screen->reading_end_pause_until_ = now + 2600u;
+            }
+            else if (static_cast<std::int32_t>(now - screen->reading_end_pause_until_) >= 0) {
+                screen->reading_end_paused_ = false;
+                if (lv_obj_get_scroll_y(screen->reading_bubble_) > 0) {
+                    lv_obj_scroll_to_y(screen->reading_bubble_, 0, LV_ANIM_OFF);
+                    screen->reading_scroll_accum_ = 0.0;
+                }
+            }
+        }
+        return;
+    }
+    screen->reading_end_paused_ = false;
+    double speed = 10.0;
+    const std::string& speed_id = screen->settings_.chat_reading_scroll_speed;
+    if (speed_id == "slow") {
+        speed = 5.0;
+    }
+    else if (speed_id == "fast") {
+        speed = 18.0;
+    }
+    screen->reading_scroll_accum_ += speed * 0.033;
+    const int32_t step = static_cast<int32_t>(screen->reading_scroll_accum_);
+    if (step <= 0) {
+        return;
+    }
+    screen->reading_scroll_accum_ -= static_cast<double>(step);
+    lv_obj_scroll_by_bounded(screen->reading_bubble_, 0, -step, LV_ANIM_OFF);
 }
 
 void ChatScreen::begin_recording() {
@@ -2796,6 +3055,10 @@ void ChatScreen::begin_send() {
     refresh_input();
     refresh_header();
     refresh_buttons();
+    if (reading_view_active()) {
+        reset_reading_scroll();
+        refresh_reading_view();
+    }
 }
 
 void ChatScreen::finish_send(const app::ChatCompletionResult& result) {
@@ -2806,6 +3069,9 @@ void ChatScreen::finish_send(const app::ChatCompletionResult& result) {
         refresh_header();
         refresh_input();
         refresh_buttons();
+        if (reading_view_active()) {
+            refresh_reading_view();
+        }
         return;
     }
 

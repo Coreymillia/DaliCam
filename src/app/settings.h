@@ -23,6 +23,9 @@ public:
     std::string chat_provider;
     std::string chat_font_size = "small";
     std::string chat_color_theme = "default";
+    bool chat_reading_view = false;
+    std::string chat_reading_scroll_mode = "auto";
+    std::string chat_reading_scroll_speed = "normal";
     std::string gemini_api_key;
     std::string gemini_model = std::string(kDefaultGeminiModel);
     std::string openai_api_key;
@@ -76,6 +79,12 @@ public:
     static constexpr std::size_t kChatColorThemeCount = 4;
     static std::string_view chat_color_theme_id(std::size_t index);
     static std::size_t chat_color_theme_index(std::string_view value);
+    static constexpr std::size_t kChatReadingScrollModeCount = 3;
+    static std::string_view chat_reading_scroll_mode_id(std::size_t index);
+    static std::size_t chat_reading_scroll_mode_index(std::string_view value);
+    static constexpr std::size_t kChatReadingScrollSpeedCount = 3;
+    static std::string_view chat_reading_scroll_speed_id(std::size_t index);
+    static std::size_t chat_reading_scroll_speed_index(std::string_view value);
 
     static constexpr std::uint32_t kDefaultChatHistoryLimitMb = 1024;
     static constexpr std::uint32_t kMinChatHistoryLimitMb = 1;

@@ -46,6 +46,9 @@ private:
         ChatPersonality,
         ChatFont,
         ChatTheme,
+        ChatReadingView,
+        ChatReadingScroll,
+        ChatReadingSpeed,
         VoiceMode,
         Voice,
         WordGameGroup,
@@ -84,6 +87,9 @@ private:
     void refresh_chat_personality_display();
     void refresh_chat_font_display();
     void refresh_chat_theme_display();
+    void refresh_chat_reading_view_display();
+    void refresh_chat_reading_scroll_display();
+    void refresh_chat_reading_speed_display();
     void refresh_voice_mode_display();
     void refresh_voice_display();
     void refresh_word_game_group_display();
@@ -139,6 +145,15 @@ private:
     void select_previous_chat_theme();
     void select_next_chat_theme();
     void select_chat_theme_by_index(std::size_t index);
+    void select_previous_chat_reading_view();
+    void select_next_chat_reading_view();
+    void select_chat_reading_view_by_index(std::size_t index);
+    void select_previous_chat_reading_scroll();
+    void select_next_chat_reading_scroll();
+    void select_chat_reading_scroll_by_index(std::size_t index);
+    void select_previous_chat_reading_speed();
+    void select_next_chat_reading_speed();
+    void select_chat_reading_speed_by_index(std::size_t index);
     void select_previous_voice();
     void select_next_voice();
     void select_voice_by_index(std::size_t index);
@@ -221,6 +236,9 @@ private:
     static void chat_personality_dropdown_changed_cb(lv_event_t* event);
     static void chat_font_dropdown_changed_cb(lv_event_t* event);
     static void chat_theme_dropdown_changed_cb(lv_event_t* event);
+    static void chat_reading_view_dropdown_changed_cb(lv_event_t* event);
+    static void chat_reading_scroll_dropdown_changed_cb(lv_event_t* event);
+    static void chat_reading_speed_dropdown_changed_cb(lv_event_t* event);
     static void voice_mode_dropdown_changed_cb(lv_event_t* event);
     static void voice_dropdown_changed_cb(lv_event_t* event);
     static void word_game_preset_dropdown_changed_cb(lv_event_t* event);
@@ -262,6 +280,9 @@ private:
     std::size_t selected_chat_personality_index_{0};
     std::size_t selected_chat_font_size_index_{0};
     std::size_t selected_chat_theme_index_{0};
+    std::size_t selected_chat_reading_view_index_{0};
+    std::size_t selected_chat_reading_scroll_index_{0};
+    std::size_t selected_chat_reading_speed_index_{1};
     std::size_t selected_voice_mode_index_{0};
     std::size_t selected_voice_index_{0};
     std::size_t selected_word_game_index_{0};
@@ -300,6 +321,9 @@ private:
     lv_obj_t* chat_personality_row_{nullptr};
     lv_obj_t* chat_font_row_{nullptr};
     lv_obj_t* chat_theme_row_{nullptr};
+    lv_obj_t* chat_reading_view_row_{nullptr};
+    lv_obj_t* chat_reading_scroll_row_{nullptr};
+    lv_obj_t* chat_reading_speed_row_{nullptr};
     lv_obj_t* voice_mode_row_{nullptr};
     lv_obj_t* voice_row_{nullptr};
     lv_obj_t* word_game_group_row_{nullptr};
@@ -348,6 +372,9 @@ private:
     lv_obj_t* chat_personality_dropdown_{nullptr};
     lv_obj_t* chat_font_dropdown_{nullptr};
     lv_obj_t* chat_theme_dropdown_{nullptr};
+    lv_obj_t* chat_reading_view_dropdown_{nullptr};
+    lv_obj_t* chat_reading_scroll_dropdown_{nullptr};
+    lv_obj_t* chat_reading_speed_dropdown_{nullptr};
     lv_obj_t* voice_mode_dropdown_{nullptr};
     lv_obj_t* voice_dropdown_{nullptr};
     lv_obj_t* word_game_preset_dropdown_{nullptr};
