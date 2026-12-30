@@ -491,7 +491,7 @@ async def run_live(live_file: str, parent_pid: int, timeout: float) -> int:
     chunk_index = 0
     next_send = 0.0
     last_logged_state: tuple | None = None
-    live_file_index = 0
+    live_names: list[str] = []
     try:
       while not _live_stop_requested:
         if not process_alive(parent_pid):
@@ -520,6 +520,7 @@ async def run_live(live_file: str, parent_pid: int, timeout: float) -> int:
             await close_panel(pj)
             pj = None
             active_sig = None
+            live_names = []
         if pj is None or not getattr(pj._client, "is_connected", False):
             if pj is not None:
                 await close_panel(pj)
@@ -528,7 +529,6 @@ async def run_live(live_file: str, parent_pid: int, timeout: float) -> int:
                 pj = await open_panel(address, model_pid, None, timeout)
                 connected_key = conn_key
                 log.info("live connected, write=%s", pj._max_write)
-                active_sig = None
             except Exception as exc:  # noqa: BLE001
                 log.warning("live connect failed: %r", exc)
                 await asyncio.sleep(1.5)
@@ -557,19 +557,26 @@ async def run_live(live_file: str, parent_pid: int, timeout: float) -> int:
                          chunk_index + 1, len(chunks), len(effective_text),
                          requested_height, speed, "yes" if flip else "no",
                          font_mode, color)
-                live_name = f"txtlive{live_file_index}"
-                live_file_index = 1 - live_file_index
+                live_name = P.file_name("text")
+                while live_name in live_names:
+                    live_name = P.file_name("text")
                 await pj.show_text(glyphs, style, name=live_name)
+                live_names.append(live_name)
+                while len(live_names) > 2:
+                    old_name = live_names.pop(0)
+                    try:
+                        await pj.request(P.delete_file(old_name), P.Cmd.DELETE_FILE, timeout=2.0)
+                    except Exception as exc:  # noqa: BLE001
+                        log.debug("delete %s failed: %r", old_name, exc)
                 await asyncio.sleep(0.3)
-                log.info("live chunk sent (%d chars, %d glyphs, next in %.1fs)",
-                         len(effective_text), len(glyphs), duration)
+                log.info("live chunk sent (%d chars, %d glyphs, next in %.1fs, file=%s)",
+                         len(effective_text), len(glyphs), duration, live_name)
                 chunk_index = (chunk_index + 1) % len(chunks)
                 next_send = time.monotonic() + duration
             except Exception as exc:  # noqa: BLE001
                 log.warning("live send failed: %r; reconnecting", exc)
                 await close_panel(pj)
                 pj = None
-                active_sig = None
                 await asyncio.sleep(1.5)
                 continue
         await asyncio.sleep(0.15)
