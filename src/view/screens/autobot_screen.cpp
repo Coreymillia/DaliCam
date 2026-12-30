@@ -7,6 +7,8 @@
 #include "autobot_screen.h"
 
 #include "asset_manager.h"
+#include "autobot_groq_quota.h"
+#include "autobot_quota.h"
 #include "autobot_scene.h"
 #include "autobot_trivia.h"
 #include "bindings.h"
@@ -106,8 +108,8 @@ void AutoBotScreen::build_content(lv_obj_t* content) {
 
     calm_panel_ = lv_obj_create(calm_view_);
     lv_obj_remove_style_all(calm_panel_);
-    lv_obj_set_size(calm_panel_, 310, 134);
-    lv_obj_align(calm_panel_, LV_ALIGN_CENTER, 0, 0);
+    lv_obj_set_size(calm_panel_, 310, 108);
+    lv_obj_align(calm_panel_, LV_ALIGN_TOP_MID, 0, 30);
     lv_obj_set_style_pad_left(calm_panel_, 2, 0);
     lv_obj_set_style_pad_right(calm_panel_, 2, 0);
     lv_obj_set_style_pad_top(calm_panel_, 2, 0);
@@ -379,6 +381,17 @@ void AutoBotScreen::build_content(lv_obj_t* content) {
     lv_obj_set_style_text_font(chat_send_label_, chat_send_font ? chat_send_font : &lv_font_montserrat_10, 0);
     lv_obj_set_style_text_color(chat_send_label_, lv_color_hex(0x0e1014), 0);
     lv_obj_center(chat_send_label_);
+
+    quota_label_ = lv_label_create(panel);
+    lv_obj_set_width(quota_label_, 102);
+    lv_label_set_long_mode(quota_label_, LV_LABEL_LONG_CLIP);
+    lv_obj_set_style_text_align(quota_label_, LV_TEXT_ALIGN_RIGHT, 0);
+    const lv_font_t* quota_font = assets().load_standard_font(7, app::StandardFontWeight::Bold);
+    lv_obj_set_style_text_font(quota_label_, quota_font ? quota_font : &lv_font_montserrat_10, 0);
+    lv_obj_set_style_text_color(quota_label_, lv_color_hex(0xf2c97d), 0);
+    lv_obj_align(quota_label_, LV_ALIGN_TOP_RIGHT, -2, 2);
+    lv_label_set_text(quota_label_, "20B --/--\n120B --/--\nQwen --/--");
+    lv_obj_add_flag(quota_label_, LV_OBJ_FLAG_HIDDEN);
 }
 
 void AutoBotScreen::start_worker(std::unique_ptr<app::AutoBotEngine> engine) {
@@ -824,10 +837,35 @@ void AutoBotScreen::refresh_countdown() {
 }
 
 void AutoBotScreen::refresh_header_status() {
-    std::string text = chat_open_ ? std::string("CHAT") : std::string(mode_status_label(mode_index_));
-    text += " " + std::to_string(quota_used_) + "/" +
-            std::to_string(settings_.autobot_requests_per_day);
-    view_model().set_header_status(text.c_str());
+    const char* text = chat_open_ ? "CHAT" : mode_status_label(mode_index_);
+    view_model().set_header_status(text);
+}
+
+void AutoBotScreen::refresh_quota_display() {
+    if (!quota_label_) {
+        return;
+    }
+    app::autobot_groq_quota::State quota;
+    std::string error;
+    const auto root = paths_.autobot_dir();
+    (void) app::autobot_groq_quota::load(root, quota, error);
+    const auto now = std::time(nullptr);
+    if (app::autobot_groq_quota::tick(quota, now)) {
+        (void) app::autobot_groq_quota::save(root, quota, error);
+    }
+    const char* labels[3] = {"20B", "120B", "Qwen"};
+    std::string text;
+    for (std::size_t index = 0; index < 3; ++index) {
+        if (index > 0) {
+            text.push_back('\n');
+        }
+        text += labels[index];
+        text += " ";
+        text += std::to_string(app::autobot_groq_quota::used(quota, index));
+        text += "/";
+        text += std::to_string(app::autobot_groq_quota::limit(quota, index));
+    }
+    lv_label_set_text(quota_label_, text.c_str());
 }
 
 void AutoBotScreen::update_worker_suspend() {
@@ -843,6 +881,9 @@ void AutoBotScreen::refresh_mode_ui() {
         return;
     }
     if (chat_open_ && chat_view_) {
+        if (quota_label_) {
+            lv_obj_add_flag(quota_label_, LV_OBJ_FLAG_HIDDEN);
+        }
         lv_obj_remove_flag(chat_view_, LV_OBJ_FLAG_HIDDEN);
         lv_obj_move_foreground(chat_view_);
         refresh_header_status();
@@ -864,11 +905,18 @@ void AutoBotScreen::refresh_mode_ui() {
         if (next_label_) {
             lv_obj_move_foreground(next_label_);
         }
+        if (quota_label_) {
+            lv_obj_remove_flag(quota_label_, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_move_foreground(quota_label_);
+        }
         refresh_scene_frame();
     }
     else if (is_trivia_mode(mode_index_)) {
         lv_obj_add_flag(calm_view_, LV_OBJ_FLAG_HIDDEN);
         lv_obj_add_flag(scene_view_, LV_OBJ_FLAG_HIDDEN);
+        if (quota_label_) {
+            lv_obj_add_flag(quota_label_, LV_OBJ_FLAG_HIDDEN);
+        }
         if (trivia_view_) {
             lv_obj_remove_flag(trivia_view_, LV_OBJ_FLAG_HIDDEN);
         }
@@ -880,9 +928,14 @@ void AutoBotScreen::refresh_mode_ui() {
             lv_obj_add_flag(trivia_view_, LV_OBJ_FLAG_HIDDEN);
         }
         lv_obj_remove_flag(calm_view_, LV_OBJ_FLAG_HIDDEN);
+        if (quota_label_) {
+            lv_obj_remove_flag(quota_label_, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_move_foreground(quota_label_);
+        }
         refresh_typewriter_display();
     }
     refresh_header_status();
+    refresh_quota_display();
     refresh_countdown();
 }
 
@@ -1633,6 +1686,10 @@ void AutoBotScreen::timer_cb(lv_timer_t* timer) {
     if (static_cast<std::int32_t>(now - screen->last_countdown_ms_) >= 500) {
         screen->last_countdown_ms_ = now;
         screen->refresh_countdown();
+    }
+    if (static_cast<std::int32_t>(now - screen->last_quota_ms_) >= 2000) {
+        screen->last_quota_ms_ = now;
+        screen->refresh_quota_display();
     }
 }
 

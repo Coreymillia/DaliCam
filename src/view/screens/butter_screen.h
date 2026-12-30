@@ -9,9 +9,12 @@
 #include "base_screen.h"
 #include "../../app/autobot_config.h"
 #include "../../app/model_catalog.h"
+#include "../../app/pixeljoy_client.h"
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
+#include <mutex>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -121,6 +124,12 @@ private:
     void refresh_autobot_pixeljoy_color_display();
     void refresh_autobot_numeric_display();
     void toggle_autobot_group();
+    void start_pixeljoy_scan();
+    void close_pixeljoy_scan_overlay();
+    void refresh_pixeljoy_scan_overlay();
+    bool pixeljoy_scan_overlay_visible() const;
+    void select_pixeljoy_scan_index(int delta);
+    void apply_pixeljoy_scan_selection();
     void refresh_status_display();
     void refresh_focus_display();
     void refresh_group_display();
@@ -276,6 +285,8 @@ private:
     static void autobot_source_dropdown_changed_cb(lv_event_t* event);
     static void autobot_pause_dropdown_changed_cb(lv_event_t* event);
     static void autobot_pixeljoy_dropdown_changed_cb(lv_event_t* event);
+    static void pixeljoy_scan_row_clicked_cb(lv_event_t* event);
+    static void pixeljoy_timer_cb(lv_timer_t* timer);
     static void qr_overlay_clicked_cb(lv_event_t* event);
 
     app::Settings& settings_;
@@ -285,6 +296,11 @@ private:
     std::string meta_api_key_buffer_;
     std::string deepseek_api_key_buffer_;
     std::string groq_api_key_buffer_;
+    struct PixelJoyScanState {
+        std::mutex mutex;
+        bool done{false};
+        app::PixelJoyCommandResult result;
+    };
     std::string autobot_latitude_buffer_;
     std::string autobot_longitude_buffer_;
     std::string autobot_pixeljoy_address_buffer_;
@@ -377,6 +393,10 @@ private:
     lv_obj_t* autobot_groq_switch_label_{nullptr};
     lv_obj_t* autobot_quota_row_{nullptr};
     lv_obj_t* autobot_quota_label_{nullptr};
+    lv_obj_t* autobot_quota_120b_row_{nullptr};
+    lv_obj_t* autobot_quota_120b_label_{nullptr};
+    lv_obj_t* autobot_quota_qwen_row_{nullptr};
+    lv_obj_t* autobot_quota_qwen_label_{nullptr};
     lv_obj_t* autobot_chat_provider_row_{nullptr};
     lv_obj_t* autobot_chat_model_row_{nullptr};
     lv_obj_t* autobot_mode_row_{nullptr};
@@ -388,6 +408,7 @@ private:
     lv_obj_t* autobot_pause_row_{nullptr};
     lv_obj_t* autobot_pixeljoy_row_{nullptr};
     lv_obj_t* autobot_pixeljoy_address_row_{nullptr};
+    lv_obj_t* autobot_pixeljoy_address_label_{nullptr};
     lv_obj_t* autobot_pixeljoy_color_row_{nullptr};
     lv_obj_t* autobot_requests_label_{nullptr};
     lv_obj_t* autobot_nws_mix_label_{nullptr};
@@ -424,8 +445,18 @@ private:
     lv_obj_t* autobot_longitude_textarea_{nullptr};
     lv_obj_t* autobot_pause_dropdown_{nullptr};
     lv_obj_t* autobot_pixeljoy_dropdown_{nullptr};
-    lv_obj_t* autobot_pixeljoy_address_textarea_{nullptr};
     lv_obj_t* autobot_pixeljoy_color_textarea_{nullptr};
+    lv_timer_t* pixeljoy_timer_{nullptr};
+    std::shared_ptr<PixelJoyScanState> pixeljoy_scan_state_;
+    std::vector<std::string> pixeljoy_scan_addresses_;
+    std::vector<std::string> pixeljoy_scan_labels_;
+    std::size_t pixeljoy_scan_selected_{0};
+    bool pixeljoy_scan_overlay_open_{false};
+    lv_obj_t* pixeljoy_overlay_{nullptr};
+    lv_obj_t* pixeljoy_title_label_{nullptr};
+    lv_obj_t* pixeljoy_status_label_{nullptr};
+    lv_obj_t* pixeljoy_list_{nullptr};
+    std::vector<lv_obj_t*> pixeljoy_rows_;
     std::string action_status_;
     bool dirty_{false};
     bool chat_provider_explicit_{false};

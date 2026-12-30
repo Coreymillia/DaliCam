@@ -27,6 +27,7 @@
 #include <ctime>
 #include <string>
 #include <string_view>
+#include <thread>
 
 namespace screen {
 namespace {
@@ -231,12 +232,9 @@ ButterScreen::ButterScreen(viewmodel::BaseViewModel& view_model,
       autobot_requests_per_day_(std::clamp(settings.autobot_requests_per_day,
                                            1u,
                                            app::kAutoBotMaxRequestsPerDay)),
-      autobot_nws_mix_per_day_(std::min(std::clamp(settings.autobot_nws_mix_per_day,
-                                                   0u,
-                                                   app::kAutoBotMaxNwsMixPerDay),
-                                       std::clamp(settings.autobot_requests_per_day,
-                                                  1u,
-                                                  app::kAutoBotMaxRequestsPerDay))),
+      autobot_nws_mix_per_day_(std::clamp(settings.autobot_nws_mix_per_day,
+                                          0u,
+                                          app::kAutoBotMaxNwsMixPerDay)),
       autobot_groq_soft_limit_(std::clamp<std::uint32_t>(
           settings.autobot_groq_soft_limit,
           app::kAutoBotMinGroqSoftLimit,
@@ -316,12 +314,17 @@ ButterScreen::ButterScreen(viewmodel::BaseViewModel& view_model,
     settings_.autobot_chat_model = std::string(selected_autobot_chat_model());
     init();
     falcon_timer_ = lv_timer_create(falcon_timer_cb, 300, this);
+    pixeljoy_timer_ = lv_timer_create(pixeljoy_timer_cb, 200, this);
 }
 
 ButterScreen::~ButterScreen() {
     if (falcon_timer_) {
         lv_timer_delete(falcon_timer_);
         falcon_timer_ = nullptr;
+    }
+    if (pixeljoy_timer_) {
+        lv_timer_delete(pixeljoy_timer_);
+        pixeljoy_timer_ = nullptr;
     }
 }
 
@@ -720,8 +723,12 @@ void ButterScreen::build_content(lv_obj_t* content) {
     make_autobot_value_label(autobot_requests_row_, autobot_requests_label_);
     autobot_nws_mix_row_ = make_row("NWS/day");
     make_autobot_value_label(autobot_nws_mix_row_, autobot_nws_mix_label_);
-    autobot_quota_row_ = make_row("Quota");
+    autobot_quota_row_ = make_row("Q 20B");
     make_autobot_value_label(autobot_quota_row_, autobot_quota_label_);
+    autobot_quota_120b_row_ = make_row("Q 120B");
+    make_autobot_value_label(autobot_quota_120b_row_, autobot_quota_120b_label_);
+    autobot_quota_qwen_row_ = make_row("Q Qwen");
+    make_autobot_value_label(autobot_quota_qwen_row_, autobot_quota_qwen_label_);
 
     const auto make_coordinate_row = [&](lv_obj_t*& row, lv_obj_t*& textarea, const char* placeholder) {
         row = make_row("Latitude");
@@ -760,13 +767,23 @@ void ButterScreen::build_content(lv_obj_t* content) {
                         LV_EVENT_VALUE_CHANGED,
                         this);
 
-    autobot_pixeljoy_address_row_ = make_row("PJ addr");
-    autobot_pixeljoy_address_textarea_ = lv_textarea_create(autobot_pixeljoy_address_row_);
-    style_control(autobot_pixeljoy_address_textarea_);
-    lv_textarea_set_one_line(autobot_pixeljoy_address_textarea_, true);
-    lv_textarea_set_max_length(autobot_pixeljoy_address_textarea_, 32);
-    lv_textarea_set_placeholder_text(autobot_pixeljoy_address_textarea_, "BLE address (optional)");
-    lv_textarea_set_cursor_pos(autobot_pixeljoy_address_textarea_, LV_TEXTAREA_CURSOR_LAST);
+    autobot_pixeljoy_address_row_ = make_row("Scan PixelJoy");
+    lv_obj_add_flag(autobot_pixeljoy_address_row_, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(autobot_pixeljoy_address_row_,
+                        pixeljoy_scan_row_clicked_cb,
+                        LV_EVENT_CLICKED,
+                        this);
+    autobot_pixeljoy_address_label_ = lv_label_create(autobot_pixeljoy_address_row_);
+    lv_obj_set_width(autobot_pixeljoy_address_label_, 190);
+    lv_label_set_long_mode(autobot_pixeljoy_address_label_, LV_LABEL_LONG_CLIP);
+    lv_obj_set_style_text_align(autobot_pixeljoy_address_label_, LV_TEXT_ALIGN_RIGHT, 0);
+    const lv_font_t* pixeljoy_address_font = assets().load_standard_font(9, app::StandardFontWeight::Regular);
+    lv_obj_set_style_text_font(autobot_pixeljoy_address_label_,
+                               pixeljoy_address_font ? pixeljoy_address_font : &lv_font_montserrat_10,
+                               0);
+    reactive::bind_theme(autobot_pixeljoy_address_label_,
+                         view_model().dark_mode_subject(),
+                         reactive::ThemeRole::Text);
 
     autobot_pixeljoy_color_row_ = make_row("PJ color");
     autobot_pixeljoy_color_textarea_ = lv_textarea_create(autobot_pixeljoy_color_row_);
@@ -879,11 +896,86 @@ void ButterScreen::build_content(lv_obj_t* content) {
     reactive::bind_theme(qr_webui_hint_, view_model().dark_mode_subject(), reactive::ThemeRole::Text);
 
     lv_obj_add_flag(qr_overlay_, LV_OBJ_FLAG_HIDDEN);
+
+    pixeljoy_overlay_ = lv_obj_create(root());
+    lv_obj_remove_style_all(pixeljoy_overlay_);
+    lv_obj_set_size(pixeljoy_overlay_, view::kScreenWidth, view::kScreenHeight);
+    lv_obj_set_pos(pixeljoy_overlay_, 0, 0);
+    reactive::bind_theme(pixeljoy_overlay_, view_model().dark_mode_subject(), reactive::ThemeRole::Screen);
+    lv_obj_clear_flag(pixeljoy_overlay_, LV_OBJ_FLAG_SCROLLABLE);
+
+    pixeljoy_title_label_ = lv_label_create(pixeljoy_overlay_);
+    lv_label_set_text(pixeljoy_title_label_, "PixelJoy Scanner");
+    auto* pixeljoy_title_font = assets().load_standard_font(12, app::StandardFontWeight::Bold);
+    lv_obj_set_style_text_font(pixeljoy_title_label_,
+                               pixeljoy_title_font ? pixeljoy_title_font : &lv_font_montserrat_12,
+                               0);
+    lv_obj_align(pixeljoy_title_label_, LV_ALIGN_TOP_LEFT, 8, 4);
+    reactive::bind_theme(pixeljoy_title_label_, view_model().dark_mode_subject(), reactive::ThemeRole::Text);
+
+    pixeljoy_status_label_ = lv_label_create(pixeljoy_overlay_);
+    lv_label_set_text(pixeljoy_status_label_, "Press Enter to scan");
+    lv_obj_set_width(pixeljoy_status_label_, 300);
+    lv_label_set_long_mode(pixeljoy_status_label_, LV_LABEL_LONG_DOT);
+    auto* pixeljoy_status_font = assets().load_standard_font(9, app::StandardFontWeight::Regular);
+    lv_obj_set_style_text_font(pixeljoy_status_label_,
+                               pixeljoy_status_font ? pixeljoy_status_font : &lv_font_montserrat_10,
+                               0);
+    lv_obj_align(pixeljoy_status_label_, LV_ALIGN_TOP_LEFT, 8, 22);
+    reactive::bind_theme(pixeljoy_status_label_, view_model().dark_mode_subject(), reactive::ThemeRole::Text);
+
+    pixeljoy_list_ = lv_obj_create(pixeljoy_overlay_);
+    lv_obj_remove_style_all(pixeljoy_list_);
+    lv_obj_set_size(pixeljoy_list_, 304, 102);
+    lv_obj_align(pixeljoy_list_, LV_ALIGN_TOP_MID, 0, 38);
+    lv_obj_set_flex_flow(pixeljoy_list_, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_flex_align(pixeljoy_list_, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
+    lv_obj_set_style_pad_row(pixeljoy_list_, 2, 0);
+    lv_obj_add_flag(pixeljoy_list_, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_scroll_dir(pixeljoy_list_, LV_DIR_VER);
+    lv_obj_set_scrollbar_mode(pixeljoy_list_, LV_SCROLLBAR_MODE_AUTO);
+
+    auto* pixeljoy_hint = lv_label_create(pixeljoy_overlay_);
+    lv_label_set_text(pixeljoy_hint, "Up/Down select  Enter save  Esc close");
+    lv_obj_set_width(pixeljoy_hint, 310);
+    lv_label_set_long_mode(pixeljoy_hint, LV_LABEL_LONG_CLIP);
+    lv_obj_set_style_text_align(pixeljoy_hint, LV_TEXT_ALIGN_CENTER, 0);
+    auto* pixeljoy_hint_font = assets().load_standard_font(8, app::StandardFontWeight::Regular);
+    lv_obj_set_style_text_font(pixeljoy_hint,
+                               pixeljoy_hint_font ? pixeljoy_hint_font : &lv_font_montserrat_10,
+                               0);
+    lv_obj_align(pixeljoy_hint, LV_ALIGN_BOTTOM_MID, 0, -4);
+    reactive::bind_theme(pixeljoy_hint, view_model().dark_mode_subject(), reactive::ThemeRole::Text);
+
+    lv_obj_add_flag(pixeljoy_overlay_, LV_OBJ_FLAG_HIDDEN);
 }
 
 bool ButterScreen::handle_key(uint32_t key, bool long_pressed) {
     if (key == platform::kKeyPrintScreen) {
         return false;
+    }
+
+    if (pixeljoy_scan_overlay_visible()) {
+        if (key == platform::kKeyHelp) {
+            return false;
+        }
+        if (key == LV_KEY_ESC) {
+            close_pixeljoy_scan_overlay();
+            return true;
+        }
+        if (key == LV_KEY_UP) {
+            select_pixeljoy_scan_index(-1);
+            return true;
+        }
+        if (key == LV_KEY_DOWN) {
+            select_pixeljoy_scan_index(1);
+            return true;
+        }
+        if (key == LV_KEY_ENTER || key == '\r' || key == '\n' || key == ' ') {
+            apply_pixeljoy_scan_selection();
+            return true;
+        }
+        return true;
     }
 
     if (qr_overlay_visible()) {
@@ -1028,8 +1120,7 @@ bool ButterScreen::handle_key(uint32_t key, bool long_pressed) {
                 select_previous_autobot_source();
                 return true;
             case FocusField::AutoBotRequests:
-                adjust_autobot_requests(-5);
-                return true;
+                return false;
             case FocusField::AutoBotNwsMix:
                 adjust_autobot_nws_mix(-1);
                 return true;
@@ -1044,6 +1135,8 @@ bool ButterScreen::handle_key(uint32_t key, bool long_pressed) {
                 select_previous_autobot_pixeljoy();
                 return true;
             case FocusField::AutoBotPixelJoyAddress:
+                start_pixeljoy_scan();
+                return true;
             case FocusField::AutoBotPixelJoyColor:
                 return false;
         }
@@ -1166,8 +1259,7 @@ bool ButterScreen::handle_key(uint32_t key, bool long_pressed) {
                 select_next_autobot_source();
                 return true;
             case FocusField::AutoBotRequests:
-                adjust_autobot_requests(5);
-                return true;
+                return false;
             case FocusField::AutoBotNwsMix:
                 adjust_autobot_nws_mix(1);
                 return true;
@@ -1182,6 +1274,8 @@ bool ButterScreen::handle_key(uint32_t key, bool long_pressed) {
                 select_next_autobot_pixeljoy();
                 return true;
             case FocusField::AutoBotPixelJoyAddress:
+                start_pixeljoy_scan();
+                return true;
             case FocusField::AutoBotPixelJoyColor:
                 return false;
         }
@@ -1220,6 +1314,10 @@ bool ButterScreen::handle_key(uint32_t key, bool long_pressed) {
         }
         if (focus_ == FocusField::Falcon) {
             activate_falcon_row();
+            return true;
+        }
+        if (focus_ == FocusField::AutoBotPixelJoyAddress) {
+            start_pixeljoy_scan();
             return true;
         }
         return save_settings();
@@ -1265,15 +1363,6 @@ bool ButterScreen::handle_key(uint32_t key, bool long_pressed) {
                 refresh_status_display();
             }
         }
-        else if (focus_ == FocusField::AutoBotPixelJoyAddress) {
-            if (!autobot_pixeljoy_address_buffer_.empty()) {
-                autobot_pixeljoy_address_buffer_.pop_back();
-                dirty_ = true;
-                action_status_.clear();
-                refresh_autobot_pixeljoy_address_display();
-                refresh_status_display();
-            }
-        }
         else if (focus_ == FocusField::AutoBotPixelJoyColor) {
             if (!autobot_pixeljoy_color_buffer_.empty()) {
                 autobot_pixeljoy_color_buffer_.pop_back();
@@ -1313,20 +1402,6 @@ bool ButterScreen::handle_key(uint32_t key, bool long_pressed) {
             dirty_ = true;
             action_status_.clear();
             refresh_autobot_coords_display();
-            refresh_status_display();
-        }
-        return true;
-    }
-    if (focus_ == FocusField::AutoBotPixelJoyAddress) {
-        const char ch = static_cast<char>(key);
-        const bool address_char = (ch >= '0' && ch <= '9') ||
-                                  (ch >= 'a' && ch <= 'f') ||
-                                  (ch >= 'A' && ch <= 'F') || ch == ':' || ch == '-';
-        if (address_char && autobot_pixeljoy_address_buffer_.size() < 32) {
-            autobot_pixeljoy_address_buffer_.push_back(ch);
-            dirty_ = true;
-            action_status_.clear();
-            refresh_autobot_pixeljoy_address_display();
             refresh_status_display();
         }
         return true;
@@ -1735,23 +1810,25 @@ void ButterScreen::refresh_autobot_groq_switch_display() {
 }
 
 void ButterScreen::refresh_autobot_quota_display() {
-    if (!autobot_quota_label_) {
-        return;
-    }
     app::autobot_groq_quota::State quota;
     std::string error;
     (void) app::autobot_groq_quota::load(paths_.autobot_dir(), quota, error);
     const auto now = std::time(nullptr);
-    (void) app::autobot_groq_quota::tick(quota, now);
-    const auto total = app::autobot_groq_quota::total_used(quota);
-    const auto m0 = app::autobot_groq_quota::used(quota, 0);
-    const auto m1 = app::autobot_groq_quota::used(quota, 1);
-    const auto m2 = app::autobot_groq_quota::used(quota, 2);
-    const std::string text = std::to_string(total) + "/" +
-                             std::to_string(autobot_requests_per_day_) + " • " +
-                             std::to_string(m0) + "/" + std::to_string(m1) + "/" +
-                             std::to_string(m2);
-    lv_label_set_text(autobot_quota_label_, text.c_str());
+    if (app::autobot_groq_quota::tick(quota, now)) {
+        (void) app::autobot_groq_quota::save(paths_.autobot_dir(), quota, error);
+    }
+    lv_obj_t* labels[3] = {autobot_quota_label_,
+                           autobot_quota_120b_label_,
+                           autobot_quota_qwen_label_};
+    for (std::size_t index = 0; index < 3; ++index) {
+        if (!labels[index]) {
+            continue;
+        }
+        const std::string text =
+            std::to_string(app::autobot_groq_quota::used(quota, index)) + "/" +
+            std::to_string(app::autobot_groq_quota::limit(quota, index));
+        lv_label_set_text(labels[index], text.c_str());
+    }
 }
 
 void ButterScreen::refresh_autobot_mode_display() {
@@ -1783,11 +1860,11 @@ void ButterScreen::refresh_autobot_pixeljoy_display() {
 }
 
 void ButterScreen::refresh_autobot_pixeljoy_address_display() {
-    if (autobot_pixeljoy_address_textarea_) {
-        lv_textarea_set_text(autobot_pixeljoy_address_textarea_,
-                             autobot_pixeljoy_address_buffer_.c_str());
-        lv_textarea_set_cursor_pos(autobot_pixeljoy_address_textarea_,
-                                   LV_TEXTAREA_CURSOR_LAST);
+    if (autobot_pixeljoy_address_label_) {
+        const std::string text = autobot_pixeljoy_address_buffer_.empty()
+                                     ? std::string("Auto (scan)")
+                                     : autobot_pixeljoy_address_buffer_;
+        lv_label_set_text(autobot_pixeljoy_address_label_, text.c_str());
     }
 }
 
@@ -1801,13 +1878,6 @@ void ButterScreen::refresh_autobot_pixeljoy_color_display() {
 }
 
 void ButterScreen::refresh_autobot_numeric_display() {
-    if (autobot_requests_label_) {
-        std::string text = std::to_string(autobot_requests_per_day_);
-        if (autobot_requests_per_day_ > app::kAutoBotFreeRequestsPerDay) {
-            text += " • paid key";
-        }
-        lv_label_set_text(autobot_requests_label_, text.c_str());
-    }
     if (autobot_nws_mix_label_) {
         lv_label_set_text(autobot_nws_mix_label_,
                           std::to_string(autobot_nws_mix_per_day_).c_str());
@@ -1884,14 +1954,16 @@ void ButterScreen::apply_group_visibility() {
     set_hidden(word_game_play_row_, !word_game_group_expanded_);
     const bool autobot_hidden = !autobot_group_expanded_;
     set_hidden(autobot_groq_key_row_, autobot_hidden);
-    set_hidden(autobot_groq_model_row_, autobot_hidden);
+    set_hidden(autobot_groq_model_row_, true);
     set_hidden(autobot_groq_switch_row_, autobot_hidden);
     set_hidden(autobot_quota_row_, autobot_hidden);
+    set_hidden(autobot_quota_120b_row_, autobot_hidden);
+    set_hidden(autobot_quota_qwen_row_, autobot_hidden);
     set_hidden(autobot_chat_provider_row_, autobot_hidden);
     set_hidden(autobot_chat_model_row_, autobot_hidden);
     set_hidden(autobot_mode_row_, autobot_hidden);
     set_hidden(autobot_source_row_, autobot_hidden);
-    set_hidden(autobot_requests_row_, autobot_hidden);
+    set_hidden(autobot_requests_row_, true);
     set_hidden(autobot_nws_mix_row_, autobot_hidden);
     set_hidden(autobot_latitude_row_, autobot_hidden);
     set_hidden(autobot_longitude_row_, autobot_hidden);
@@ -1956,7 +2028,6 @@ bool ButterScreen::field_visible(FocusField field) const {
         case FocusField::AutoBotChatModel:
         case FocusField::AutoBotMode:
         case FocusField::AutoBotContentSource:
-        case FocusField::AutoBotRequests:
         case FocusField::AutoBotNwsMix:
         case FocusField::AutoBotLatitude:
         case FocusField::AutoBotLongitude:
@@ -2013,11 +2084,13 @@ void ButterScreen::refresh_focus_display() {
     set_row_style(autobot_groq_model_row_, focus_ == FocusField::AutoBotGroqModel);
     set_row_style(autobot_groq_switch_row_, focus_ == FocusField::AutoBotGroqSwitch);
     set_row_style(autobot_quota_row_, false);
+    set_row_style(autobot_quota_120b_row_, false);
+    set_row_style(autobot_quota_qwen_row_, false);
     set_row_style(autobot_chat_provider_row_, focus_ == FocusField::AutoBotChatProvider);
     set_row_style(autobot_chat_model_row_, focus_ == FocusField::AutoBotChatModel);
     set_row_style(autobot_mode_row_, focus_ == FocusField::AutoBotMode);
     set_row_style(autobot_source_row_, focus_ == FocusField::AutoBotContentSource);
-    set_row_style(autobot_requests_row_, focus_ == FocusField::AutoBotRequests);
+    set_row_style(autobot_requests_row_, false);
     set_row_style(autobot_nws_mix_row_, focus_ == FocusField::AutoBotNwsMix);
     set_row_style(autobot_latitude_row_, focus_ == FocusField::AutoBotLatitude);
     set_row_style(autobot_longitude_row_, focus_ == FocusField::AutoBotLongitude);
@@ -2183,7 +2256,6 @@ void ButterScreen::refresh_focus_display() {
             break;
         case FocusField::AutoBotPixelJoyAddress:
             focus_row = autobot_pixeljoy_address_row_;
-            focus_widget = autobot_pixeljoy_address_textarea_;
             break;
         case FocusField::AutoBotPixelJoyColor:
             focus_row = autobot_pixeljoy_color_row_;
@@ -2191,7 +2263,7 @@ void ButterScreen::refresh_focus_display() {
             break;
     }
 
-    const std::array<lv_obj_t*, 31> widgets = {
+    const std::array<lv_obj_t*, 30> widgets = {
         provider_dropdown_,
         api_key_textarea_,
         model_dropdown_,
@@ -2221,7 +2293,6 @@ void ButterScreen::refresh_focus_display() {
         autobot_longitude_textarea_,
         autobot_pause_dropdown_,
         autobot_pixeljoy_dropdown_,
-        autobot_pixeljoy_address_textarea_,
         autobot_pixeljoy_color_textarea_,
     };
     for (auto* widget : widgets) {
@@ -2247,7 +2318,7 @@ void ButterScreen::set_focus(FocusField field) {
 }
 
 void ButterScreen::focus_previous() {
-    static constexpr std::array<FocusField, 42> kOrder = {
+    static constexpr std::array<FocusField, 41> kOrder = {
         FocusField::ApiGroup,
         FocusField::Provider,
         FocusField::ApiKey,
@@ -2282,7 +2353,6 @@ void ButterScreen::focus_previous() {
         FocusField::AutoBotChatModel,
         FocusField::AutoBotMode,
         FocusField::AutoBotContentSource,
-        FocusField::AutoBotRequests,
         FocusField::AutoBotNwsMix,
         FocusField::AutoBotLatitude,
         FocusField::AutoBotLongitude,
@@ -2305,7 +2375,7 @@ void ButterScreen::focus_previous() {
 }
 
 void ButterScreen::focus_next() {
-    static constexpr std::array<FocusField, 42> kOrder = {
+    static constexpr std::array<FocusField, 41> kOrder = {
         FocusField::ApiGroup,
         FocusField::Provider,
         FocusField::ApiKey,
@@ -2340,7 +2410,6 @@ void ButterScreen::focus_next() {
         FocusField::AutoBotChatModel,
         FocusField::AutoBotMode,
         FocusField::AutoBotContentSource,
-        FocusField::AutoBotRequests,
         FocusField::AutoBotNwsMix,
         FocusField::AutoBotLatitude,
         FocusField::AutoBotLongitude,
@@ -3265,10 +3334,8 @@ void ButterScreen::adjust_autobot_requests(int delta) {
 
 void ButterScreen::adjust_autobot_nws_mix(int delta) {
     const long next = static_cast<long>(autobot_nws_mix_per_day_) + delta;
-    const auto upper = std::min<std::uint32_t>(app::kAutoBotMaxNwsMixPerDay,
-                                               autobot_requests_per_day_);
     const auto clamped = static_cast<std::uint32_t>(std::clamp<long>(
-        next, 0, static_cast<long>(upper)));
+        next, 0, static_cast<long>(app::kAutoBotMaxNwsMixPerDay)));
     if (clamped == autobot_nws_mix_per_day_) {
         return;
     }
@@ -3957,6 +4024,201 @@ void ButterScreen::autobot_pixeljoy_dropdown_changed_cb(lv_event_t* event) {
     screen->action_status_.clear();
     screen->refresh_autobot_display();
     screen->refresh_status_display();
+}
+
+bool ButterScreen::pixeljoy_scan_overlay_visible() const {
+    return pixeljoy_scan_overlay_open_ && pixeljoy_overlay_ &&
+           lv_obj_is_valid(pixeljoy_overlay_) &&
+           !lv_obj_has_flag(pixeljoy_overlay_, LV_OBJ_FLAG_HIDDEN);
+}
+
+void ButterScreen::start_pixeljoy_scan() {
+    if (!pixeljoy_overlay_) {
+        return;
+    }
+    auto state = std::make_shared<PixelJoyScanState>();
+    pixeljoy_scan_state_ = state;
+    pixeljoy_scan_overlay_open_ = true;
+    pixeljoy_scan_addresses_.clear();
+    pixeljoy_scan_labels_.clear();
+    pixeljoy_scan_selected_ = 0;
+    if (pixeljoy_status_label_) {
+        lv_label_set_text(pixeljoy_status_label_, "Scanning nearby PixelJoy panels...");
+    }
+    if (pixeljoy_list_) {
+        lv_obj_clean(pixeljoy_list_);
+    }
+    pixeljoy_rows_.clear();
+    lv_obj_move_foreground(pixeljoy_overlay_);
+    lv_obj_remove_flag(pixeljoy_overlay_, LV_OBJ_FLAG_HIDDEN);
+
+    app::Paths paths_copy(paths_.root());
+    std::thread([state, paths_copy]() {
+        auto result = app::scan_pixeljoy_panels(paths_copy, 12);
+        std::lock_guard<std::mutex> lock(state->mutex);
+        state->result = std::move(result);
+        state->done = true;
+    }).detach();
+}
+
+void ButterScreen::close_pixeljoy_scan_overlay() {
+    pixeljoy_scan_overlay_open_ = false;
+    pixeljoy_scan_state_.reset();
+    if (pixeljoy_overlay_ && lv_obj_is_valid(pixeljoy_overlay_)) {
+        lv_obj_add_flag(pixeljoy_overlay_, LV_OBJ_FLAG_HIDDEN);
+    }
+    refresh_autobot_pixeljoy_address_display();
+}
+
+void ButterScreen::refresh_pixeljoy_scan_overlay() {
+    if (!pixeljoy_list_) {
+        return;
+    }
+    lv_obj_clean(pixeljoy_list_);
+    pixeljoy_rows_.clear();
+    const auto colors = view::palette(view_model().is_dark_mode());
+    for (std::size_t index = 0; index < pixeljoy_scan_labels_.size(); ++index) {
+        auto* row = lv_obj_create(pixeljoy_list_);
+        lv_obj_remove_style_all(row);
+        lv_obj_set_size(row, 300, 20);
+        lv_obj_clear_flag(row, LV_OBJ_FLAG_SCROLLABLE);
+        lv_obj_set_style_radius(row, 4, 0);
+        lv_obj_set_style_bg_color(row, colors.button, 0);
+        lv_obj_set_style_bg_opa(row, LV_OPA_COVER, 0);
+        const bool selected = index == pixeljoy_scan_selected_;
+        lv_obj_set_style_border_width(row, selected ? 2 : 1, 0);
+        lv_obj_set_style_border_color(row, selected ? colors.primary : colors.border, 0);
+        lv_obj_set_style_pad_left(row, 6, 0);
+        lv_obj_set_style_pad_right(row, 4, 0);
+
+        auto* label = lv_label_create(row);
+        lv_label_set_text(label, pixeljoy_scan_labels_[index].c_str());
+        lv_obj_set_width(label, 284);
+        lv_label_set_long_mode(label, LV_LABEL_LONG_CLIP);
+        auto* font = assets().load_standard_font(9, app::StandardFontWeight::Regular);
+        lv_obj_set_style_text_font(label, font ? font : &lv_font_montserrat_10, 0);
+        lv_obj_set_style_text_color(label, selected ? colors.primary : colors.text, 0);
+        lv_obj_align(label, LV_ALIGN_LEFT_MID, 0, 0);
+        pixeljoy_rows_.push_back(row);
+    }
+    if (!pixeljoy_rows_.empty()) {
+        const auto index = std::min(pixeljoy_scan_selected_, pixeljoy_rows_.size() - 1);
+        lv_obj_scroll_to_view_recursive(pixeljoy_rows_[index], LV_ANIM_OFF);
+    }
+}
+
+void ButterScreen::select_pixeljoy_scan_index(int delta) {
+    if (pixeljoy_scan_labels_.size() <= 1) {
+        return;
+    }
+    const auto total = pixeljoy_scan_labels_.size();
+    pixeljoy_scan_selected_ =
+        (pixeljoy_scan_selected_ + total + (delta >= 0 ? 1 : total - 1)) % total;
+    refresh_pixeljoy_scan_overlay();
+}
+
+void ButterScreen::apply_pixeljoy_scan_selection() {
+    if (pixeljoy_scan_selected_ >= pixeljoy_scan_addresses_.size()) {
+        return;
+    }
+    autobot_pixeljoy_address_buffer_ = pixeljoy_scan_addresses_[pixeljoy_scan_selected_];
+    dirty_ = true;
+    action_status_.clear();
+    refresh_autobot_pixeljoy_address_display();
+    if (save_settings()) {
+        close_pixeljoy_scan_overlay();
+    }
+    else {
+        refresh_status_display();
+    }
+}
+
+void ButterScreen::pixeljoy_scan_row_clicked_cb(lv_event_t* event) {
+    auto* screen = static_cast<ButterScreen*>(lv_event_get_user_data(event));
+    if (screen) {
+        screen->start_pixeljoy_scan();
+    }
+}
+
+void ButterScreen::pixeljoy_timer_cb(lv_timer_t* timer) {
+    auto* screen = static_cast<ButterScreen*>(lv_timer_get_user_data(timer));
+    if (!screen || !screen->pixeljoy_scan_overlay_open_ || !screen->pixeljoy_scan_state_) {
+        return;
+    }
+    bool done = false;
+    app::PixelJoyCommandResult result;
+    {
+        std::lock_guard<std::mutex> lock(screen->pixeljoy_scan_state_->mutex);
+        done = screen->pixeljoy_scan_state_->done;
+        if (done) {
+            result = screen->pixeljoy_scan_state_->result;
+        }
+    }
+    if (!done) {
+        return;
+    }
+    screen->pixeljoy_scan_state_.reset();
+    screen->pixeljoy_scan_addresses_.clear();
+    screen->pixeljoy_scan_labels_.clear();
+    screen->pixeljoy_scan_selected_ = 0;
+    screen->pixeljoy_scan_addresses_.push_back("");
+    screen->pixeljoy_scan_labels_.push_back("Auto (first PixelJoy found)");
+    std::string output = result.output;
+    std::size_t start = 0;
+    while (start < output.size()) {
+        auto end = output.find('\n', start);
+        if (end == std::string::npos) {
+            end = output.size();
+        }
+        std::string line = output.substr(start, end - start);
+        while (!line.empty() && line.back() == '\r') {
+            line.pop_back();
+        }
+        if (!line.empty()) {
+            const auto tab1 = line.find('\t');
+            if (tab1 != std::string::npos) {
+                const auto tab2 = line.find('\t', tab1 + 1);
+                const std::string name = line.substr(0, tab1);
+                const std::string address = tab2 == std::string::npos
+                                                ? line.substr(tab1 + 1)
+                                                : line.substr(tab1 + 1, tab2 - tab1 - 1);
+                if (!address.empty()) {
+                    std::string label = name + "  " + address;
+                    const auto rssi = line.find("rssi=");
+                    if (rssi != std::string::npos) {
+                        label += "  " + line.substr(rssi);
+                    }
+                    screen->pixeljoy_scan_addresses_.push_back(address);
+                    screen->pixeljoy_scan_labels_.push_back(std::move(label));
+                }
+            }
+        }
+        start = end + 1;
+    }
+    if (screen->pixeljoy_status_label_) {
+        if (screen->pixeljoy_scan_addresses_.size() <= 1) {
+            const std::string text = result.output.empty()
+                                         ? std::string("No PixelJoy panels found")
+                                         : result.output.substr(0, 90);
+            lv_label_set_text(screen->pixeljoy_status_label_, text.c_str());
+        }
+        else {
+            const std::string text = "Found " +
+                                     std::to_string(screen->pixeljoy_scan_addresses_.size() - 1) +
+                                     " panel(s) - select one and press Enter";
+            lv_label_set_text(screen->pixeljoy_status_label_, text.c_str());
+        }
+    }
+    if (!screen->autobot_pixeljoy_address_buffer_.empty()) {
+        for (std::size_t index = 1; index < screen->pixeljoy_scan_addresses_.size(); ++index) {
+            if (screen->pixeljoy_scan_addresses_[index] ==
+                screen->autobot_pixeljoy_address_buffer_) {
+                screen->pixeljoy_scan_selected_ = index;
+                break;
+            }
+        }
+    }
+    screen->refresh_pixeljoy_scan_overlay();
 }
 
 void ButterScreen::falcon_timer_cb(lv_timer_t* timer) {

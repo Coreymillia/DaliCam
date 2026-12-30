@@ -71,6 +71,7 @@ private:
     void refresh_scene_frame();
     void refresh_countdown();
     void refresh_header_status();
+    void refresh_quota_display();
     void refresh_mode_ui();
     void refresh_trivia_ui();
     void handle_trivia_key(uint32_t key);
@@ -114,6 +115,7 @@ private:
 
     std::uint64_t last_generation_seen_{0};
     std::uint32_t quota_used_{0};
+    std::uint32_t last_quota_ms_{0};
     std::time_t next_due_{0};
     bool has_status_result_{false};
     app::AutoBotGenerationResult::Status last_status_{
@@ -127,6 +129,7 @@ private:
     lv_obj_t* bubble_panel_{nullptr};
     lv_obj_t* bubble_label_{nullptr};
     lv_obj_t* next_label_{nullptr};
+    lv_obj_t* quota_label_{nullptr};
     lv_obj_t* trivia_view_{nullptr};
     lv_obj_t* trivia_title_label_{nullptr};
     lv_obj_t* trivia_score_label_{nullptr};

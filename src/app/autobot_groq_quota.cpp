@@ -251,6 +251,14 @@ std::uint16_t total_used(const State& state) {
     return static_cast<std::uint16_t>(std::min<std::uint32_t>(total, 65535));
 }
 
+std::uint16_t total_capacity(const State& state, std::uint16_t soft_limit) {
+    std::uint32_t total = 0;
+    for (std::size_t index = 0; index < state.models.size(); ++index) {
+        total += effective_limit(state, index, soft_limit);
+    }
+    return static_cast<std::uint16_t>(std::min<std::uint32_t>(total, 65535));
+}
+
 std::uint16_t effective_limit(const State& state,
                               std::size_t model_index,
                               std::uint16_t soft_limit) {

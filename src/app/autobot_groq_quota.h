@@ -41,6 +41,7 @@ std::uint16_t used(const State& state, std::size_t model_index);
 std::uint16_t limit(const State& state, std::size_t model_index);
 std::uint32_t reset_at(const State& state, std::size_t model_index);
 std::uint16_t total_used(const State& state);
+std::uint16_t total_capacity(const State& state, std::uint16_t soft_limit);
 std::uint16_t effective_limit(const State& state,
                               std::size_t model_index,
                               std::uint16_t soft_limit);

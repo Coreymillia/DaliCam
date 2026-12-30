@@ -191,12 +191,6 @@ GroqRequestOutcome run_autobot_groq_request(
     sync_quota_to_memory(memory, quota, now_epoch);
     outcome.day_count = memory.day_count;
 
-    if (settings.autobot_requests_per_day > 0 &&
-        memory.day_count >= settings.autobot_requests_per_day) {
-        outcome.budget_exhausted = true;
-        outcome.error = "Daily limit reached";
-        return outcome;
-    }
     const auto soft_limit = clamped_soft_limit(settings);
     if (!autobot_groq_quota::any_capacity(quota, soft_limit)) {
         outcome.all_models_exhausted = true;
@@ -693,8 +687,14 @@ AutoBotGenerationResult AutoBotEngine::generate_thought(const std::atomic_bool& 
     std::string content_prompt;
     bool content_mode = false;
     bool content_is_nws = false;
+    autobot_groq_quota::State capacity_quota;
+    std::string capacity_error;
+    (void) autobot_groq_quota::load(paths_.autobot_dir(), capacity_quota, capacity_error);
+    (void) autobot_groq_quota::tick(capacity_quota, now_epoch);
+    const auto server_capacity = std::max<std::uint32_t>(
+        1U, autobot_groq_quota::total_capacity(capacity_quota, clamped_soft_limit(settings_)));
     result.content_source = resolve_autobot_content_source(settings_.autobot_content_source,
-                                                           settings_.autobot_requests_per_day,
+                                                           server_capacity,
                                                            settings_.autobot_nws_mix_per_day);
     if (result.content_source == "nws") {
         if (weather_.valid && !weather_.period_name.empty()) {
@@ -831,24 +831,29 @@ AutoBotGenerationResult AutoBotEngine::generate_thought(const std::atomic_bool& 
 std::uint32_t AutoBotEngine::next_delay_seconds(std::time_t now,
                                                 const AutoBotGenerationResult& result) const {
     switch (result.status) {
-        case AutoBotGenerationResult::Status::Ok:
+        case AutoBotGenerationResult::Status::Ok: {
+            autobot_groq_quota::State quota;
+            std::string error;
+            (void) autobot_groq_quota::load(paths_.autobot_dir(), quota, error);
+            (void) autobot_groq_quota::tick(quota, now);
+            const auto capacity = std::max<std::uint32_t>(
+                1U, autobot_groq_quota::total_capacity(quota, clamped_soft_limit(settings_)));
             return autobot_quota::next_interval_seconds(now,
-                                                        settings_.autobot_requests_per_day,
-                                                        memory_.day_count);
+                                                        capacity,
+                                                        autobot_groq_quota::total_used(quota));
+        }
         case AutoBotGenerationResult::Status::SkippedQuota: {
             const auto midnight = autobot_quota::next_utc_midnight(now);
-            if (memory_.day_count < settings_.autobot_requests_per_day) {
-                autobot_groq_quota::State quota;
-                std::string error;
-                (void) autobot_groq_quota::load(paths_.autobot_dir(), quota, error);
-                (void) autobot_groq_quota::tick(quota, now);
-                const auto reset = autobot_groq_quota::next_reset_epoch(
-                    quota, now, clamped_soft_limit(settings_));
-                if (reset > 0 && static_cast<std::time_t>(reset) > now) {
-                    return std::max<std::uint32_t>(
-                        60u,
-                        static_cast<std::uint32_t>(static_cast<std::time_t>(reset) - now) + 2u);
-                }
+            autobot_groq_quota::State quota;
+            std::string error;
+            (void) autobot_groq_quota::load(paths_.autobot_dir(), quota, error);
+            (void) autobot_groq_quota::tick(quota, now);
+            const auto reset = autobot_groq_quota::next_reset_epoch(
+                quota, now, clamped_soft_limit(settings_));
+            if (reset > 0 && static_cast<std::time_t>(reset) > now) {
+                return std::max<std::uint32_t>(
+                    60u,
+                    static_cast<std::uint32_t>(static_cast<std::time_t>(reset) - now) + 2u);
             }
             const auto left = midnight > now ? static_cast<std::uint32_t>(midnight - now) : 0u;
             return std::max<std::uint32_t>(60u, left + 2u);
