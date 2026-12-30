@@ -13,9 +13,12 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cerrno>
 #include <chrono>
+#include <csignal>
 #include <cstdio>
 #include <cstdlib>
+#include <fcntl.h>
 #include <filesystem>
 #include <fstream>
 #include <mutex>
@@ -23,6 +26,7 @@
 #include <system_error>
 #include <sys/wait.h>
 #include <thread>
+#include <unistd.h>
 
 #ifndef APP_PIXELJOY_SCRIPT_PATH
 #define APP_PIXELJOY_SCRIPT_PATH "/usr/share/dalicam/scripts/pixeljoy_send.py"
@@ -57,6 +61,154 @@ std::mutex& last_pixeljoy_text_mutex() {
 std::string& last_pixeljoy_text() {
     static std::string text;
     return text;
+}
+
+std::mutex& stream_mutex() {
+    static std::mutex mutex;
+    return mutex;
+}
+
+pid_t& stream_pid() {
+    static pid_t pid = -1;
+    return pid;
+}
+
+bool process_running(pid_t pid) {
+    if (pid <= 0) {
+        return false;
+    }
+    int status = 0;
+    const pid_t result = waitpid(pid, &status, WNOHANG);
+    if (result == 0) {
+        return true;
+    }
+    if (result == pid || errno == ECHILD) {
+        return false;
+    }
+    return false;
+}
+
+void stop_child_locked() {
+    pid_t& pid = stream_pid();
+    if (pid > 0 && process_running(pid)) {
+        kill(pid, SIGTERM);
+        for (int i = 0; i < 20; ++i) {
+            if (!process_running(pid)) {
+                break;
+            }
+            usleep(50000);
+        }
+        if (process_running(pid)) {
+            kill(pid, SIGKILL);
+            (void) waitpid(pid, nullptr, 0);
+        }
+    }
+    pid = -1;
+}
+
+std::string json_escape(std::string_view value) {
+    std::string escaped;
+    escaped.reserve(value.size() + 8);
+    for (const char ch : value) {
+        switch (ch) {
+            case '\\':
+                escaped += "\\\\";
+                break;
+            case '"':
+                escaped += "\\\"";
+                break;
+            case '\n':
+                escaped += "\\n";
+                break;
+            case '\r':
+                escaped += "\\r";
+                break;
+            case '\t':
+                escaped += "\\t";
+                break;
+            default:
+                escaped.push_back(ch);
+                break;
+        }
+    }
+    return escaped;
+}
+
+std::filesystem::path live_state_path(const Paths& paths) {
+    return paths.temp_dir() / "pixeljoy_live.json";
+}
+
+bool write_live_state_file(const Settings& settings,
+                           const Paths& paths,
+                           std::string_view message) {
+    std::error_code fs_error;
+    std::filesystem::create_directories(paths.temp_dir(), fs_error);
+    const auto path = live_state_path(paths);
+    const auto temp_path = path.string() + ".tmp";
+    std::ofstream output(temp_path, std::ios::trunc);
+    if (!output) {
+        return false;
+    }
+    output << "{\"enabled\":" << (settings.pixeljoy_enabled ? "true" : "false")
+           << ",\"address\":\"" << json_escape(settings.pixeljoy_address) << "\""
+           << ",\"model\":\"" << json_escape(autoBotPixelJoyModelId(settings.pixeljoy_model)) << "\""
+           << ",\"text\":\"" << json_escape(message) << "\""
+           << ",\"color\":\"" << json_escape(autoBotPixelJoyColorId(settings.pixeljoy_color)) << "\""
+           << ",\"font_height\":" << autoBotPixelJoyFontHeight(settings.pixeljoy_font_size)
+           << ",\"speed\":" << autoBotPixelJoySpeedValue(settings.pixeljoy_speed)
+           << ",\"flip\":" << (settings.pixeljoy_flip ? "true" : "false")
+           << "}\n";
+    output.close();
+    if (!output) {
+        return false;
+    }
+    std::error_code rename_error;
+    std::filesystem::rename(temp_path, path, rename_error);
+    if (rename_error) {
+        std::filesystem::remove(path, rename_error);
+        std::filesystem::rename(temp_path, path, rename_error);
+    }
+    return !rename_error;
+}
+
+pid_t spawn_stream_process(const Paths& paths) {
+    const auto state_path = live_state_path(paths);
+    const auto log_path = paths.logs_dir() / "pixeljoy.log";
+    std::error_code fs_error;
+    std::filesystem::create_directories(log_path.parent_path(), fs_error);
+    const std::string parent_pid = std::to_string(static_cast<long long>(getpid()));
+    const pid_t pid = fork();
+    if (pid < 0) {
+        return -1;
+    }
+    if (pid == 0) {
+        const int fd = open(log_path.c_str(), O_WRONLY | O_CREAT | O_APPEND, 0644);
+        if (fd >= 0) {
+            dup2(fd, STDOUT_FILENO);
+            dup2(fd, STDERR_FILENO);
+            if (fd > STDERR_FILENO) {
+                close(fd);
+            }
+        }
+        execlp("python3",
+               "python3",
+               APP_PIXELJOY_SCRIPT_PATH,
+               "--live-file",
+               state_path.c_str(),
+               "--parent-pid",
+               parent_pid.c_str(),
+               static_cast<char*>(nullptr));
+        _exit(127);
+    }
+    return pid;
+}
+
+void ensure_stream_locked(const Paths& paths) {
+    pid_t& pid = stream_pid();
+    if (pid > 0 && process_running(pid)) {
+        return;
+    }
+    pid = spawn_stream_process(paths);
 }
 
 std::string make_text_file(const std::filesystem::path& temp_dir,
@@ -125,51 +277,11 @@ void send_pixeljoy_text_async(const Settings& settings,
         std::lock_guard<std::mutex> lock(last_pixeljoy_text_mutex());
         last_pixeljoy_text() = message;
     }
-    const std::string address = settings.pixeljoy_address;
-    const std::string model = autoBotPixelJoyModelId(settings.pixeljoy_model);
-    const std::string color = autoBotPixelJoyColorId(settings.pixeljoy_color);
-    const int font_height = autoBotPixelJoyFontHeight(settings.pixeljoy_font_size);
-    const int speed = autoBotPixelJoySpeedValue(settings.pixeljoy_speed);
-    const bool flip = settings.pixeljoy_flip;
-    const auto temp_dir = paths.temp_dir();
-    const auto logs_dir = paths.logs_dir();
-
-    std::thread([message = std::move(message), address, model, color, font_height, speed, flip, temp_dir, logs_dir]() mutable {
-        static std::mutex pixeljoy_mutex;
-        std::lock_guard<std::mutex> lock(pixeljoy_mutex);
-
-        std::error_code fs_error;
-        std::filesystem::create_directories(logs_dir, fs_error);
-        const std::string text_path = make_text_file(temp_dir, message);
-        if (text_path.empty()) {
-            return;
-        }
-
-        std::string command = "python3 ";
-        command += shell_quote(APP_PIXELJOY_SCRIPT_PATH);
-        command += " --text-file " + shell_quote(text_path);
-        command += " --color " + shell_quote(color);
-        command += " --font-height " + std::to_string(font_height);
-        command += " --speed " + std::to_string(speed);
-        if (flip) {
-            command += " --flip";
-        }
-        if (!address.empty()) {
-            command += " --address " + shell_quote(address);
-        }
-        if (!model.empty()) {
-            command += " --model " + shell_quote(model);
-        }
-        command += " >> " + shell_quote((logs_dir / "pixeljoy.log").string()) + " 2>&1";
-        const int rc = std::system(command.c_str());
-        if (rc != 0) {
-            std::ofstream log(logs_dir / "pixeljoy.log", std::ios::app);
-            if (log) {
-                log << "pixeljoy bridge failed (rc=" << rc << ")\n";
-            }
-        }
-        std::filesystem::remove(text_path, fs_error);
-    }).detach();
+    std::lock_guard<std::mutex> lock(stream_mutex());
+    if (!write_live_state_file(settings, paths, message)) {
+        return;
+    }
+    ensure_stream_locked(paths);
 }
 
 void resend_pixeljoy_text_async(const Settings& settings,
@@ -188,37 +300,6 @@ void resend_pixeljoy_text_async(const Settings& settings,
     send_pixeljoy_text_async(settings, paths, text);
 }
 
-std::string build_pixeljoy_history_playlist(
-    const std::vector<platform::autobot::HistoryEntry>& entries,
-    std::size_t max_chars) {
-    if (max_chars == 0) {
-        return {};
-    }
-    constexpr std::string_view separator = "   ***   ";
-    std::string playlist;
-    for (const auto& entry : entries) {
-        if (entry.text.empty()) {
-            continue;
-        }
-        if (playlist.empty()) {
-            playlist = entry.text;
-            if (playlist.size() > max_chars) {
-                playlist.resize(max_chars);
-            }
-            if (playlist.size() >= max_chars) {
-                break;
-            }
-            continue;
-        }
-        if (playlist.size() + separator.size() + entry.text.size() > max_chars) {
-            break;
-        }
-        playlist.append(separator);
-        playlist.append(entry.text);
-    }
-    return playlist;
-}
-
 void send_pixeljoy_current_preview_async(const Settings& settings,
                                          const Paths& paths) {
     if (!settings.pixeljoy_enabled) {
@@ -226,42 +307,91 @@ void send_pixeljoy_current_preview_async(const Settings& settings,
     }
     const auto root = paths.autobot_dir();
     std::string error;
-    std::string preview;
+    std::string latest;
+    long long latest_timestamp = -1;
     if (autoBotPixelJoySendsHistory(settings.pixeljoy_source)) {
         std::vector<platform::autobot::HistoryEntry> history;
         (void) platform::autobot::load_history(root, history, error);
-        preview = build_pixeljoy_history_playlist(history);
+        if (!history.empty() && !history.front().text.empty()) {
+            latest = history.front().text;
+            latest_timestamp = static_cast<long long>(history.front().epoch);
+        }
     }
-    if (preview.empty() && autoBotPixelJoySendsReplies(settings.pixeljoy_source)) {
+    if (autoBotPixelJoySendsReplies(settings.pixeljoy_source)) {
         platform::autobot::ChatState chat;
         (void) platform::autobot::load_chat(root, chat, error);
         for (auto it = chat.messages.rbegin(); it != chat.messages.rend(); ++it) {
             if (it->role == "assistant" && !it->content.empty()) {
-                preview = it->content;
+                const long long timestamp = static_cast<long long>(chat.thread_at);
+                if (latest.empty() || timestamp >= latest_timestamp) {
+                    latest = it->content;
+                }
                 break;
             }
         }
     }
-    if (preview.empty()) {
-        preview = "PIXELJOY READY";
+    if (latest.empty()) {
+        latest = "PIXELJOY READY";
     }
-    send_pixeljoy_text_async(settings, paths, preview);
+    send_pixeljoy_text_async(settings, paths, latest);
+}
+
+void stop_pixeljoy_stream() {
+    std::lock_guard<std::mutex> lock(stream_mutex());
+    stop_child_locked();
 }
 
 PixelJoyCommandResult scan_pixeljoy_panels(const Paths& paths,
                                            int timeout_seconds) {
-    (void) paths;
+    bool was_running = false;
+    {
+        std::lock_guard<std::mutex> lock(stream_mutex());
+        was_running = process_running(stream_pid());
+        if (was_running) {
+            stop_child_locked();
+        }
+    }
     const int timeout = std::max(3, std::min(timeout_seconds, 20));
     std::string command = "python3 ";
     command += shell_quote(APP_PIXELJOY_SCRIPT_PATH);
     command += " --scan --timeout " + std::to_string(timeout);
     command += " 2>&1";
-    return run_capture(command);
+    auto result = run_capture(command);
+    if (was_running) {
+        std::lock_guard<std::mutex> lock(stream_mutex());
+        std::error_code fs_error;
+        if (std::filesystem::exists(live_state_path(paths), fs_error)) {
+            ensure_stream_locked(paths);
+        }
+    }
+    return result;
 }
 
 PixelJoyCommandResult test_pixeljoy_text(const Settings& settings,
                                          const Paths& paths,
                                          std::string_view text) {
+    bool was_running = false;
+    {
+        std::lock_guard<std::mutex> lock(stream_mutex());
+        was_running = process_running(stream_pid());
+        if (was_running) {
+            stop_child_locked();
+        }
+    }
+    struct StreamResume {
+        const Paths& paths;
+        bool was_running;
+        ~StreamResume() {
+            if (!was_running) {
+                return;
+            }
+            std::lock_guard<std::mutex> lock(stream_mutex());
+            std::error_code fs_error;
+            if (std::filesystem::exists(live_state_path(paths), fs_error)) {
+                ensure_stream_locked(paths);
+            }
+        }
+    } resume{paths, was_running};
     std::string message(text);
     const std::string text_path = make_text_file(paths.temp_dir(), message);
     if (text_path.empty()) {

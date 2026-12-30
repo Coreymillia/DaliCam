@@ -13,6 +13,7 @@
 #include "logger.h"
 #include "linux_input.h"
 #include "paths.h"
+#include "pixeljoy_client.h"
 #include "prompt_presets.h"
 #include "screenshot_service.h"
 #include "screen_manager.h"
@@ -681,6 +682,9 @@ int Application::run() {
 
     ScreenManager screen_manager(view_model, assets, runtime_settings, runtime_paths);
     screen_manager.start();
+    if (runtime_settings.pixeljoy_enabled) {
+        app::send_pixeljoy_current_preview_async(runtime_settings, runtime_paths);
+    }
 
     platform::webui::ImageViewerServer web_ui_server(runtime_paths.camera_dir(),
                                                      runtime_paths.generated_dir(),
@@ -718,6 +722,7 @@ int Application::run() {
         lv_timer_handler();
         lv_delay_ms(5);
     }
+    app::stop_pixeljoy_stream();
 
     if (quit_observer) {
         lv_observer_remove(quit_observer);

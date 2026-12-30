@@ -4003,7 +4003,10 @@ bool ImageViewerServer::handle_client(int client_fd) {
             const auto body = build_settings_page(settings, latest_image_any(), message_box("Save failed", save_error, false));
             return send_text(client_fd, 500, "Internal Server Error", "text/html; charset=utf-8", body);
         }
-        if (settings.pixeljoy_enabled) {
+        if (old_pixeljoy_settings.pixeljoy_enabled && !settings.pixeljoy_enabled) {
+            app::stop_pixeljoy_stream();
+        }
+        else if (settings.pixeljoy_enabled) {
             const bool enabled_changed =
                 old_pixeljoy_settings.pixeljoy_enabled != settings.pixeljoy_enabled;
             const bool source_changed =

@@ -3801,7 +3801,10 @@ bool ButterScreen::save_settings() {
         old_pixeljoy_flip != settings_.pixeljoy_flip;
     dirty_ = false;
     action_status_ = "Settings saved";
-    if (!suppress_pixeljoy_resend_ && settings_.pixeljoy_enabled) {
+    if (old_pixeljoy_enabled && !settings_.pixeljoy_enabled) {
+        app::stop_pixeljoy_stream();
+    }
+    else if (!suppress_pixeljoy_resend_ && settings_.pixeljoy_enabled) {
         if (pixeljoy_enabled_changed || pixeljoy_source_changed) {
             send_pixeljoy_current_preview();
         }

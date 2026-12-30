@@ -141,7 +141,7 @@ inline constexpr std::array<std::string_view, 3> kAutoBotPixelJoySourceIds = {{
 }};
 inline constexpr std::array<std::string_view, 3> kAutoBotPixelJoySourceLabels = {{
     "Chat replies",
-    "History",
+    "Thoughts",
     "Both",
 }};
 

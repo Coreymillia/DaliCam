@@ -10,8 +10,12 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import json
 import logging
+import os
+import signal
 import sys
+import time
 from pathlib import Path
 
 _HERE = Path(__file__).resolve().parent
@@ -24,6 +28,12 @@ from pixeljoy import protocol as P  # noqa: E402
 from pixeljoy.render import render_glyphs  # noqa: E402
 
 log = logging.getLogger("pixeljoy-send")
+_live_stop_requested = False
+
+
+def _handle_live_stop(_signum, _frame) -> None:
+    global _live_stop_requested
+    _live_stop_requested = True
 
 
 class PatchedPixelJoy(PixelJoy):
@@ -291,6 +301,49 @@ def model_by_pid(model_pid: str | None) -> P.Model | None:
     return None
 
 
+def prepare_text_payload(pj: PatchedPixelJoy, text: str, color: str,
+                         speed: int, font_height: int, flip: bool):
+    props = pj.properties
+    # Vendor app caps text at 600 with support600Txt, otherwise 100.
+    # Exceeding the panel's glyph buffer on older firmware (P0AD 1.6.5)
+    # causes garbled glyphs or a watchdog reboot.
+    max_chars = 600 if (props and props.support_600_txt) else 100
+    # PixelJoy scrolls the text once and then repeats the final glyph across
+    # the end gap; end with a blank spacer glyph so the seam is blank instead
+    # of repeating the last character (e.g. "oooo..." / "TTTT...").
+    trailing_spaces = 1
+    content_limit = max(1, max_chars - trailing_spaces)
+    content = fit_panel_text(text, content_limit)
+    if len(content) < len(text):
+        log.info("trimmed text from %d to %d chars for panel limit",
+                 len(text), len(content))
+    effective_text = content + (" " * trailing_spaces)
+    requested_height = max(6, min(int(font_height), pj.model.height))
+    glyphs = render_glyphs_fitted(effective_text, requested_height, pj.model.height)
+    if not glyphs:
+        raise RuntimeError("empty text")
+    mixed = (color or "").strip().lower() == "mixed"
+    color_runs = mixed_color_runs(effective_text) if mixed else []
+    if flip:
+        glyphs = rotate_glyphs_180(glyphs)
+        if color_runs:
+            color_runs = mirror_color_runs(color_runs, len(glyphs))
+    font_mode = 2 if flip else 1
+    if mixed:
+        style = P.TextStyle(color_runs=color_runs,
+                            font_mode=font_mode,
+                            speed=max(0, min(255, int(speed))))
+    else:
+        style = P.TextStyle(color=parse_color(color),
+                            font_mode=font_mode,
+                            speed=max(0, min(255, int(speed))))
+    # Firmware reports 50 display passes/s; speed 25 advances 1 px/frame.
+    text_width = sum(g.width for g in glyphs) + max(0, len(glyphs) - 1)
+    pixels_per_second = max(1.0, 2.0 * max(1, int(speed)))
+    duration = max(2.0, (text_width + pj.model.width) / pixels_per_second + 0.8)
+    return effective_text, glyphs, style, requested_height, font_mode, duration
+
+
 async def send_text(text: str, address: str | None, name: str | None,
                     color: str, speed: int, timeout: float,
                     font_height: int = 16, flip: bool = False,
@@ -313,42 +366,8 @@ async def send_text(text: str, address: str | None, name: str | None,
         try:
             async with PatchedPixelJoy(dev, model, auto_time_sync=False) as pj:
                 await pj.refresh_write_size()
-                props = pj.properties
-                # Vendor app caps text at 600 with support600Txt, otherwise 100.
-                # Exceeding the panel's glyph buffer on older firmware (P0AD
-                # 1.6.5) causes garbled glyphs or a watchdog reboot.
-                max_chars = 600 if (props and props.support_600_txt) else 100
-                # PixelJoy's scroll loop repeats the final glyph across the loop
-                # gap; end with a blank spacer glyph so the seam is blank instead
-                # of repeating the last character (e.g. "oooo..." / "TTTT...").
-                trailing_spaces = 1
-                content_limit = max(1, max_chars - trailing_spaces)
-                content = fit_panel_text(text, content_limit)
-                if len(content) < len(text):
-                    log.info("trimmed text from %d to %d chars for panel limit",
-                             len(text), len(content))
-                effective_text = content + (" " * trailing_spaces)
-                requested_height = max(6, min(int(font_height), model.height))
-                glyphs = render_glyphs_fitted(effective_text, requested_height, model.height)
-                if not glyphs:
-                    raise RuntimeError("empty text")
-                mixed = (color or "").strip().lower() == "mixed"
-                color_runs = mixed_color_runs(effective_text) if mixed else []
-                if flip:
-                    glyphs = rotate_glyphs_180(glyphs)
-                    if color_runs:
-                        color_runs = mirror_color_runs(color_runs, len(glyphs))
-                # Tag 05 is the firmware text animation/display mode: 1 = scroll
-                # left, 2 = scroll right. Mode 0 was paging through chunks.
-                font_mode = 2 if flip else 1
-                if mixed:
-                    style = P.TextStyle(color_runs=color_runs,
-                                        font_mode=font_mode,
-                                        speed=max(0, min(255, speed)))
-                else:
-                    style = P.TextStyle(color=parse_color(color),
-                                        font_mode=font_mode,
-                                        speed=max(0, min(255, speed)))
+                effective_text, glyphs, style, requested_height, font_mode, _ = (
+                    prepare_text_payload(pj, text, color, speed, font_height, flip))
                 log.info("sending %d chars, height=%d, speed=%d, flip=%s, mode=%d, color=%s",
                          len(effective_text), requested_height, speed,
                          "yes" if flip else "no", font_mode, color)
@@ -364,6 +383,152 @@ async def send_text(text: str, address: str | None, name: str | None,
                 await asyncio.sleep(1.0)
     if last_error is not None:
         raise last_error
+
+
+def process_alive(pid: int) -> bool:
+    if pid <= 0:
+        return True
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+
+
+def read_live_state(path: str) -> dict | None:
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            data = json.load(handle)
+        return data if isinstance(data, dict) else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+async def open_panel(address: str | None, model_pid: str | None,
+                     name: str | None, timeout: float) -> PatchedPixelJoy:
+    model: P.Model | None = None
+    dev: object
+    direct_model = model_by_pid(model_pid) if address else None
+    if direct_model is not None:
+        model = direct_model
+        dev = address
+        log.info("panel %s (%s) model=%s (direct connect, no scan)",
+                 f"{model.pid} (direct)", address, model.name)
+    else:
+        dev, model, adv_name = await find_panel(timeout, address, name)
+        dev_address = getattr(dev, "address", str(dev))
+        log.info("panel %s (%s) model=%s", adv_name, dev_address, model.name)
+    pj = PatchedPixelJoy(dev, model, auto_time_sync=False)
+    await pj.__aenter__()
+    try:
+        await pj.refresh_write_size()
+    except Exception:
+        await pj.__aexit__(None, None, None)
+        raise
+    return pj
+
+
+async def close_panel(pj: PatchedPixelJoy | None) -> None:
+    if pj is None:
+        return
+    try:
+        await pj.__aexit__(None, None, None)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+async def run_live(live_file: str, parent_pid: int, timeout: float) -> int:
+    """Keep one BLE connection open and repeat/resend the latest live text."""
+    global _live_stop_requested
+    _live_stop_requested = False
+    previous_sigterm = signal.signal(signal.SIGTERM, _handle_live_stop)
+    log.info("live stream starting: file=%s parent=%s", live_file, parent_pid)
+    pj: PatchedPixelJoy | None = None
+    connected_key: tuple[str, str] | None = None
+    last_sig: tuple | None = None
+    next_send = 0.0
+    last_logged_state: tuple | None = None
+    live_file_index = 0
+    try:
+      while not _live_stop_requested:
+        if not process_alive(parent_pid):
+            break
+        state = read_live_state(live_file)
+        if state is None:
+            await asyncio.sleep(0.2)
+            continue
+        if not state.get("enabled", True):
+            break
+        text = " ".join(str(state.get("text", "")).split())
+        if not text:
+            await asyncio.sleep(0.2)
+            continue
+        address = str(state.get("address", "")).strip() or None
+        model_pid = str(state.get("model", "")).strip() or None
+        color = str(state.get("color", "red"))
+        try:
+            font_height = int(state.get("font_height", 10))
+            speed = int(state.get("speed", 25))
+        except (TypeError, ValueError):
+            font_height, speed = 10, 25
+        flip = bool(state.get("flip", False))
+        conn_key = (address or "", model_pid or "")
+        if pj is not None and connected_key != conn_key:
+            await close_panel(pj)
+            pj = None
+            last_sig = None
+        if pj is None or not getattr(pj._client, "is_connected", False):
+            if pj is not None:
+                await close_panel(pj)
+                pj = None
+            try:
+                pj = await open_panel(address, model_pid, None, timeout)
+                connected_key = conn_key
+                log.info("live connected, write=%s", pj._max_write)
+                last_sig = None
+            except Exception as exc:  # noqa: BLE001
+                log.warning("live connect failed: %r", exc)
+                await asyncio.sleep(1.5)
+                continue
+        sig = (text, color, font_height, speed, flip)
+        now = time.monotonic()
+        if sig != last_sig or now >= next_send:
+            if sig != last_logged_state:
+                log.info("live text: %d chars, color=%s, font=%d, speed=%d, flip=%s",
+                         len(text), color, font_height, speed, "yes" if flip else "no")
+                last_logged_state = sig
+            try:
+                effective_text, glyphs, style, requested_height, font_mode, duration = (
+                    prepare_text_payload(pj, text, color, speed, font_height, flip))
+                log.info("sending %d chars, height=%d, speed=%d, flip=%s, mode=%d, color=%s",
+                         len(effective_text), requested_height, speed,
+                         "yes" if flip else "no", font_mode, color)
+                live_name = f"txtlive{live_file_index}"
+                live_file_index = 1 - live_file_index
+                await pj.show_text(glyphs, style, name=live_name)
+                await asyncio.sleep(0.3)
+                log.info("live text sent (%d chars, %d glyphs, next in %.1fs)",
+                         len(effective_text), len(glyphs), duration)
+                last_sig = sig
+                next_send = time.monotonic() + duration
+            except Exception as exc:  # noqa: BLE001
+                log.warning("live send failed: %r; reconnecting", exc)
+                await close_panel(pj)
+                pj = None
+                last_sig = None
+                await asyncio.sleep(1.5)
+                continue
+        await asyncio.sleep(0.15)
+    finally:
+      await close_panel(pj)
+      log.info("live stream stopped")
+      try:
+          signal.signal(signal.SIGTERM, previous_sigterm)
+      except Exception:  # noqa: BLE001
+          pass
+    return 0
 
 
 def main() -> int:
@@ -384,6 +549,8 @@ def main() -> int:
                         help="Rotate text 180 degrees and scroll right for an upside-down panel")
     parser.add_argument("--timeout", type=float, default=12.0)
     parser.add_argument("--scan", action="store_true")
+    parser.add_argument("--live-file", default="")
+    parser.add_argument("--parent-pid", type=int, default=0)
     args = parser.parse_args()
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -391,6 +558,15 @@ def main() -> int:
     if args.scan:
         try:
             return asyncio.run(scan_panels(args.timeout))
+        except Exception as exc:  # noqa: BLE001
+            print(f"error: {type(exc).__name__}: {exc}", file=sys.stderr)
+            return 1
+
+    if args.live_file:
+        try:
+            return asyncio.run(run_live(args.live_file, args.parent_pid, args.timeout))
+        except KeyboardInterrupt:
+            return 0
         except Exception as exc:  # noqa: BLE001
             print(f"error: {type(exc).__name__}: {exc}", file=sys.stderr)
             return 1

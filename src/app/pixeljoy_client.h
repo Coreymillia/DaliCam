@@ -8,11 +8,6 @@
 
 #include <string>
 #include <string_view>
-#include <vector>
-
-namespace platform::autobot {
-struct HistoryEntry;
-}
 
 namespace app {
 
@@ -36,15 +31,13 @@ void send_pixeljoy_text_async(const Settings& settings,
 void resend_pixeljoy_text_async(const Settings& settings,
                                 const Paths& paths);
 
-// Sends the current history playlist or latest saved chat reply (or
-// PIXELJOY READY) according to the configured PixelJoy content source.
+// Sends the latest saved AutoBot message (thought/chat reply) according to the
+// configured PixelJoy content source, or PIXELJOY READY if none exists.
 void send_pixeljoy_current_preview_async(const Settings& settings,
                                          const Paths& paths);
 
-// Builds a newest-first history playlist suitable for the LED marquee.
-std::string build_pixeljoy_history_playlist(
-    const std::vector<platform::autobot::HistoryEntry>& entries,
-    std::size_t max_chars = 600);
+// Stops the persistent PixelJoy live stream child process, if running.
+void stop_pixeljoy_stream();
 
 // WebUI helpers: scan nearby PixelJoy panels and send a synchronous test text.
 PixelJoyCommandResult scan_pixeljoy_panels(const Paths& paths, int timeout_seconds = 8);

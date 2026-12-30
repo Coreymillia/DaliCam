@@ -81,7 +81,7 @@ private:
     void refresh_chat_ui();
     void refresh_chat_input();
     void update_worker_suspend();
-    void send_pixeljoy_history_playlist();
+    void send_pixeljoy_latest_thought();
     void start_trivia_game(std::size_t category);
     void request_trivia_question();
     void answer_trivia(int index);

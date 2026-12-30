@@ -82,7 +82,7 @@ AutoBotScreen::AutoBotScreen(viewmodel::BaseViewModel& view_model_ref,
     start_typing(current_thought_, current_mood_);
     refresh_mode_ui();
     refresh_trivia_ui();
-    send_pixeljoy_history_playlist();
+    send_pixeljoy_latest_thought();
     timer_ = lv_timer_create(timer_cb, 40, this);
     start_worker(std::move(engine));
 }
@@ -516,14 +516,16 @@ void AutoBotScreen::stop_worker() {
     worker_state_->cv.notify_all();
 }
 
-void AutoBotScreen::send_pixeljoy_history_playlist() {
+void AutoBotScreen::send_pixeljoy_latest_thought() {
     if (!settings_.pixeljoy_enabled ||
         !app::autoBotPixelJoySendsHistory(settings_.pixeljoy_source)) {
         return;
     }
-    const auto playlist = app::build_pixeljoy_history_playlist(playback_entries_);
-    if (!playlist.empty()) {
-        app::send_pixeljoy_text_async(settings_, paths_, playlist);
+    if (!playback_entries_.empty() && !playback_entries_.front().text.empty()) {
+        app::send_pixeljoy_text_async(settings_, paths_, playback_entries_.front().text);
+    }
+    else if (!current_thought_.empty()) {
+        app::send_pixeljoy_text_async(settings_, paths_, current_thought_);
     }
 }
 
@@ -557,7 +559,7 @@ void AutoBotScreen::apply_generation_result(const app::AutoBotGenerationResult& 
                      result.content_source,
                      result.thought);
             start_typing(current_thought_, current_mood_);
-            send_pixeljoy_history_playlist();
+            send_pixeljoy_latest_thought();
             break;
         }
         case app::AutoBotGenerationResult::Status::SkippedPaused:
