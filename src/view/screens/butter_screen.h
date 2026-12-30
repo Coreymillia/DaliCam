@@ -75,6 +75,9 @@ private:
         AutoBotLatitude,
         AutoBotLongitude,
         AutoBotPauseGroq,
+        AutoBotPixelJoy,
+        AutoBotPixelJoyAddress,
+        AutoBotPixelJoyColor,
     };
 
     void build_content(lv_obj_t* content) override;
@@ -113,6 +116,9 @@ private:
     void refresh_autobot_mode_display();
     void refresh_autobot_source_display();
     void refresh_autobot_pause_display();
+    void refresh_autobot_pixeljoy_display();
+    void refresh_autobot_pixeljoy_address_display();
+    void refresh_autobot_pixeljoy_color_display();
     void refresh_autobot_numeric_display();
     void toggle_autobot_group();
     void refresh_status_display();
@@ -193,6 +199,9 @@ private:
     void select_previous_autobot_source();
     void select_next_autobot_source();
     void select_autobot_source_by_index(std::size_t index);
+    void select_previous_autobot_pixeljoy();
+    void select_next_autobot_pixeljoy();
+    void select_autobot_pixeljoy_by_index(std::size_t index);
     void adjust_autobot_requests(int delta);
     void adjust_autobot_nws_mix(int delta);
     std::string_view selected_autobot_chat_provider() const;
@@ -266,6 +275,7 @@ private:
     static void autobot_mode_dropdown_changed_cb(lv_event_t* event);
     static void autobot_source_dropdown_changed_cb(lv_event_t* event);
     static void autobot_pause_dropdown_changed_cb(lv_event_t* event);
+    static void autobot_pixeljoy_dropdown_changed_cb(lv_event_t* event);
     static void qr_overlay_clicked_cb(lv_event_t* event);
 
     app::Settings& settings_;
@@ -277,6 +287,8 @@ private:
     std::string groq_api_key_buffer_;
     std::string autobot_latitude_buffer_;
     std::string autobot_longitude_buffer_;
+    std::string autobot_pixeljoy_address_buffer_;
+    std::string autobot_pixeljoy_color_buffer_;
     std::size_t selected_provider_index_{0};
     std::size_t selected_gemini_model_index_{0};
     std::size_t selected_openai_model_index_{0};
@@ -310,6 +322,7 @@ private:
     std::uint32_t autobot_requests_per_day_{app::kAutoBotDefaultRequestsPerDay};
     std::uint32_t autobot_nws_mix_per_day_{app::kAutoBotDefaultNwsMixPerDay};
     std::uint32_t autobot_groq_soft_limit_{app::kAutoBotDefaultGroqSoftLimit};
+    std::size_t selected_autobot_pixeljoy_index_{0};
     bool autobot_pause_groq_{false};
     FocusField focus_{FocusField::ApiGroup};
     lv_obj_t* root_panel_{nullptr};
@@ -373,6 +386,9 @@ private:
     lv_obj_t* autobot_latitude_row_{nullptr};
     lv_obj_t* autobot_longitude_row_{nullptr};
     lv_obj_t* autobot_pause_row_{nullptr};
+    lv_obj_t* autobot_pixeljoy_row_{nullptr};
+    lv_obj_t* autobot_pixeljoy_address_row_{nullptr};
+    lv_obj_t* autobot_pixeljoy_color_row_{nullptr};
     lv_obj_t* autobot_requests_label_{nullptr};
     lv_obj_t* autobot_nws_mix_label_{nullptr};
     lv_timer_t* falcon_timer_{nullptr};
@@ -407,6 +423,9 @@ private:
     lv_obj_t* autobot_latitude_textarea_{nullptr};
     lv_obj_t* autobot_longitude_textarea_{nullptr};
     lv_obj_t* autobot_pause_dropdown_{nullptr};
+    lv_obj_t* autobot_pixeljoy_dropdown_{nullptr};
+    lv_obj_t* autobot_pixeljoy_address_textarea_{nullptr};
+    lv_obj_t* autobot_pixeljoy_color_textarea_{nullptr};
     std::string action_status_;
     bool dirty_{false};
     bool chat_provider_explicit_{false};

@@ -42,6 +42,9 @@ public:
     std::string autobot_groq_model = std::string(kAutoBotGroqModel);
     std::uint32_t autobot_groq_soft_limit = kAutoBotDefaultGroqSoftLimit;
     std::uint32_t autobot_budget_rev = 0;
+    bool pixeljoy_enabled = false;
+    std::string pixeljoy_address;
+    std::string pixeljoy_color = "ff0000";
     std::string autobot_mode = "calm";
     std::string autobot_content_source = "chatbot";
     std::uint32_t autobot_requests_per_day = kAutoBotDefaultRequestsPerDay;

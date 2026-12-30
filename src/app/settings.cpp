@@ -216,6 +216,22 @@ std::string normalize_chat_reading_scroll_speed(std::string value) {
     return "normal";
 }
 
+std::string normalize_hex_color(std::string value) {
+    value = lowercase(trim(std::move(value)));
+    if (!value.empty() && value.front() == '#') {
+        value.erase(value.begin());
+    }
+    if (value.size() != 6) {
+        return "ff0000";
+    }
+    for (const char ch : value) {
+        if (!std::isxdigit(static_cast<unsigned char>(ch))) {
+            return "ff0000";
+        }
+    }
+    return value;
+}
+
 bool parse_bool(const std::string& value, bool& result) {
     const auto normalized = lowercase(trim(value));
     if (normalized == "yes" || normalized == "true" || normalized == "1") {
@@ -741,6 +757,19 @@ bool Settings::load(const std::filesystem::path& path, std::string& error) {
                     return false;
                 }
             }
+            else if (key == "pixeljoy_enabled") {
+                if (!parse_bool(value, pixeljoy_enabled)) {
+                    error = "invalid autobot pixeljoy_enabled value at line " +
+                            std::to_string(line_number);
+                    return false;
+                }
+            }
+            else if (key == "pixeljoy_address") {
+                pixeljoy_address = trim(value);
+            }
+            else if (key == "pixeljoy_color") {
+                pixeljoy_color = normalize_hex_color(value);
+            }
         }
         else if (section == "storage") {
             if (key == "save_source_images") {
@@ -886,6 +915,8 @@ bool Settings::load(const std::filesystem::path& path, std::string& error) {
     }
     autobot_chat_model = normalize_autobot_chat_model(autobot_chat_provider,
                                                       autobot_chat_model);
+    pixeljoy_address = trim(pixeljoy_address);
+    pixeljoy_color = normalize_hex_color(pixeljoy_color);
     if (autobot_chat_provider == "groq") {
         if (!autobot_groq_model_loaded &&
             is_supported_autobot_groq_model(autobot_chat_model)) {
@@ -1019,6 +1050,9 @@ bool Settings::save(const std::filesystem::path& path, std::string& error) const
     output << "groq_soft_limit=" << std::clamp<std::uint32_t>(
         autobot_groq_soft_limit, kAutoBotMinGroqSoftLimit, kAutoBotMaxGroqSoftLimit) << '\n';
     output << "budget_rev=1\n";
+    output << "pixeljoy_enabled=" << (pixeljoy_enabled ? "yes" : "no") << '\n';
+    output << "pixeljoy_address=" << pixeljoy_address << '\n';
+    output << "pixeljoy_color=" << normalize_hex_color(pixeljoy_color) << '\n';
     output << "chat_provider=" << autobot_provider_to_save << '\n';
     output << "chat_model="
            << normalize_autobot_chat_model(autobot_provider_to_save, autobot_chat_model) << "\n\n";

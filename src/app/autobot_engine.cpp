@@ -13,6 +13,7 @@
 #include "autobot_trivia.h"
 #include "chat_client.h"
 #include "groq_client.h"
+#include "pixeljoy_client.h"
 #include <algorithm>
 #include <cctype>
 #include <cstdint>
@@ -520,6 +521,9 @@ AutoBotChatResult send_autobot_chat_request(const Settings& settings,
     result.reply = cleaned_reply;
     result.day_count = memory.day_count;
     result.chat = chat;
+    if (settings.pixeljoy_enabled) {
+        send_pixeljoy_text_async(settings, paths, cleaned_reply);
+    }
     return result;
 }
 

@@ -29,7 +29,7 @@ DaliCam currently provides:
 - universal **Chat font** size setting (Small / Medium / Large) for all Chatbot and Game Bot text output, adjustable with **Fn+3** (smaller) and **Fn+4** (larger) without changing the message input size
 - **Word Games & Stories** presets in a detached **Game Bot** mode on the device and WebUI Games page, including **Illustrated Adventure**, **Photo Adventure**, and **Portrait Story** (one AI-generated illustration per gameplay turn; Photo Adventure anchors the adventure to a starting scene photo, and Portrait Story casts a person from a starting portrait as the main character), with a collapsed **Word Games** settings group and **Fn+I** shortcut for the last selected game
 - device toolbar (**Galleries**, **Settings**, **Capture**, **Chat**, **AutoBot**, plus a **Falcon** button when the offline model is installed) for switching between image, chat, and AutoBot workflows; **Galleries** opens a small AI Gallery / Photo Gallery chooser
-- **AutoBot** presence mode with **Calm** (M1), **Window Scene** (M6), and **Trivia** modes, Mote character, WIKI/JOKES/QUOTES/NWS/CHATBOT/MIX content sources, **three-model Groq failover** (GPT-OSS 20B / GPT-OSS 120B / QWEN3.8 27B) with per-model quota tracking/counter, and a detached AutoBot chat using either the Groq key or DaliCam's existing selectable chat provider/model
+- **AutoBot** presence mode with **Calm** (M1), **Window Scene** (M6), and **Trivia** modes, Mote character, WIKI/JOKES/QUOTES/NWS/CHATBOT/MIX content sources, **three-model Groq failover** (GPT-OSS 20B / GPT-OSS 120B / QWEN3.8 27B) with per-model quota tracking/counter, a detached AutoBot chat using either the Groq key or DaliCam's existing selectable chat provider/model, and optional **PixelJoy BLE LED panel replies**
 - browser **AutoBot** page (`/autobot`) for Mote chat, mode selection, current status, latest thought, trivia score, total quota counter, per-model quota, and preferred Groq model/switch-at controls
 - QR code overlay in device settings for WebUI access, the eBay store, YouTube channel, and GitHub repository
 - idle screensaver with selectable timeout (10 seconds through 3 minutes), AI Gallery slideshow, live Camera preview, Mixed (Camera + AI) mode, and procedural Scope, Rain, Matrix Green, Matrix Amber, Jitter Bot, Story Bot, Orbit, Pulse, CRT, Tetriminos, Plasma, and Fractal animations; **Scope**, **Matrix Green**, **Jitter Bot**, and **Story Bot** are audio-reactive using the device output monitor
@@ -210,6 +210,9 @@ The settings screen uses a compact scrollable row layout with collapsible sectio
   - **NWS/day** — number of NWS turns per day in Mix
   - **Latitude** / **Longitude** — NWS coordinates for free forecast/alerts and the Mode 6 sky
   - **Pause Groq** — pauses AutoBot Groq requests without closing AutoBot
+  - **PJ replies** — Off/On; when On, each successful AutoBot chat reply is mirrored as text on a PixelJoy BLE LED matrix panel
+  - **PJ addr** — optional PixelJoy BLE address (e.g. `07:53:A2:27:70:E9`); leave blank to scan for the first PixelJoy panel
+  - **PJ color** — 6-digit hex text color for PixelJoy replies (default `ff0000`)
 
 Up/Down moves between rows (skipping collapsed sections), Enter/Right opens a section or opens QR codes, Left collapses a section, Left/Right changes values, typing edits the active API or DeepSeek key, Backspace deletes characters, Enter saves on normal rows, and Esc returns. Global device hotkeys: **Fn+1** starts the screensaver immediately, **Fn+2** toggles READ mode, **Fn+3 / Fn+4** decrease / increase the universal Chatbot/Game Bot text size, **Fn+5** opens AutoBot, **Fn+B** opens Chatbot, **Fn+E** opens Settings, **Fn+A** opens the AI Gallery, **Fn+W** opens the Photo/Capture Gallery, **Fn+O** opens camera capture, **Fn+Q** opens the WebUI QR popup, **Fn+H** toggles context-sensitive shortcut help, **Fn+P** toggles microphone recording, **Fn+J** takes a screenshot, **Fn+S/Fn+D** adjust volume, **Fn+U** opens the Games screen, **Fn+I** opens the selected Word Game, and **Fn+K** remains the Home key. **Fn+H** opens the categorized Keyboard help overlay; use **Left/Right**, **Fn+Z/C**, or **L/R** to move between topics and **Esc** or **Fn+H** to close it. Select **QR Codes** and press Enter/Right (or click it) to open the QR overlay; press Esc/Back or click the backdrop to close it. **Fn+P** starts and stops microphone recording directly from any natural-language text window (the image prompt box or Chat/Game Bot text input); when recording in Chat, stopping automatically transcribes, sends the message, and speaks the reply. For the on-device Chat/Game Bot toolbar, mode toggle, saved-session list, image viewer, and keyboard controls, see **Device Chat / Game Bot screen controls** below.
 
@@ -231,6 +234,12 @@ Controls:
 AutoBot chat uses the provider/model selected under **Settings → AutoBot** (Groq is available only there, not in the main Chat provider list). If Groq is selected it shares AutoBot's three-model quota/failover system; choosing an existing DaliCam chat provider uses that provider's key/model without consuming Groq requests. AutoBot thoughts, trivia, and Groq chat use the preferred **Groq model** (default `openai/gpt-oss-20b`, with `openai/gpt-oss-120b` and `qwen/qwen3.8-27b` as failover models), with free WIKI/JOKES/QUOTES/NWS fetches falling back to chatbot if a source fails. A successful chat reply briefly appears in the active Calm/Scene view before the normal thought playback resumes.
 
 Groq's response headers (`x-ratelimit-limit-requests`, `x-ratelimit-remaining-requests`, `x-ratelimit-used-requests`, `x-ratelimit-reset-requests`, and `retry-after`) drive per-model used/limit/reset tracking. Models switch at the configured **Switch at** cap before hitting 429s; HTTP 400/404 or empty-content models are skipped to the next model. The AutoBot screen header shows the total quota counter (`used/budget`), and the WebUI AutoBot page shows the total and per-model counters.
+
+### AutoBot PixelJoy LED replies
+
+AutoBot can mirror each successful chat reply to a **PixelJoy** BLE LED matrix panel (tested with `P0AF_4D87`, 32×16, firmware 1.9.3). Enable **PJ replies** under Settings → AutoBot or the WebUI AutoBot settings, optionally set the panel's BLE address, and choose a 6-digit hex color. Replies are sent in the background so the AutoBot chat screen does not block on the BLE connection.
+
+The bridge uses a bundled Python helper (`/usr/share/dalicam/scripts/pixeljoy_send.py`) and vendored PixelJoy protocol client; it requires `python3` with `bleak` and `Pillow` (present on CardputerZero). The helper forces the BLE MTU to 512 to avoid a Linux/BlueZ MTU misdetection in the upstream CLI that fragments text uploads and makes the panel time out. On CardputerZero, the LE connection supervision timeout should be increased so BLE stays connected while 2.4 GHz Wi-Fi is active; the tested setting in `/etc/bluetooth/main.conf` under `[LE]` is `ConnectionSupervisionTimeout = 400` (4 seconds), along with `MinConnectionInterval = 24`, `MaxConnectionInterval = 40`, and `ConnectionLatency = 0`.
 
 ### Games
 
@@ -362,7 +371,7 @@ Open **Games** from the top navigation on the Home page (or `/games`). This page
 
 ### WebUI AutoBot page
 
-Open **AutoBot** from the top navigation or `/autobot`. The page provides a detached Mote chat window using AutoBot's own provider/model settings, a device mode selector (Calm / Scene / Trivia), the total quota counter, per-model Groq usage (GPT-OSS 20B / GPT-OSS 120B / QWEN3.8 27B), preferred Groq model and switch-at cap, latest private thought, trivia score/current question, and links to Settings → AutoBot (Groq). AutoBot Groq free-tier limit warnings (about 300/day across three models) appear here and on the Settings page.
+Open **AutoBot** from the top navigation or `/autobot`. The page provides a detached Mote chat window using AutoBot's own provider/model settings, a device mode selector (Calm / Scene / Trivia), the total quota counter, per-model Groq usage (GPT-OSS 20B / GPT-OSS 120B / QWEN3.8 27B), preferred Groq model and switch-at cap, PixelJoy LED reply status, latest private thought, trivia score/current question, and links to Settings → AutoBot (Groq). AutoBot Groq free-tier limit warnings (about 300/day across three models) appear here and on the Settings page.
 
 ### WebUI prompt box
 
@@ -729,7 +738,7 @@ Typical paths:
 - `~/.local/share/DaliCam/adventures/.meta/` — adventure illustration metadata sidecars (prompt, provider, model, game preset, session reference)
 - `~/.local/share/DaliCam/videos/` — downloaded video clips and `jobs.ini` job state
 - `~/.local/share/DaliCam/temp/` — temporary render/voice/API files and derived thumbnail cache (`temp/thumbnails/`); cleanable from WebUI Storage settings
-- `~/.local/share/DaliCam/logs/` — runtime logs (including `falcon-server.log`)
+- `~/.local/share/DaliCam/logs/` — runtime logs (including `falcon-server.log` and `pixeljoy.log`)
 - `~/.local/share/DaliCam/models/` — optional downloaded offline Falcon GGUF model
 - `~/.local/share/DaliCam/autobot/memory.ini` — AutoBot memory, mood, wonders, and mirrored total Groq quota state
 - `~/.local/share/DaliCam/autobot/quota.ini` — per-model Groq quota counters (used/limit/reset timers) for GPT-OSS 20B, GPT-OSS 120B, and QWEN3.8 27B

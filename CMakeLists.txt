@@ -6,7 +6,7 @@
 
 cmake_minimum_required(VERSION 3.31)
 
-project(dalicam VERSION 0.4.0 LANGUAGES C CXX)
+project(dalicam VERSION 0.5.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -30,6 +30,12 @@ set(CM0_ALLOW_FETCH_DEPS ON CACHE BOOL "Allow downloading missing CM0 BSP/depend
 set(APP_BUNDLE_FALCON_RUNTIME ON CACHE BOOL "Bundle the aarch64 llama.cpp server runtime for offline Falcon chat")
 set(APP_LLAMA_CPP_VERSION "b13735" CACHE STRING "llama.cpp release used by the bundled offline Falcon runtime")
 set(APP_LLAMA_CPP_ARCHIVE_URL "https://github.com/ggml-org/llama.cpp/releases/download/${APP_LLAMA_CPP_VERSION}/llama-${APP_LLAMA_CPP_VERSION}-bin-ubuntu-arm64.tar.gz" CACHE STRING "Prebuilt aarch64 llama.cpp runtime archive URL")
+if(USE_DESKTOP)
+    set(APP_PIXELJOY_SCRIPT_PATH "${CMAKE_CURRENT_SOURCE_DIR}/scripts/pixeljoy_send.py")
+else()
+    set(APP_PIXELJOY_SCRIPT_PATH "/usr/share/dalicam/scripts/pixeljoy_send.py")
+endif()
+set(APP_PIXELJOY_SCRIPT_PATH "${APP_PIXELJOY_SCRIPT_PATH}" CACHE FILEPATH "PixelJoy BLE bridge helper script")
 # Export compile commands
 # Used for IDE IntelliSense
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON CACHE BOOL "Export compile_commands.json" FORCE)
@@ -516,6 +522,7 @@ list(APPEND PLATFORM_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/src/app/listing_client.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/app/meta_video_client.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/app/text_clipboard.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/app/pixeljoy_client.cpp"
 )
 
 add_library(${PROJECT_NAME}_platform 
@@ -532,6 +539,7 @@ target_include_directories(${PROJECT_NAME}_platform
 target_compile_definitions(${PROJECT_NAME}_platform
     PUBLIC
         APP_LLAMA_SERVER_PATH="/usr/lib/${PROJECT_NAME}/llama/llama-server"
+        APP_PIXELJOY_SCRIPT_PATH="${APP_PIXELJOY_SCRIPT_PATH}"
         APP_KEY_INPUT_DEVICE="${APP_KEY_INPUT_DEVICE}"
         APP_FRAMEBUFFER_DEVICE="${APP_FRAMEBUFFER_DEVICE}"
         APP_DRM_DEVICE="${APP_DRM_DEVICE}"
@@ -683,6 +691,7 @@ list(REMOVE_ITEM APP_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/src/app/meta_video_client.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/app/openai_client.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/app/text_clipboard.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/app/pixeljoy_client.cpp"
 )
 
 file(GLOB_RECURSE LOGGER_SOURCES CONFIGURE_DEPENDS

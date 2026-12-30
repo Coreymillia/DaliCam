@@ -92,6 +92,22 @@ std::string trim(std::string value) {
     return value;
 }
 
+std::string normalize_hex_color(std::string value) {
+    value = lowercase(trim(std::move(value)));
+    if (!value.empty() && value.front() == '#') {
+        value.erase(value.begin());
+    }
+    if (value.size() != 6) {
+        return "ff0000";
+    }
+    for (const char ch : value) {
+        if (!std::isxdigit(static_cast<unsigned char>(ch))) {
+            return "ff0000";
+        }
+    }
+    return value;
+}
+
 bool parse_uint32(const std::string& text, std::uint32_t& value) {
     const auto normalized = trim(text);
     if (normalized.empty()) {
@@ -3828,6 +3844,17 @@ bool ImageViewerServer::handle_client(int client_fd) {
             }
             settings.autobot_groq_soft_limit = parsed;
         }
+        if (const auto it = fields.find("pixeljoy_enabled"); it != fields.end()) {
+            const auto normalized = lowercase(trim(it->second));
+            settings.pixeljoy_enabled = normalized == "yes" || normalized == "on" ||
+                                        normalized == "1" || normalized == "true";
+        }
+        if (const auto it = fields.find("pixeljoy_address"); it != fields.end()) {
+            settings.pixeljoy_address = trim(it->second);
+        }
+        if (const auto it = fields.find("pixeljoy_color"); it != fields.end()) {
+            settings.pixeljoy_color = normalize_hex_color(it->second);
+        }
         if (const auto it = fields.find("autobot_chat_provider"); it != fields.end() && !it->second.empty()) {
             const auto normalized = lowercase(trim(it->second));
             if (app::Settings::is_supported_autobot_chat_provider(normalized)) {
@@ -6034,6 +6061,17 @@ std::string ImageViewerServer::build_settings_page(
          << "<div class=\"small\">The free Groq tier provides about 100 requests/day per model across the three models (~300/day total). Higher limits are allowed for paid keys; AutoBot chat can instead use the selected DaliCam chat provider/model without consuming Groq requests.</div>"
          << "<div class=\"small\">AutoBot prefers " << escape_html(settings.autobot_groq_model)
          << " and fails over to the other two Groq models automatically.</div>"
+         << "<div class=\"row\"><div><label for=\"pixeljoy_enabled\">AutoBot PixelJoy LED replies</label><select id=\"pixeljoy_enabled\" name=\"pixeljoy_enabled\">"
+         << "<option value=\"no\"" << select_option("no", bool_option(settings.pixeljoy_enabled)) << ">Off</option>"
+         << "<option value=\"yes\"" << select_option("yes", bool_option(settings.pixeljoy_enabled)) << ">On</option>"
+         << "</select></div>"
+         << "<div><label for=\"pixeljoy_address\">PixelJoy BLE address (optional)</label>"
+         << "<input id=\"pixeljoy_address\" name=\"pixeljoy_address\" type=\"text\" value=\""
+         << escape_html(settings.pixeljoy_address) << "\" placeholder=\"e.g. 07:53:A2:27:70:E9\" autocomplete=\"off\"></div></div>"
+         << "<div class=\"row\"><div><label for=\"pixeljoy_color\">PixelJoy text color (RRGGBB)</label>"
+         << "<input id=\"pixeljoy_color\" name=\"pixeljoy_color\" type=\"text\" maxlength=\"7\" value=\""
+         << escape_html(settings.pixeljoy_color) << "\" placeholder=\"ff0000\"></div>"
+         << "<div class=\"small\">When On, AutoBot chat replies are sent to the PixelJoy BLE LED panel. Leave the address blank to scan for the first PixelJoy panel. Uses the bundled pixeljoy bridge (python3 + bleak + Pillow).</div></div>"
          << "<div class=\"row\"><div><label for=\"autobot_latitude\">Latitude</label>"
          << "<input id=\"autobot_latitude\" name=\"autobot_latitude\" type=\"text\" value=\""
          << escape_html(settings.autobot_latitude) << "\" placeholder=\"e.g. 40.7128\" autocomplete=\"off\"></div>"
@@ -6743,6 +6781,13 @@ code{background:#222;padding:2px 5px;border-radius:4px;}
          << R"HTML(</dd>
 <dt>Per-model quota</dt><dd>)HTML"
          << escape_html(quota_models_text)
+         << R"HTML(</dd>
+<dt>PixelJoy</dt><dd>)HTML"
+         << (settings.pixeljoy_enabled ? "On" : "Off")
+         << (settings.pixeljoy_address.empty()
+                 ? std::string(" (scan)")
+                 : " • " + escape_html(settings.pixeljoy_address))
+         << " • #" << escape_html(settings.pixeljoy_color)
          << R"HTML(</dd>
 <dt>NWS coordinates</dt><dd>)HTML"
          << (settings.autobot_latitude.empty() || settings.autobot_longitude.empty()

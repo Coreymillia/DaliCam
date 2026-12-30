@@ -11,7 +11,7 @@ set(APP_DEBIAN_REVISION "rev1" CACHE STRING "Debian package revision/vendor suff
 set(APP_DEBIAN_ARCHITECTURE "arm64" CACHE STRING "Debian package architecture")
 # Set this to the real package maintainer identity before publishing.
 set(APP_MAINTAINER "Corey Millia <coreymillia@gmail.com>" CACHE STRING "Debian package maintainer")
-set(APP_PACKAGE_DESCRIPTION "CardputerZero AI camera, image, video, chatbot, and AutoBot presence app with Gemini, OpenAI, Meta, DeepSeek, Groq AutoBot, and optional offline Falcon chat" CACHE STRING "Debian package summary")
+set(APP_PACKAGE_DESCRIPTION "CardputerZero AI camera, image, video, chatbot, and AutoBot presence app with Gemini, OpenAI, Meta, DeepSeek, Groq AutoBot, PixelJoy LED replies, and optional offline Falcon chat" CACHE STRING "Debian package summary")
 set(APP_INSTALL_SYSTEMD_SERVICE OFF CACHE BOOL "Install a systemd service file for embedded deployments")
 
 set(APP_GENERATED_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated/package")
@@ -82,6 +82,18 @@ install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/README.md"
 install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/assets/fonts/LICENSE.txt"
     DESTINATION "${CMAKE_INSTALL_DOCDIR}"
     RENAME "third-party-assets-license.txt"
+)
+install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/scripts/pixeljoy_send.py"
+    DESTINATION "${CMAKE_INSTALL_DATADIR}/${APP_NAME}/scripts"
+    PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE
+)
+install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/scripts/pixeljoy/"
+    DESTINATION "${CMAKE_INSTALL_DATADIR}/${APP_NAME}/scripts/pixeljoy"
+    PATTERN "__pycache__" EXCLUDE
+)
+install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/scripts/pixeljoy/LICENSE"
+    DESTINATION "${CMAKE_INSTALL_DOCDIR}"
+    RENAME "pixeljoy-LICENSE"
 )
 
 set(CPACK_GENERATOR "DEB")
