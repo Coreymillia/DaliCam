@@ -9,6 +9,7 @@
 #include "autobot_brain.h"
 #include "autobot_content.h"
 #include "autobot_quota.h"
+#include "autobot_trivia.h"
 #include "groq_client.h"
 #include <algorithm>
 #include <cstdint>
@@ -99,7 +100,107 @@ AutoBotSnapshot AutoBotEngine::snapshot() const {
     snapshot.memory = memory_;
     snapshot.history = history_;
     snapshot.weather = weather_;
+    snapshot.trivia = trivia_;
     return snapshot;
+}
+
+AutoBotTriviaResult AutoBotEngine::generate_trivia(std::uint8_t category,
+                                                    const std::atomic_bool& cancelled) {
+    AutoBotTriviaResult result;
+    if (cancelled.load()) {
+        result.status = AutoBotTriviaResult::Status::Cancelled;
+        return result;
+    }
+    if (settings_.autobot_pause_groq) {
+        result.status = AutoBotTriviaResult::Status::SkippedPaused;
+        result.error = "Groq is paused";
+        result.trivia = trivia_;
+        return result;
+    }
+    if (settings_.groq_api_key.empty()) {
+        result.status = AutoBotTriviaResult::Status::SkippedNoKey;
+        result.error = "Groq key not set";
+        result.trivia = trivia_;
+        return result;
+    }
+
+    // Reload trivia state saved by local answering/new-game actions so score,
+    // streak, and the previous-question guard stay in sync.
+    std::string load_error;
+    (void) platform::autobot::load_trivia(paths_.autobot_dir(), trivia_, load_error);
+
+    const auto now = std::time(nullptr);
+    const auto now_epoch = now > 0 ? now : session_start_;
+    const bool rolled = autobot_quota::roll_day(memory_, now_epoch);
+    if (rolled) {
+        save_memory();
+    }
+    if (autobot_quota::remaining_requests(memory_,
+                                          settings_.autobot_requests_per_day) == 0) {
+        result.status = AutoBotTriviaResult::Status::SkippedQuota;
+        result.error = "Daily limit reached";
+        result.day_count = memory_.day_count;
+        result.trivia = trivia_;
+        return result;
+    }
+    if (!autobot_quota::reserve(memory_, settings_.autobot_requests_per_day, now_epoch)) {
+        result.status = AutoBotTriviaResult::Status::SkippedQuota;
+        result.error = "Daily limit reached";
+        result.day_count = memory_.day_count;
+        result.trivia = trivia_;
+        return result;
+    }
+    save_memory();
+    result.day_count = memory_.day_count;
+
+    const auto prompt = build_autobot_trivia_prompt(trivia_, category);
+    const auto groq = groq_chat_completion(settings_.groq_api_key,
+                                           prompt,
+                                           kAutoBotTriviaMaxCompletionTokens,
+                                           0.4,
+                                           paths_.temp_dir());
+    result.http_code = groq.http_code;
+    result.day_count = memory_.day_count;
+    if (cancelled.load()) {
+        result.status = AutoBotTriviaResult::Status::Cancelled;
+        result.trivia = trivia_;
+        return result;
+    }
+    if (!groq.ok) {
+        result.status = AutoBotTriviaResult::Status::Failed;
+        result.error = groq.error;
+        result.trivia = trivia_;
+        return result;
+    }
+
+    const auto parsed = parse_autobot_trivia_reply(groq.content, category);
+    if (!parsed.ok) {
+        result.status = AutoBotTriviaResult::Status::Failed;
+        result.error = parsed.error.empty() ? "Trivia format error" : parsed.error;
+        result.trivia = trivia_;
+        return result;
+    }
+
+    trivia_.have_question = true;
+    trivia_.answered = false;
+    trivia_.selected = -1;
+    trivia_.category = parsed.category;
+    trivia_.answer = parsed.answer;
+    trivia_.last_category = parsed.category;
+    trivia_.session_category = parsed.category;
+    trivia_.question = parsed.question;
+    for (std::size_t index = 0; index < parsed.options.size(); ++index) {
+        trivia_.options[index] = parsed.options[index];
+    }
+    trivia_.why = parsed.why;
+    std::string save_error;
+    if (!platform::autobot::save_trivia(paths_.autobot_dir(), trivia_, save_error)) {
+        std::fprintf(stderr, "autobot: failed to save trivia: %s\n", save_error.c_str());
+    }
+
+    result.status = AutoBotTriviaResult::Status::Ok;
+    result.trivia = trivia_;
+    return result;
 }
 
 void AutoBotEngine::maybe_refresh_weather(std::time_t now) {

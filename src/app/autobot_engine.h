@@ -23,6 +23,7 @@ struct AutoBotSnapshot {
     platform::autobot::Memory memory;
     std::vector<platform::autobot::HistoryEntry> history;
     platform::autobot::WeatherCache weather;
+    platform::autobot::TriviaState trivia;
 };
 
 struct AutoBotGenerationResult {
@@ -46,6 +47,23 @@ struct AutoBotGenerationResult {
     platform::autobot::WeatherCache weather;
 };
 
+struct AutoBotTriviaResult {
+    enum class Status {
+        Ok,
+        SkippedPaused,
+        SkippedNoKey,
+        SkippedQuota,
+        Failed,
+        Cancelled,
+    };
+
+    Status status{Status::Failed};
+    std::string error;
+    int http_code{0};
+    std::uint32_t day_count{0};
+    platform::autobot::TriviaState trivia;
+};
+
 class AutoBotEngine {
 public:
     AutoBotEngine(const Paths& paths, const Settings& settings);
@@ -53,6 +71,8 @@ public:
     AutoBotSnapshot snapshot() const;
 
     AutoBotGenerationResult generate_thought(const std::atomic_bool& cancelled);
+    AutoBotTriviaResult generate_trivia(std::uint8_t category,
+                                        const std::atomic_bool& cancelled);
 
     // Delay before the next automatic thought attempt.
     std::uint32_t next_delay_seconds(std::time_t now,

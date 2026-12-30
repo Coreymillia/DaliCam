@@ -9,6 +9,7 @@
 #include "base_screen.h"
 #include "../../app/autobot_engine.h"
 
+#include <array>
 #include <atomic>
 #include <condition_variable>
 #include <cstdint>
@@ -45,6 +46,12 @@ private:
         std::time_t next_due{0};
         app::AutoBotGenerationResult result;
         platform::autobot::WeatherCache weather;
+        std::atomic_bool suspend_thoughts{false};
+        bool trivia_request_pending{false};
+        std::uint8_t trivia_request_category{0};
+        std::uint64_t trivia_request_sequence{0};
+        std::uint64_t trivia_completed_sequence{0};
+        app::AutoBotTriviaResult trivia_result;
     };
 
     void build_content(lv_obj_t* content) override;
@@ -59,10 +66,18 @@ private:
     void refresh_scene_frame();
     void refresh_countdown();
     void refresh_mode_ui();
+    void refresh_trivia_ui();
+    void handle_trivia_key(uint32_t key);
+    void start_trivia_game(std::size_t category);
+    void request_trivia_question();
+    void answer_trivia(int index);
+    void new_trivia_game();
+    void save_trivia_state();
     static std::vector<std::string> split_chunks(const std::string& text, std::size_t max_chars);
     static std::string mode_id_at(std::size_t index);
     static const char* mode_status_label(std::size_t index);
     static bool is_scene_mode(std::size_t index);
+    static bool is_trivia_mode(std::size_t index);
     static void timer_cb(lv_timer_t* timer);
 
     app::Settings& settings_;
@@ -99,6 +114,26 @@ private:
     lv_obj_t* bubble_panel_{nullptr};
     lv_obj_t* bubble_label_{nullptr};
     lv_obj_t* next_label_{nullptr};
+    lv_obj_t* trivia_view_{nullptr};
+    lv_obj_t* trivia_title_label_{nullptr};
+    lv_obj_t* trivia_score_label_{nullptr};
+    lv_obj_t* trivia_chooser_panel_{nullptr};
+    std::array<lv_obj_t*, 5> trivia_category_rows_{};
+    lv_obj_t* trivia_question_panel_{nullptr};
+    lv_obj_t* trivia_question_label_{nullptr};
+    std::array<lv_obj_t*, 4> trivia_option_buttons_{};
+    std::array<lv_obj_t*, 4> trivia_option_labels_{};
+    lv_obj_t* trivia_result_label_{nullptr};
+    lv_obj_t* trivia_hint_label_{nullptr};
+
+    platform::autobot::TriviaState trivia_;
+    bool trivia_chooser_active_{true};
+    std::size_t trivia_selected_category_{0};
+    bool trivia_request_in_flight_{false};
+    std::string trivia_status_;
+    std::uint64_t trivia_request_sequence_{0};
+    std::uint64_t trivia_completed_sequence_{0};
+    app::AutoBotTriviaResult trivia_result_;
     std::vector<std::uint8_t> scene_buffer_;
     lv_timer_t* timer_{nullptr};
 };
