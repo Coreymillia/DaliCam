@@ -773,6 +773,16 @@ bool Settings::load(const std::filesystem::path& path, std::string& error) {
             else if (key == "pixeljoy_font_size") {
                 pixeljoy_font_size = autoBotPixelJoyFontId(value);
             }
+            else if (key == "pixeljoy_speed") {
+                pixeljoy_speed = autoBotPixelJoySpeedId(value);
+            }
+            else if (key == "pixeljoy_flip") {
+                if (!parse_bool(value, pixeljoy_flip)) {
+                    error = "invalid autobot pixeljoy_flip value at line " +
+                            std::to_string(line_number);
+                    return false;
+                }
+            }
         }
         else if (section == "storage") {
             if (key == "save_source_images") {
@@ -921,6 +931,7 @@ bool Settings::load(const std::filesystem::path& path, std::string& error) {
     pixeljoy_address = trim(pixeljoy_address);
     pixeljoy_color = autoBotPixelJoyColorId(pixeljoy_color);
     pixeljoy_font_size = autoBotPixelJoyFontId(pixeljoy_font_size);
+    pixeljoy_speed = autoBotPixelJoySpeedId(pixeljoy_speed);
     if (autobot_chat_provider == "groq") {
         if (!autobot_groq_model_loaded &&
             is_supported_autobot_groq_model(autobot_chat_model)) {
@@ -1058,6 +1069,8 @@ bool Settings::save(const std::filesystem::path& path, std::string& error) const
     output << "pixeljoy_address=" << pixeljoy_address << '\n';
     output << "pixeljoy_color=" << autoBotPixelJoyColorId(pixeljoy_color) << '\n';
     output << "pixeljoy_font_size=" << autoBotPixelJoyFontId(pixeljoy_font_size) << '\n';
+    output << "pixeljoy_speed=" << autoBotPixelJoySpeedId(pixeljoy_speed) << '\n';
+    output << "pixeljoy_flip=" << (pixeljoy_flip ? "yes" : "no") << '\n';
     output << "chat_provider=" << autobot_provider_to_save << '\n';
     output << "chat_model="
            << normalize_autobot_chat_model(autobot_provider_to_save, autobot_chat_model) << "\n\n";

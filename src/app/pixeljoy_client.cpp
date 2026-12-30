@@ -113,10 +113,12 @@ void send_pixeljoy_text_async(const Settings& settings,
     const std::string address = settings.pixeljoy_address;
     const std::string color = autoBotPixelJoyColorId(settings.pixeljoy_color);
     const int font_height = autoBotPixelJoyFontHeight(settings.pixeljoy_font_size);
+    const int speed = autoBotPixelJoySpeedValue(settings.pixeljoy_speed);
+    const bool flip = settings.pixeljoy_flip;
     const auto temp_dir = paths.temp_dir();
     const auto logs_dir = paths.logs_dir();
 
-    std::thread([message = std::move(message), address, color, font_height, temp_dir, logs_dir]() mutable {
+    std::thread([message = std::move(message), address, color, font_height, speed, flip, temp_dir, logs_dir]() mutable {
         static std::mutex pixeljoy_mutex;
         std::lock_guard<std::mutex> lock(pixeljoy_mutex);
 
@@ -132,6 +134,10 @@ void send_pixeljoy_text_async(const Settings& settings,
         command += " --text-file " + shell_quote(text_path);
         command += " --color " + shell_quote(color);
         command += " --font-height " + std::to_string(font_height);
+        command += " --speed " + std::to_string(speed);
+        if (flip) {
+            command += " --flip";
+        }
         if (!address.empty()) {
             command += " --address " + shell_quote(address);
         }
@@ -171,11 +177,16 @@ PixelJoyCommandResult test_pixeljoy_text(const Settings& settings,
     }
     const std::string color = autoBotPixelJoyColorId(settings.pixeljoy_color);
     const int font_height = autoBotPixelJoyFontHeight(settings.pixeljoy_font_size);
+    const int speed = autoBotPixelJoySpeedValue(settings.pixeljoy_speed);
     std::string command = "python3 ";
     command += shell_quote(APP_PIXELJOY_SCRIPT_PATH);
     command += " --text-file " + shell_quote(text_path);
     command += " --color " + shell_quote(color);
     command += " --font-height " + std::to_string(font_height);
+    command += " --speed " + std::to_string(speed);
+    if (settings.pixeljoy_flip) {
+        command += " --flip";
+    }
     command += " --timeout 15";
     if (!settings.pixeljoy_address.empty()) {
         command += " --address " + shell_quote(settings.pixeljoy_address);

@@ -46,6 +46,8 @@ public:
     std::string pixeljoy_address;
     std::string pixeljoy_color = "red";
     std::string pixeljoy_font_size = "small";
+    std::string pixeljoy_speed = "normal";
+    bool pixeljoy_flip = false;
     std::string autobot_mode = "calm";
     std::string autobot_content_source = "chatbot";
     std::uint32_t autobot_requests_per_day = kAutoBotDefaultRequestsPerDay;

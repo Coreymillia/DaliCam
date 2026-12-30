@@ -245,6 +245,9 @@ ButterScreen::ButterScreen(viewmodel::BaseViewModel& view_model,
           app::autoBotPixelJoyColorIndex(settings.pixeljoy_color)),
       selected_autobot_pixeljoy_font_index_(
           app::autoBotPixelJoyFontIndex(settings.pixeljoy_font_size)),
+      selected_autobot_pixeljoy_speed_index_(
+          app::autoBotPixelJoySpeedIndex(settings.pixeljoy_speed)),
+      autobot_pixeljoy_flip_(settings.pixeljoy_flip),
       autobot_pause_groq_(settings.autobot_pause_groq),
       chat_provider_explicit_(!settings.chat_provider.empty()) {
     {
@@ -314,6 +317,9 @@ ButterScreen::ButterScreen(viewmodel::BaseViewModel& view_model,
     settings_.pixeljoy_color = app::autoBotPixelJoyColorId(autobot_pixeljoy_color_buffer_);
     settings_.pixeljoy_font_size = std::string(app::kAutoBotPixelJoyFontIds[
         std::min(selected_autobot_pixeljoy_font_index_, app::kAutoBotPixelJoyFontIds.size() - 1)]);
+    settings_.pixeljoy_speed = std::string(app::kAutoBotPixelJoySpeedIds[
+        std::min(selected_autobot_pixeljoy_speed_index_, app::kAutoBotPixelJoySpeedIds.size() - 1)]);
+    settings_.pixeljoy_flip = autobot_pixeljoy_flip_;
     settings_.autobot_pause_groq = autobot_pause_groq_;
     settings_.autobot_chat_provider = std::string(selected_autobot_chat_provider());
     settings_.autobot_chat_model = std::string(selected_autobot_chat_model());
@@ -824,6 +830,32 @@ void ButterScreen::build_content(lv_obj_t* content) {
                         LV_EVENT_VALUE_CHANGED,
                         this);
 
+    autobot_pixeljoy_speed_row_ = make_row("PJ speed");
+    autobot_pixeljoy_speed_dropdown_ = lv_dropdown_create(autobot_pixeljoy_speed_row_);
+    style_control(autobot_pixeljoy_speed_dropdown_);
+    std::string pixeljoy_speed_options;
+    for (std::size_t index = 0; index < app::kAutoBotPixelJoySpeedLabels.size(); ++index) {
+        if (index > 0) {
+            pixeljoy_speed_options.push_back('\n');
+        }
+        pixeljoy_speed_options.append(app::kAutoBotPixelJoySpeedLabels[index]);
+    }
+    lv_dropdown_set_options(autobot_pixeljoy_speed_dropdown_,
+                            pixeljoy_speed_options.c_str());
+    lv_obj_add_event_cb(autobot_pixeljoy_speed_dropdown_,
+                        autobot_pixeljoy_speed_dropdown_changed_cb,
+                        LV_EVENT_VALUE_CHANGED,
+                        this);
+
+    autobot_pixeljoy_flip_row_ = make_row("PJ flip");
+    autobot_pixeljoy_flip_dropdown_ = lv_dropdown_create(autobot_pixeljoy_flip_row_);
+    style_control(autobot_pixeljoy_flip_dropdown_);
+    lv_dropdown_set_options(autobot_pixeljoy_flip_dropdown_, kAutoBotPauseOptions.data());
+    lv_obj_add_event_cb(autobot_pixeljoy_flip_dropdown_,
+                        autobot_pixeljoy_flip_dropdown_changed_cb,
+                        LV_EVENT_VALUE_CHANGED,
+                        this);
+
     refresh_provider_display();
     refresh_active_api_key_display();
     refresh_active_model_display();
@@ -1174,6 +1206,17 @@ bool ButterScreen::handle_key(uint32_t key, bool long_pressed) {
             case FocusField::AutoBotPixelJoyFont:
                 select_previous_autobot_pixeljoy_font();
                 return true;
+            case FocusField::AutoBotPixelJoySpeed:
+                select_previous_autobot_pixeljoy_speed();
+                return true;
+            case FocusField::AutoBotPixelJoyFlip:
+                autobot_pixeljoy_flip_ = !autobot_pixeljoy_flip_;
+                settings_.pixeljoy_flip = autobot_pixeljoy_flip_;
+                dirty_ = true;
+                action_status_.clear();
+                refresh_autobot_pixeljoy_flip_display();
+                refresh_status_display();
+                return true;
         }
     }
 
@@ -1316,6 +1359,17 @@ bool ButterScreen::handle_key(uint32_t key, bool long_pressed) {
                 return true;
             case FocusField::AutoBotPixelJoyFont:
                 select_next_autobot_pixeljoy_font();
+                return true;
+            case FocusField::AutoBotPixelJoySpeed:
+                select_next_autobot_pixeljoy_speed();
+                return true;
+            case FocusField::AutoBotPixelJoyFlip:
+                autobot_pixeljoy_flip_ = !autobot_pixeljoy_flip_;
+                settings_.pixeljoy_flip = autobot_pixeljoy_flip_;
+                dirty_ = true;
+                action_status_.clear();
+                refresh_autobot_pixeljoy_flip_display();
+                refresh_status_display();
                 return true;
         }
     }
@@ -1757,6 +1811,8 @@ void ButterScreen::refresh_autobot_display() {
     refresh_autobot_pixeljoy_address_display();
     refresh_autobot_pixeljoy_color_display();
     refresh_autobot_pixeljoy_font_display();
+    refresh_autobot_pixeljoy_speed_display();
+    refresh_autobot_pixeljoy_flip_display();
     refresh_autobot_numeric_display();
     refresh_autobot_group_display();
 }
@@ -1902,6 +1958,22 @@ void ButterScreen::refresh_autobot_pixeljoy_font_display() {
     }
 }
 
+void ButterScreen::refresh_autobot_pixeljoy_speed_display() {
+    if (autobot_pixeljoy_speed_dropdown_) {
+        const auto index = std::min(selected_autobot_pixeljoy_speed_index_,
+                                    app::kAutoBotPixelJoySpeedIds.size() - 1);
+        lv_dropdown_set_selected(autobot_pixeljoy_speed_dropdown_,
+                                 static_cast<uint16_t>(index));
+    }
+}
+
+void ButterScreen::refresh_autobot_pixeljoy_flip_display() {
+    if (autobot_pixeljoy_flip_dropdown_) {
+        lv_dropdown_set_selected(autobot_pixeljoy_flip_dropdown_,
+                                 autobot_pixeljoy_flip_ ? 1U : 0U);
+    }
+}
+
 void ButterScreen::refresh_autobot_numeric_display() {
     if (autobot_nws_mix_label_) {
         lv_label_set_text(autobot_nws_mix_label_,
@@ -1997,6 +2069,8 @@ void ButterScreen::apply_group_visibility() {
     set_hidden(autobot_pixeljoy_address_row_, autobot_hidden);
     set_hidden(autobot_pixeljoy_color_row_, autobot_hidden);
     set_hidden(autobot_pixeljoy_font_row_, autobot_hidden);
+    set_hidden(autobot_pixeljoy_speed_row_, autobot_hidden);
+    set_hidden(autobot_pixeljoy_flip_row_, autobot_hidden);
 }
 
 void ButterScreen::toggle_api_group() {
@@ -2062,6 +2136,8 @@ bool ButterScreen::field_visible(FocusField field) const {
         case FocusField::AutoBotPixelJoyAddress:
         case FocusField::AutoBotPixelJoyColor:
         case FocusField::AutoBotPixelJoyFont:
+        case FocusField::AutoBotPixelJoySpeed:
+        case FocusField::AutoBotPixelJoyFlip:
             return autobot_group_expanded_;
         default:
             return true;
@@ -2126,6 +2202,8 @@ void ButterScreen::refresh_focus_display() {
     set_row_style(autobot_pixeljoy_address_row_, focus_ == FocusField::AutoBotPixelJoyAddress);
     set_row_style(autobot_pixeljoy_color_row_, focus_ == FocusField::AutoBotPixelJoyColor);
     set_row_style(autobot_pixeljoy_font_row_, focus_ == FocusField::AutoBotPixelJoyFont);
+    set_row_style(autobot_pixeljoy_speed_row_, focus_ == FocusField::AutoBotPixelJoySpeed);
+    set_row_style(autobot_pixeljoy_flip_row_, focus_ == FocusField::AutoBotPixelJoyFlip);
 
     lv_obj_t* focus_row = nullptr;
     lv_obj_t* focus_widget = nullptr;
@@ -2293,9 +2371,17 @@ void ButterScreen::refresh_focus_display() {
             focus_row = autobot_pixeljoy_font_row_;
             focus_widget = autobot_pixeljoy_font_dropdown_;
             break;
+        case FocusField::AutoBotPixelJoySpeed:
+            focus_row = autobot_pixeljoy_speed_row_;
+            focus_widget = autobot_pixeljoy_speed_dropdown_;
+            break;
+        case FocusField::AutoBotPixelJoyFlip:
+            focus_row = autobot_pixeljoy_flip_row_;
+            focus_widget = autobot_pixeljoy_flip_dropdown_;
+            break;
     }
 
-    const std::array<lv_obj_t*, 31> widgets = {
+    const std::array<lv_obj_t*, 33> widgets = {
         provider_dropdown_,
         api_key_textarea_,
         model_dropdown_,
@@ -2327,6 +2413,8 @@ void ButterScreen::refresh_focus_display() {
         autobot_pixeljoy_dropdown_,
         autobot_pixeljoy_color_dropdown_,
         autobot_pixeljoy_font_dropdown_,
+        autobot_pixeljoy_speed_dropdown_,
+        autobot_pixeljoy_flip_dropdown_,
     };
     for (auto* widget : widgets) {
         if (widget) {
@@ -2351,7 +2439,7 @@ void ButterScreen::set_focus(FocusField field) {
 }
 
 void ButterScreen::focus_previous() {
-    static constexpr std::array<FocusField, 42> kOrder = {
+    static constexpr std::array<FocusField, 44> kOrder = {
         FocusField::ApiGroup,
         FocusField::Provider,
         FocusField::ApiKey,
@@ -2394,6 +2482,8 @@ void ButterScreen::focus_previous() {
         FocusField::AutoBotPixelJoyAddress,
         FocusField::AutoBotPixelJoyColor,
         FocusField::AutoBotPixelJoyFont,
+        FocusField::AutoBotPixelJoySpeed,
+        FocusField::AutoBotPixelJoyFlip,
     };
     const auto current = std::find(kOrder.begin(), kOrder.end(), focus_);
     const auto start_index = current == kOrder.end()
@@ -2409,7 +2499,7 @@ void ButterScreen::focus_previous() {
 }
 
 void ButterScreen::focus_next() {
-    static constexpr std::array<FocusField, 42> kOrder = {
+    static constexpr std::array<FocusField, 44> kOrder = {
         FocusField::ApiGroup,
         FocusField::Provider,
         FocusField::ApiKey,
@@ -2452,6 +2542,8 @@ void ButterScreen::focus_next() {
         FocusField::AutoBotPixelJoyAddress,
         FocusField::AutoBotPixelJoyColor,
         FocusField::AutoBotPixelJoyFont,
+        FocusField::AutoBotPixelJoySpeed,
+        FocusField::AutoBotPixelJoyFlip,
     };
     const auto current = std::find(kOrder.begin(), kOrder.end(), focus_);
     const auto start_index = current == kOrder.end()
@@ -3398,6 +3490,30 @@ void ButterScreen::select_autobot_pixeljoy_font_by_index(std::size_t index) {
     refresh_status_display();
 }
 
+void ButterScreen::select_previous_autobot_pixeljoy_speed() {
+    const auto total = app::kAutoBotPixelJoySpeedIds.size();
+    select_autobot_pixeljoy_speed_by_index(
+        (selected_autobot_pixeljoy_speed_index_ + total - 1) % total);
+}
+
+void ButterScreen::select_next_autobot_pixeljoy_speed() {
+    const auto total = app::kAutoBotPixelJoySpeedIds.size();
+    select_autobot_pixeljoy_speed_by_index(
+        (selected_autobot_pixeljoy_speed_index_ + 1) % total);
+}
+
+void ButterScreen::select_autobot_pixeljoy_speed_by_index(std::size_t index) {
+    if (index >= app::kAutoBotPixelJoySpeedIds.size()) {
+        return;
+    }
+    selected_autobot_pixeljoy_speed_index_ = index;
+    settings_.pixeljoy_speed = std::string(app::kAutoBotPixelJoySpeedIds[index]);
+    dirty_ = true;
+    action_status_.clear();
+    refresh_autobot_pixeljoy_speed_display();
+    refresh_status_display();
+}
+
 void ButterScreen::adjust_autobot_requests(int delta) {
     const long next = static_cast<long>(autobot_requests_per_day_) + delta;
     const auto clamped = static_cast<std::uint32_t>(std::clamp<long>(
@@ -3560,6 +3676,9 @@ bool ButterScreen::save_settings() {
     settings_.pixeljoy_color = app::autoBotPixelJoyColorId(autobot_pixeljoy_color_buffer_);
     settings_.pixeljoy_font_size = std::string(app::kAutoBotPixelJoyFontIds[
         std::min(selected_autobot_pixeljoy_font_index_, app::kAutoBotPixelJoyFontIds.size() - 1)]);
+    settings_.pixeljoy_speed = std::string(app::kAutoBotPixelJoySpeedIds[
+        std::min(selected_autobot_pixeljoy_speed_index_, app::kAutoBotPixelJoySpeedIds.size() - 1)]);
+    settings_.pixeljoy_flip = autobot_pixeljoy_flip_;
     settings_.autobot_pause_groq = autobot_pause_groq_;
     settings_.autobot_chat_provider = std::string(selected_autobot_chat_provider());
     settings_.autobot_chat_model = std::string(selected_autobot_chat_model());
@@ -4127,6 +4246,31 @@ void ButterScreen::autobot_pixeljoy_font_dropdown_changed_cb(lv_event_t* event) 
     const auto selected = lv_dropdown_get_selected(screen->autobot_pixeljoy_font_dropdown_);
     screen->set_focus(FocusField::AutoBotPixelJoyFont);
     screen->select_autobot_pixeljoy_font_by_index(selected);
+}
+
+void ButterScreen::autobot_pixeljoy_speed_dropdown_changed_cb(lv_event_t* event) {
+    auto* screen = static_cast<ButterScreen*>(lv_event_get_user_data(event));
+    if (!screen || !screen->autobot_pixeljoy_speed_dropdown_) {
+        return;
+    }
+    const auto selected = lv_dropdown_get_selected(screen->autobot_pixeljoy_speed_dropdown_);
+    screen->set_focus(FocusField::AutoBotPixelJoySpeed);
+    screen->select_autobot_pixeljoy_speed_by_index(selected);
+}
+
+void ButterScreen::autobot_pixeljoy_flip_dropdown_changed_cb(lv_event_t* event) {
+    auto* screen = static_cast<ButterScreen*>(lv_event_get_user_data(event));
+    if (!screen || !screen->autobot_pixeljoy_flip_dropdown_) {
+        return;
+    }
+    const auto selected = lv_dropdown_get_selected(screen->autobot_pixeljoy_flip_dropdown_);
+    screen->set_focus(FocusField::AutoBotPixelJoyFlip);
+    screen->autobot_pixeljoy_flip_ = selected != 0;
+    screen->settings_.pixeljoy_flip = screen->autobot_pixeljoy_flip_;
+    screen->dirty_ = true;
+    screen->action_status_.clear();
+    screen->refresh_autobot_pixeljoy_flip_display();
+    screen->refresh_status_display();
 }
 
 bool ButterScreen::pixeljoy_scan_overlay_visible() const {

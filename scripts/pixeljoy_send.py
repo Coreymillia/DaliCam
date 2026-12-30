@@ -110,6 +110,22 @@ def pad_glyphs_to_height(glyphs: list[P.Glyph], target_height: int) -> list[P.Gl
     return padded
 
 
+def rotate_glyphs_180(glyphs: list[P.Glyph]) -> list[P.Glyph]:
+    """Rotate the whole text strip 180 degrees (for an upside-down mounted panel)."""
+    rotated: list[P.Glyph] = []
+    for glyph in reversed(glyphs):
+        rows = [list(reversed(row)) for row in reversed(glyph.rows)]
+        rotated.append(P.Glyph(rows))
+    return rotated
+
+
+def mirror_color_runs(runs: list[tuple[int, int, tuple[int, int, int]]],
+                      n_chars: int) -> list[tuple[int, int, tuple[int, int, int]]]:
+    """Remap character-indexed color runs after reversing the glyph order."""
+    return [(n_chars - 1 - end, n_chars - 1 - start, color)
+            for start, end, color in reversed(runs)]
+
+
 def infer_model(name: str | None, models: list[P.Model]) -> P.Model | None:
     if not name:
         return None
@@ -169,7 +185,7 @@ async def scan_panels(timeout: float) -> int:
 
 async def send_text(text: str, address: str | None, name: str | None,
                     color: str, speed: int, timeout: float,
-                    font_height: int = 16) -> None:
+                    font_height: int = 16, flip: bool = False) -> None:
     dev, model, adv_name = await find_panel(timeout, address, name)
     log.info("panel %s (%s) model=%s", adv_name, dev.address, model.name)
     last_error: Exception | None = None
@@ -183,11 +199,21 @@ async def send_text(text: str, address: str | None, name: str | None,
                 if requested_height < model.height:
                     glyphs = pad_glyphs_to_height(glyphs, model.height)
                 mixed = (color or "").strip().lower() == "mixed"
+                color_runs = mixed_color_runs(text) if mixed else []
+                if flip:
+                    glyphs = rotate_glyphs_180(glyphs)
+                    if color_runs:
+                        color_runs = mirror_color_runs(color_runs, len(glyphs))
+                # Tag 05 is the firmware text animation/display mode: 1 = scroll
+                # left, 2 = scroll right. Mode 0 was paging through chunks.
+                font_mode = 2 if flip else 1
                 if mixed:
-                    style = P.TextStyle(color_runs=mixed_color_runs(text),
+                    style = P.TextStyle(color_runs=color_runs,
+                                        font_mode=font_mode,
                                         speed=max(0, min(255, speed)))
                 else:
                     style = P.TextStyle(color=parse_color(color),
+                                        font_mode=font_mode,
                                         speed=max(0, min(255, speed)))
                 await pj.show_text(glyphs, style)
                 await asyncio.sleep(0.8)
@@ -212,7 +238,10 @@ def main() -> int:
                         help="Color id (red/green/blue/cyan/yellow/orange/purple/white), hex RRGGBB, or mixed")
     parser.add_argument("--font-height", type=int, default=16,
                         help="Rasterised glyph height in pixels (padded/centered to panel height)")
-    parser.add_argument("--speed", type=int, default=50)
+    parser.add_argument("--speed", type=int, default=25,
+                        help="Scroll speed step (12 slow, 25 normal, 50 fast)")
+    parser.add_argument("--flip", action="store_true",
+                        help="Rotate text 180 degrees and scroll right for an upside-down panel")
     parser.add_argument("--timeout", type=float, default=12.0)
     parser.add_argument("--scan", action="store_true")
     args = parser.parse_args()
@@ -248,7 +277,8 @@ def main() -> int:
                               args.color,
                               args.speed,
                               args.timeout,
-                              args.font_height))
+                              args.font_height,
+                              args.flip))
     except Exception as exc:  # noqa: BLE001
         print(f"error: {type(exc).__name__}: {exc}", file=sys.stderr)
         return 1

@@ -3885,6 +3885,14 @@ bool ImageViewerServer::handle_client(int client_fd) {
         if (const auto it = fields.find("pixeljoy_font_size"); it != fields.end()) {
             settings.pixeljoy_font_size = app::autoBotPixelJoyFontId(it->second);
         }
+        if (const auto it = fields.find("pixeljoy_speed"); it != fields.end()) {
+            settings.pixeljoy_speed = app::autoBotPixelJoySpeedId(it->second);
+        }
+        if (const auto it = fields.find("pixeljoy_flip"); it != fields.end()) {
+            const auto normalized = lowercase(trim(it->second));
+            settings.pixeljoy_flip = normalized == "yes" || normalized == "on" ||
+                                     normalized == "1" || normalized == "true";
+        }
         if (const auto it = fields.find("autobot_chat_provider"); it != fields.end() && !it->second.empty()) {
             const auto normalized = lowercase(trim(it->second));
             if (app::Settings::is_supported_autobot_chat_provider(normalized)) {
@@ -6079,7 +6087,23 @@ std::string ImageViewerServer::build_settings_page(
         }
     }
     html << "</select></div></div>"
-         << "<div class=\"small\">When On, AutoBot chat replies are sent to the PixelJoy BLE LED panel. Leave the address blank to scan for the first PixelJoy panel. Font size controls the LED glyph rendering only; Mixed / Rainbow cycles colors across words. Uses the bundled pixeljoy bridge (python3 + bleak + Pillow).</div></div>"
+         << "<div class=\"row\"><div><label for=\"pixeljoy_speed\">PixelJoy scroll speed</label>"
+         << "<select id=\"pixeljoy_speed\" name=\"pixeljoy_speed\">";
+    {
+        const auto selected_speed = app::autoBotPixelJoySpeedId(settings.pixeljoy_speed);
+        for (std::size_t index = 0; index < app::kAutoBotPixelJoySpeedIds.size(); ++index) {
+            html << "<option value=\"" << escape_html(std::string(app::kAutoBotPixelJoySpeedIds[index])) << "\""
+                 << select_option(app::kAutoBotPixelJoySpeedIds[index], selected_speed) << ">"
+                 << escape_html(std::string(app::kAutoBotPixelJoySpeedLabels[index])) << "</option>";
+        }
+    }
+    html << "</select></div>"
+         << "<div><label for=\"pixeljoy_flip\">PixelJoy upside-down flip</label>"
+         << "<select id=\"pixeljoy_flip\" name=\"pixeljoy_flip\">"
+         << "<option value=\"no\"" << select_option("no", bool_option(settings.pixeljoy_flip)) << ">Off</option>"
+         << "<option value=\"yes\"" << select_option("yes", bool_option(settings.pixeljoy_flip)) << ">On</option>"
+         << "</select></div></div>"
+         << "<div class=\"small\">When On, AutoBot chat replies are sent to the PixelJoy BLE LED panel in a left-scrolling marquee. Leave the address blank to scan for the first PixelJoy panel. Font size and scroll speed affect only the LED rendering; Mixed / Rainbow cycles colors across words; Flip rotates the text 180° for an upside-down mounted panel. Uses the bundled pixeljoy bridge (python3 + bleak + Pillow).</div></div>"
          << "<div class=\"row\"><div><label for=\"autobot_latitude\">Latitude</label>"
          << "<input id=\"autobot_latitude\" name=\"autobot_latitude\" type=\"text\" value=\""
          << escape_html(settings.autobot_latitude) << "\" placeholder=\"e.g. 40.7128\" autocomplete=\"off\"></div>"
@@ -6792,6 +6816,8 @@ code{background:#222;padding:2px 5px;border-radius:4px;}
                  : " • " + escape_html(settings.pixeljoy_address))
          << " • " << escape_html(std::string(app::kAutoBotPixelJoyColors[app::autoBotPixelJoyColorIndex(settings.pixeljoy_color)].label))
          << " • " << escape_html(std::string(app::kAutoBotPixelJoyFontLabels[app::autoBotPixelJoyFontIndex(settings.pixeljoy_font_size)]))
+         << " • " << escape_html(std::string(app::kAutoBotPixelJoySpeedLabels[app::autoBotPixelJoySpeedIndex(settings.pixeljoy_speed)]))
+         << " • Flip " << (settings.pixeljoy_flip ? "On" : "Off")
          << R"HTML(</dd>
 <dt>NWS coordinates</dt><dd>)HTML"
          << (settings.autobot_latitude.empty() || settings.autobot_longitude.empty()

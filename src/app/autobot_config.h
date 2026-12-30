@@ -123,6 +123,17 @@ inline constexpr std::array<std::string_view, 3> kAutoBotPixelJoyFontLabels = {{
     "Large (16px)",
 }};
 
+inline constexpr std::array<std::string_view, 3> kAutoBotPixelJoySpeedIds = {{
+    "slow",
+    "normal",
+    "fast",
+}};
+inline constexpr std::array<std::string_view, 3> kAutoBotPixelJoySpeedLabels = {{
+    "Slow",
+    "Normal",
+    "Fast",
+}};
+
 inline std::string autoBotTrim(std::string value) {
     const auto not_space = [](unsigned char ch) { return !std::isspace(ch); };
     value.erase(value.begin(), std::find_if(value.begin(), value.end(), not_space));
@@ -210,6 +221,37 @@ inline int autoBotPixelJoyFontHeight(std::string_view value) {
         return 16;
     }
     return 10;
+}
+
+inline std::string autoBotPixelJoySpeedId(std::string_view value) {
+    const auto normalized = autoBotTrim(std::string(value));
+    for (const auto& id : kAutoBotPixelJoySpeedIds) {
+        if (id == normalized) {
+            return std::string(id);
+        }
+    }
+    return "normal";
+}
+
+inline std::size_t autoBotPixelJoySpeedIndex(std::string_view value) {
+    const auto id = autoBotPixelJoySpeedId(value);
+    for (std::size_t index = 0; index < kAutoBotPixelJoySpeedIds.size(); ++index) {
+        if (kAutoBotPixelJoySpeedIds[index] == id) {
+            return index;
+        }
+    }
+    return 1;
+}
+
+inline int autoBotPixelJoySpeedValue(std::string_view value) {
+    const auto index = autoBotPixelJoySpeedIndex(value);
+    if (index == 0) {
+        return 12;
+    }
+    if (index == 2) {
+        return 50;
+    }
+    return 25;
 }
 
 inline bool parseAutoBotCoordinate(std::string_view value,
