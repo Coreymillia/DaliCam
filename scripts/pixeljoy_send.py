@@ -158,6 +158,54 @@ def pad_glyphs_to_height(glyphs: list[P.Glyph], target_height: int) -> list[P.Gl
     return padded
 
 
+def render_glyphs_fitted(text: str, font_size: int, panel_height: int) -> list[P.Glyph]:
+    """Rasterise glyphs at ``font_size`` using the full ascender+descender box.
+
+    The upstream renderer draws into an image exactly ``font_size`` tall, which
+    clips descenders (p/g/y/q/j) and makes lowercase words unreadable. Reserve
+    the full vertical extent and centre it inside the panel height instead.
+    """
+    from PIL import Image, ImageDraw, ImageFont
+
+    def load_font(size: int):
+        try:
+            return ImageFont.load_default(size=size)
+        except TypeError:  # Pillow < 10.1
+            return ImageFont.load_default()
+
+    reference = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
+    size = max(6, min(int(font_size), panel_height))
+    while size > 5:
+        font = load_font(size)
+        boxes = [font.getbbox(ch) for ch in reference]
+        top = min(b[1] for b in boxes)
+        bottom = max(b[3] for b in boxes)
+        if bottom - top <= panel_height:
+            break
+        size -= 1
+    boxes = [font.getbbox(ch) for ch in reference]
+    top = min(b[1] for b in boxes)
+    bottom = max(b[3] for b in boxes)
+    extent = bottom - top
+    draw_y = (panel_height - extent) // 2 - top
+
+    glyphs: list[P.Glyph] = []
+    for ch in text:
+        if ch == " ":
+            w = max(3, size // 3)
+            glyphs.append(P.Glyph([[0] * w for _ in range(panel_height)]))
+            continue
+        left, _, right, _ = font.getbbox(ch)
+        w = max(1, right - min(left, 0))
+        img = Image.new("L", (w, panel_height), 0)
+        ImageDraw.Draw(img).text((-min(left, 0), draw_y), ch, fill=255, font=font)
+        px = img.load()
+        rows = [[1 if px[x, y] >= 128 else 0 for x in range(w)]
+                for y in range(panel_height)]
+        glyphs.append(P.Glyph(rows))
+    return glyphs
+
+
 def rotate_glyphs_180(glyphs: list[P.Glyph]) -> list[P.Glyph]:
     """Rotate the whole text strip 180 degrees (for an upside-down mounted panel)."""
     rotated: list[P.Glyph] = []
@@ -271,9 +319,9 @@ async def send_text(text: str, address: str | None, name: str | None,
                 # 1.6.5) causes garbled glyphs or a watchdog reboot.
                 max_chars = 600 if (props and props.support_600_txt) else 100
                 # PixelJoy's scroll loop repeats the final glyph across the loop
-                # gap; end with blank spacer glyphs so the seam is blank instead
+                # gap; end with a blank spacer glyph so the seam is blank instead
                 # of repeating the last character (e.g. "oooo..." / "TTTT...").
-                trailing_spaces = 8
+                trailing_spaces = 1
                 content_limit = max(1, max_chars - trailing_spaces)
                 content = fit_panel_text(text, content_limit)
                 if len(content) < len(text):
@@ -281,11 +329,9 @@ async def send_text(text: str, address: str | None, name: str | None,
                              len(text), len(content))
                 effective_text = content + (" " * trailing_spaces)
                 requested_height = max(6, min(int(font_height), model.height))
-                glyphs = render_glyphs(effective_text, requested_height)
+                glyphs = render_glyphs_fitted(effective_text, requested_height, model.height)
                 if not glyphs:
                     raise RuntimeError("empty text")
-                if requested_height < model.height:
-                    glyphs = pad_glyphs_to_height(glyphs, model.height)
                 mixed = (color or "").strip().lower() == "mixed"
                 color_runs = mixed_color_runs(effective_text) if mixed else []
                 if flip:
