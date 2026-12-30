@@ -169,6 +169,11 @@ void BaseViewModel::show_falcon_page() {
     publish_all();
 }
 
+void BaseViewModel::show_autobot_page() {
+    model_.set_current_page(model::AppPage::AutoBot);
+    publish_all();
+}
+
 void BaseViewModel::show_page(model::AppPage page) {
     model_.set_current_page(page);
     publish_all();

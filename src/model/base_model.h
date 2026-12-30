@@ -15,6 +15,7 @@ enum class AppPage {
     Game     = 3,
     WordGame = 4,
     Falcon   = 5,
+    AutoBot  = 6,
 };
 
 class BaseModel {

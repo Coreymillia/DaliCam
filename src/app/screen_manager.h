@@ -38,6 +38,7 @@ public:
     void show_game_screen();
     void show_word_game_screen();
     void show_falcon_screen();
+    void show_autobot_screen();
     void request_page(model::AppPage page);
     void request_capture();
     void request_game_capture();

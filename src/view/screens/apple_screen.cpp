@@ -44,7 +44,7 @@ namespace screen {
 namespace {
 
 constexpr std::size_t kMaxPromptLength = 512;
-constexpr int kToolbarButtonWidth = 59;
+constexpr int kToolbarButtonWidth = 55;
 constexpr int kToolbarButtonWidthCompact = 49;
 constexpr int kToolbarHeight = 22;
 constexpr int kToolbarGap = 3;
@@ -258,7 +258,7 @@ void AppleScreen::build_content(lv_obj_t* content) {
         lv_obj_set_style_border_width(button, 1, 0);
         lv_obj_set_style_border_color(button, lv_color_white(), 0);
         lv_obj_set_style_border_opa(button, LV_OPA_40, 0);
-        lv_obj_set_style_pad_hor(button, 4, 0);
+        lv_obj_set_style_pad_hor(button, 2, 0);
         lv_obj_set_style_pad_ver(button, 2, 0);
         auto* font = assets().load_standard_font(9, app::StandardFontWeight::Bold);
         auto* label = lv_label_create(button);
@@ -269,11 +269,11 @@ void AppleScreen::build_content(lv_obj_t* content) {
         return button;
     };
 
-    ai_gallery_button_ = make_toolbar_button("AI", ai_gallery_button_cb);
-    media_gallery_button_ = make_toolbar_button("Photos", media_gallery_button_cb);
+    galleries_button_ = make_toolbar_button("Galleries", galleries_button_cb);
     settings_button_ = make_toolbar_button("Settings", settings_button_cb);
     capture_button_ = make_toolbar_button("Capture", capture_button_cb);
     chat_button_ = make_toolbar_button("Chat", chat_button_cb);
+    autobot_button_ = make_toolbar_button("AutoBot", autobot_button_cb);
     if (show_falcon) {
         falcon_button_ = make_toolbar_button("Falcon", falcon_button_cb);
     }
@@ -517,6 +517,68 @@ void AppleScreen::build_content(lv_obj_t* content) {
     lv_obj_center(busy_label_);
     lv_obj_add_flag(busy_overlay_, LV_OBJ_FLAG_HIDDEN);
 
+    const auto menu_colors = view::palette(view_model().is_dark_mode());
+    gallery_menu_overlay_ = lv_obj_create(panel);
+    lv_obj_remove_style_all(gallery_menu_overlay_);
+    lv_obj_set_size(gallery_menu_overlay_, LV_PCT(100), LV_PCT(100));
+    lv_obj_align(gallery_menu_overlay_, LV_ALIGN_TOP_LEFT, 0, 0);
+    lv_obj_clear_flag(gallery_menu_overlay_, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(gallery_menu_overlay_, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_style_bg_color(gallery_menu_overlay_, lv_color_black(), 0);
+    lv_obj_set_style_bg_opa(gallery_menu_overlay_, LV_OPA_60, 0);
+    lv_obj_add_flag(gallery_menu_overlay_, LV_OBJ_FLAG_HIDDEN);
+
+    gallery_menu_panel_ = lv_obj_create(gallery_menu_overlay_);
+    lv_obj_remove_style_all(gallery_menu_panel_);
+    lv_obj_set_size(gallery_menu_panel_, 220, 96);
+    lv_obj_center(gallery_menu_panel_);
+    lv_obj_clear_flag(gallery_menu_panel_, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_style_radius(gallery_menu_panel_, 8, 0);
+    lv_obj_set_style_bg_color(gallery_menu_panel_, menu_colors.surface, 0);
+    lv_obj_set_style_bg_opa(gallery_menu_panel_, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(gallery_menu_panel_, 1, 0);
+    lv_obj_set_style_border_color(gallery_menu_panel_, menu_colors.border, 0);
+    lv_obj_set_style_pad_all(gallery_menu_panel_, 8, 0);
+    lv_obj_set_flex_flow(gallery_menu_panel_, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_flex_align(gallery_menu_panel_, LV_FLEX_ALIGN_START,
+                          LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_row(gallery_menu_panel_, 6, 0);
+
+    auto* menu_title = lv_label_create(gallery_menu_panel_);
+    lv_label_set_text(menu_title, "Galleries");
+    auto* menu_title_font = assets().load_standard_font(11, app::StandardFontWeight::Bold);
+    lv_obj_set_style_text_font(menu_title, menu_title_font ? menu_title_font : &lv_font_montserrat_12, 0);
+    lv_obj_set_style_text_color(menu_title, menu_colors.text, 0);
+
+    const auto make_gallery_menu_row = [&](const char* text, lv_event_cb_t callback) {
+        auto* row = lv_button_create(gallery_menu_panel_);
+        lv_obj_remove_style_all(row);
+        lv_obj_set_size(row, 200, 26);
+        lv_obj_add_event_cb(row, callback, LV_EVENT_CLICKED, this);
+        lv_obj_set_style_radius(row, 5, 0);
+        lv_obj_set_style_bg_color(row, menu_colors.button, 0);
+        lv_obj_set_style_bg_opa(row, LV_OPA_COVER, 0);
+        lv_obj_set_style_border_width(row, 1, 0);
+        lv_obj_set_style_border_color(row, menu_colors.border, 0);
+        lv_obj_set_style_pad_hor(row, 8, 0);
+        lv_obj_set_style_pad_ver(row, 3, 0);
+        auto* label = lv_label_create(row);
+        lv_label_set_text(label, text);
+        auto* font = assets().load_standard_font(10, app::StandardFontWeight::Bold);
+        lv_obj_set_style_text_font(label, font ? font : &lv_font_montserrat_10, 0);
+        lv_obj_set_style_text_color(label, menu_colors.text, 0);
+        lv_obj_center(label);
+        return row;
+    };
+    gallery_menu_ai_row_ = make_gallery_menu_row("AI Gallery", gallery_menu_ai_cb);
+    gallery_menu_photos_row_ = make_gallery_menu_row("Photo Gallery", gallery_menu_photos_cb);
+
+    auto* menu_hint = lv_label_create(gallery_menu_panel_);
+    lv_label_set_text(menu_hint, "Up/Down select   Enter open   Esc back");
+    auto* menu_hint_font = assets().load_standard_font(8, app::StandardFontWeight::Regular);
+    lv_obj_set_style_text_font(menu_hint, menu_hint_font ? menu_hint_font : &lv_font_montserrat_10, 0);
+    lv_obj_set_style_text_color(menu_hint, menu_colors.text_disabled, 0);
+
     lv_obj_move_foreground(toolbar_row_);
     refresh_prompt_display();
     show_prompt_mode();
@@ -561,6 +623,45 @@ void AppleScreen::start_game_capture() {
 bool AppleScreen::handle_key(uint32_t key, bool long_pressed) {
     if (long_pressed) {
         return false;
+    }
+    if (key == platform::kKeyPrintScreen) {
+        return false;
+    }
+    if (gallery_menu_open_) {
+        if (key == LV_KEY_ESC) {
+            close_galleries_menu();
+            return true;
+        }
+        if (key == LV_KEY_UP || key == LV_KEY_DOWN || key == LV_KEY_LEFT || key == LV_KEY_RIGHT) {
+            gallery_menu_selection_ = gallery_menu_selection_ == 0 ? 1U : 0U;
+            refresh_galleries_menu();
+            return true;
+        }
+        if (key == LV_KEY_ENTER || key == '\r' || key == '\n' || key == ' ') {
+            activate_gallery_menu_selection();
+            return true;
+        }
+        if (key == 'a' || key == 'A') {
+            close_galleries_menu();
+            open_gallery(GalleryKind::Ai);
+            return true;
+        }
+        if (key == 'p' || key == 'P') {
+            close_galleries_menu();
+            open_gallery(GalleryKind::Media);
+            return true;
+        }
+        if (key == platform::kKeyAiGallery) {
+            close_galleries_menu();
+            open_gallery(GalleryKind::Ai);
+            return true;
+        }
+        if (key == platform::kKeyCaptureGallery) {
+            close_galleries_menu();
+            open_gallery(GalleryKind::Media);
+            return true;
+        }
+        return true;
     }
 
     if (key == platform::kKeyClearPrompt) {
@@ -957,7 +1058,7 @@ bool AppleScreen::handle_key(uint32_t key, bool long_pressed) {
         }
 
         if (key == LV_KEY_LEFT) {
-            focus_ = FocusTarget::MediaGallery;
+            focus_ = FocusTarget::Galleries;
             refresh_focus_display();
             return true;
         }
@@ -1008,9 +1109,9 @@ bool AppleScreen::handle_key(uint32_t key, bool long_pressed) {
         }
     }
 
-    if (focus_ == FocusTarget::AiGallery) {
+    if (focus_ == FocusTarget::Galleries) {
         if (key == LV_KEY_ENTER || key == '\r' || key == '\n') {
-            open_gallery(GalleryKind::Ai);
+            open_galleries_menu();
             return true;
         }
         if (key == LV_KEY_ESC || key == LV_KEY_DOWN) {
@@ -1019,30 +1120,7 @@ bool AppleScreen::handle_key(uint32_t key, bool long_pressed) {
             return true;
         }
         if (key == LV_KEY_LEFT) {
-            focus_ = falcon_button_ ? FocusTarget::Falcon : FocusTarget::Chat;
-            refresh_focus_display();
-            return true;
-        }
-        if (key == LV_KEY_RIGHT) {
-            focus_ = FocusTarget::MediaGallery;
-            refresh_focus_display();
-            return true;
-        }
-        return false;
-    }
-
-    if (focus_ == FocusTarget::MediaGallery) {
-        if (key == LV_KEY_ENTER || key == '\r' || key == '\n') {
-            open_gallery(GalleryKind::Media);
-            return true;
-        }
-        if (key == LV_KEY_ESC || key == LV_KEY_DOWN) {
-            focus_ = FocusTarget::Prompt;
-            refresh_focus_display();
-            return true;
-        }
-        if (key == LV_KEY_LEFT) {
-            focus_ = FocusTarget::AiGallery;
+            focus_ = falcon_button_ ? FocusTarget::Falcon : FocusTarget::AutoBot;
             refresh_focus_display();
             return true;
         }
@@ -1070,7 +1148,30 @@ bool AppleScreen::handle_key(uint32_t key, bool long_pressed) {
             return true;
         }
         if (key == LV_KEY_RIGHT) {
-            focus_ = falcon_button_ ? FocusTarget::Falcon : FocusTarget::AiGallery;
+            focus_ = FocusTarget::AutoBot;
+            refresh_focus_display();
+            return true;
+        }
+        return false;
+    }
+
+    if (focus_ == FocusTarget::AutoBot) {
+        if (key == LV_KEY_ENTER || key == '\r' || key == '\n') {
+            view_model().show_autobot_page();
+            return true;
+        }
+        if (key == LV_KEY_ESC || key == LV_KEY_DOWN) {
+            focus_ = FocusTarget::Prompt;
+            refresh_focus_display();
+            return true;
+        }
+        if (key == LV_KEY_LEFT) {
+            focus_ = FocusTarget::Chat;
+            refresh_focus_display();
+            return true;
+        }
+        if (key == LV_KEY_RIGHT) {
+            focus_ = falcon_button_ ? FocusTarget::Falcon : FocusTarget::Galleries;
             refresh_focus_display();
             return true;
         }
@@ -1088,12 +1189,12 @@ bool AppleScreen::handle_key(uint32_t key, bool long_pressed) {
             return true;
         }
         if (key == LV_KEY_LEFT) {
-            focus_ = FocusTarget::Chat;
+            focus_ = FocusTarget::AutoBot;
             refresh_focus_display();
             return true;
         }
         if (key == LV_KEY_RIGHT) {
-            focus_ = FocusTarget::AiGallery;
+            focus_ = FocusTarget::Galleries;
             refresh_focus_display();
             return true;
         }
@@ -1334,11 +1435,11 @@ void AppleScreen::refresh_focus_display() {
         if (prompt_textarea_) {
             lv_obj_remove_state(prompt_textarea_, LV_STATE_FOCUSED);
         }
-        if (ai_gallery_button_) {
-            lv_obj_remove_state(ai_gallery_button_, LV_STATE_FOCUSED);
+        if (galleries_button_) {
+            lv_obj_remove_state(galleries_button_, LV_STATE_FOCUSED);
         }
-        if (media_gallery_button_) {
-            lv_obj_remove_state(media_gallery_button_, LV_STATE_FOCUSED);
+        if (autobot_button_) {
+            lv_obj_remove_state(autobot_button_, LV_STATE_FOCUSED);
         }
         if (settings_button_) {
             lv_obj_remove_state(settings_button_, LV_STATE_FOCUSED);
@@ -1357,15 +1458,15 @@ void AppleScreen::refresh_focus_display() {
             lv_obj_set_style_border_width(prompt_card_, 1, 0);
             lv_obj_set_style_border_color(prompt_card_, palette.border, 0);
         }
-        if (ai_gallery_button_) {
-            lv_obj_set_style_border_width(ai_gallery_button_, 1, 0);
-            lv_obj_set_style_border_color(ai_gallery_button_, palette.border, 0);
-            lv_obj_set_style_border_opa(ai_gallery_button_, LV_OPA_40, 0);
+        if (galleries_button_) {
+            lv_obj_set_style_border_width(galleries_button_, 1, 0);
+            lv_obj_set_style_border_color(galleries_button_, palette.border, 0);
+            lv_obj_set_style_border_opa(galleries_button_, LV_OPA_40, 0);
         }
-        if (media_gallery_button_) {
-            lv_obj_set_style_border_width(media_gallery_button_, 1, 0);
-            lv_obj_set_style_border_color(media_gallery_button_, palette.border, 0);
-            lv_obj_set_style_border_opa(media_gallery_button_, LV_OPA_40, 0);
+        if (autobot_button_) {
+            lv_obj_set_style_border_width(autobot_button_, 1, 0);
+            lv_obj_set_style_border_color(autobot_button_, palette.border, 0);
+            lv_obj_set_style_border_opa(autobot_button_, LV_OPA_40, 0);
         }
         if (settings_button_) {
             lv_obj_set_style_border_width(settings_button_, 1, 0);
@@ -1403,21 +1504,21 @@ void AppleScreen::refresh_focus_display() {
         }
     }
 
-    if (ai_gallery_button_) {
-        if (focus_ == FocusTarget::AiGallery) {
-            lv_obj_add_state(ai_gallery_button_, LV_STATE_FOCUSED);
+    if (galleries_button_) {
+        if (focus_ == FocusTarget::Galleries) {
+            lv_obj_add_state(galleries_button_, LV_STATE_FOCUSED);
         }
         else {
-            lv_obj_remove_state(ai_gallery_button_, LV_STATE_FOCUSED);
+            lv_obj_remove_state(galleries_button_, LV_STATE_FOCUSED);
         }
     }
 
-    if (media_gallery_button_) {
-        if (focus_ == FocusTarget::MediaGallery) {
-            lv_obj_add_state(media_gallery_button_, LV_STATE_FOCUSED);
+    if (autobot_button_) {
+        if (focus_ == FocusTarget::AutoBot) {
+            lv_obj_add_state(autobot_button_, LV_STATE_FOCUSED);
         }
         else {
-            lv_obj_remove_state(media_gallery_button_, LV_STATE_FOCUSED);
+            lv_obj_remove_state(autobot_button_, LV_STATE_FOCUSED);
         }
     }
 
@@ -1462,15 +1563,15 @@ void AppleScreen::refresh_focus_display() {
         lv_obj_set_style_border_width(prompt_card_, focus_ == FocusTarget::Prompt ? 2 : 1, 0);
         lv_obj_set_style_border_color(prompt_card_, focus_ == FocusTarget::Prompt ? palette.primary : palette.border, 0);
     }
-    if (ai_gallery_button_) {
-        lv_obj_set_style_border_width(ai_gallery_button_, focus_ == FocusTarget::AiGallery ? 2 : 1, 0);
-        lv_obj_set_style_border_color(ai_gallery_button_, focus_ == FocusTarget::AiGallery ? palette.primary : palette.border, 0);
-        lv_obj_set_style_border_opa(ai_gallery_button_, focus_ == FocusTarget::AiGallery ? LV_OPA_COVER : LV_OPA_40, 0);
+    if (galleries_button_) {
+        lv_obj_set_style_border_width(galleries_button_, focus_ == FocusTarget::Galleries ? 2 : 1, 0);
+        lv_obj_set_style_border_color(galleries_button_, focus_ == FocusTarget::Galleries ? palette.primary : palette.border, 0);
+        lv_obj_set_style_border_opa(galleries_button_, focus_ == FocusTarget::Galleries ? LV_OPA_COVER : LV_OPA_40, 0);
     }
-    if (media_gallery_button_) {
-        lv_obj_set_style_border_width(media_gallery_button_, focus_ == FocusTarget::MediaGallery ? 2 : 1, 0);
-        lv_obj_set_style_border_color(media_gallery_button_, focus_ == FocusTarget::MediaGallery ? palette.primary : palette.border, 0);
-        lv_obj_set_style_border_opa(media_gallery_button_, focus_ == FocusTarget::MediaGallery ? LV_OPA_COVER : LV_OPA_40, 0);
+    if (autobot_button_) {
+        lv_obj_set_style_border_width(autobot_button_, focus_ == FocusTarget::AutoBot ? 2 : 1, 0);
+        lv_obj_set_style_border_color(autobot_button_, focus_ == FocusTarget::AutoBot ? palette.primary : palette.border, 0);
+        lv_obj_set_style_border_opa(autobot_button_, focus_ == FocusTarget::AutoBot ? LV_OPA_COVER : LV_OPA_40, 0);
     }
     if (settings_button_) {
         lv_obj_set_style_border_width(settings_button_, focus_ == FocusTarget::Settings ? 2 : 1, 0);
@@ -1877,7 +1978,49 @@ void AppleScreen::show_gallery_mode(GalleryKind kind) {
     open_gallery(kind);
 }
 
+void AppleScreen::open_galleries_menu() {
+    if (mode_ != ScreenMode::Prompt || busy_ || !gallery_menu_overlay_) {
+        return;
+    }
+    gallery_menu_selection_ = 0;
+    gallery_menu_open_ = true;
+    lv_obj_move_foreground(gallery_menu_overlay_);
+    lv_obj_remove_flag(gallery_menu_overlay_, LV_OBJ_FLAG_HIDDEN);
+    refresh_galleries_menu();
+}
+
+void AppleScreen::close_galleries_menu() {
+    gallery_menu_open_ = false;
+    if (gallery_menu_overlay_ && lv_obj_is_valid(gallery_menu_overlay_)) {
+        lv_obj_add_flag(gallery_menu_overlay_, LV_OBJ_FLAG_HIDDEN);
+    }
+}
+
+void AppleScreen::refresh_galleries_menu() {
+    if (!gallery_menu_ai_row_ || !gallery_menu_photos_row_) {
+        return;
+    }
+    const auto palette = view::palette(view_model().is_dark_mode());
+    const auto style_row = [&](lv_obj_t* row, bool selected) {
+        if (!row) {
+            return;
+        }
+        lv_obj_set_style_border_width(row, selected ? 2 : 1, 0);
+        lv_obj_set_style_border_color(row, selected ? palette.primary : palette.border, 0);
+        lv_obj_set_style_border_opa(row, selected ? LV_OPA_COVER : LV_OPA_40, 0);
+    };
+    style_row(gallery_menu_ai_row_, gallery_menu_selection_ == 0);
+    style_row(gallery_menu_photos_row_, gallery_menu_selection_ == 1);
+}
+
+void AppleScreen::activate_gallery_menu_selection() {
+    const bool ai = gallery_menu_selection_ == 0;
+    close_galleries_menu();
+    open_gallery(ai ? GalleryKind::Ai : GalleryKind::Media);
+}
+
 void AppleScreen::open_gallery(GalleryKind kind) {
+    close_galleries_menu();
     gallery_kind_ = kind;
     mode_ = ScreenMode::Gallery;
     view_model().set_camera_capture_active(false);
@@ -2138,20 +2281,12 @@ void AppleScreen::capture_button_cb(lv_event_t* event) {
     screen->capture_photo();
 }
 
-void AppleScreen::ai_gallery_button_cb(lv_event_t* event) {
+void AppleScreen::galleries_button_cb(lv_event_t* event) {
     auto* screen = static_cast<AppleScreen*>(lv_event_get_user_data(event));
     if (!screen) {
         return;
     }
-    screen->open_gallery(GalleryKind::Ai);
-}
-
-void AppleScreen::media_gallery_button_cb(lv_event_t* event) {
-    auto* screen = static_cast<AppleScreen*>(lv_event_get_user_data(event));
-    if (!screen) {
-        return;
-    }
-    screen->open_gallery(GalleryKind::Media);
+    screen->open_galleries_menu();
 }
 
 void AppleScreen::chat_button_cb(lv_event_t* event) {
@@ -2162,12 +2297,38 @@ void AppleScreen::chat_button_cb(lv_event_t* event) {
     screen->view_model().show_chat_page();
 }
 
+void AppleScreen::autobot_button_cb(lv_event_t* event) {
+    auto* screen = static_cast<AppleScreen*>(lv_event_get_user_data(event));
+    if (!screen) {
+        return;
+    }
+    screen->view_model().show_autobot_page();
+}
+
 void AppleScreen::falcon_button_cb(lv_event_t* event) {
     auto* screen = static_cast<AppleScreen*>(lv_event_get_user_data(event));
     if (!screen) {
         return;
     }
     screen->view_model().show_falcon_page();
+}
+
+void AppleScreen::gallery_menu_ai_cb(lv_event_t* event) {
+    auto* screen = static_cast<AppleScreen*>(lv_event_get_user_data(event));
+    if (!screen) {
+        return;
+    }
+    screen->close_galleries_menu();
+    screen->open_gallery(GalleryKind::Ai);
+}
+
+void AppleScreen::gallery_menu_photos_cb(lv_event_t* event) {
+    auto* screen = static_cast<AppleScreen*>(lv_event_get_user_data(event));
+    if (!screen) {
+        return;
+    }
+    screen->close_galleries_menu();
+    screen->open_gallery(GalleryKind::Media);
 }
 
 void AppleScreen::gallery_close_button_cb(lv_event_t* event) {

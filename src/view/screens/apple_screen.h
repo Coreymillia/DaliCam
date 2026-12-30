@@ -45,11 +45,11 @@ private:
 
     enum class FocusTarget {
         Prompt,
-        AiGallery,
-        MediaGallery,
-        Capture,
+        Galleries,
         Settings,
+        Capture,
         Chat,
+        AutoBot,
         Falcon,
     };
 
@@ -116,6 +116,10 @@ private:
     void set_gallery_preview_image(const std::filesystem::path& image_path);
     void open_settings();
     void open_gallery(GalleryKind kind);
+    void open_galleries_menu();
+    void close_galleries_menu();
+    void refresh_galleries_menu();
+    void activate_gallery_menu_selection();
     void select_gallery_item(std::size_t index);
     void step_gallery_selection(int step);
     void step_gallery_day(int direction);
@@ -124,10 +128,12 @@ private:
     std::string gallery_title() const;
     static void settings_button_cb(lv_event_t* event);
     static void capture_button_cb(lv_event_t* event);
-    static void ai_gallery_button_cb(lv_event_t* event);
-    static void media_gallery_button_cb(lv_event_t* event);
+    static void galleries_button_cb(lv_event_t* event);
     static void chat_button_cb(lv_event_t* event);
+    static void autobot_button_cb(lv_event_t* event);
     static void falcon_button_cb(lv_event_t* event);
+    static void gallery_menu_ai_cb(lv_event_t* event);
+    static void gallery_menu_photos_cb(lv_event_t* event);
     static void gallery_close_button_cb(lv_event_t* event);
     static void gallery_item_cb(lv_event_t* event);
     static void gallery_overlay_activity_cb(lv_event_t* event);
@@ -153,10 +159,14 @@ private:
     lv_obj_t* toolbar_row_{nullptr};
     lv_obj_t* settings_button_{nullptr};
     lv_obj_t* capture_button_{nullptr};
-    lv_obj_t* ai_gallery_button_{nullptr};
-    lv_obj_t* media_gallery_button_{nullptr};
+    lv_obj_t* galleries_button_{nullptr};
     lv_obj_t* chat_button_{nullptr};
+    lv_obj_t* autobot_button_{nullptr};
     lv_obj_t* falcon_button_{nullptr};
+    lv_obj_t* gallery_menu_overlay_{nullptr};
+    lv_obj_t* gallery_menu_panel_{nullptr};
+    lv_obj_t* gallery_menu_ai_row_{nullptr};
+    lv_obj_t* gallery_menu_photos_row_{nullptr};
     lv_obj_t* gallery_card_{nullptr};
     lv_obj_t* gallery_header_{nullptr};
     lv_obj_t* gallery_footer_{nullptr};
@@ -188,7 +198,9 @@ private:
     GalleryKind gallery_kind_{GalleryKind::Ai};
     ConfirmAction confirm_action_{ConfirmAction::None};
     FocusTarget focus_{FocusTarget::Prompt};
-    FocusTarget last_toolbar_focus_{FocusTarget::AiGallery};
+    FocusTarget last_toolbar_focus_{FocusTarget::Galleries};
+    bool gallery_menu_open_{false};
+    std::size_t gallery_menu_selection_{0};
     ScreenMode mode_{ScreenMode::Prompt};
     std::size_t gallery_selected_index_{0};
     bool live_preview_active_{false};

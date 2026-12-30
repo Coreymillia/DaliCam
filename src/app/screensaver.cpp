@@ -456,6 +456,9 @@ void Screensaver::advance_slide() {
 }
 
 std::string Screensaver::effective_mode() const {
+    if (view_model_.current_page() == model::AppPage::AutoBot) {
+        return "off";
+    }
     if (view_model_.is_read_mode()) {
         return "off";
     }

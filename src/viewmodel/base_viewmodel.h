@@ -55,6 +55,7 @@ public:
     void show_game_page();
     void show_word_game_page();
     void show_falcon_page();
+    void show_autobot_page();
     void show_page(model::AppPage page);
     void toggle_page();
     void increment_counter();

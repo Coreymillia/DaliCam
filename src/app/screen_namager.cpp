@@ -9,6 +9,7 @@
 #include "adventure_image.h"
 #include "apple_screen.h"
 #include "butter_screen.h"
+#include "autobot_screen.h"
 #include "chat_screen.h"
 #include "falcon_screen.h"
 #include "linux_input.h"
@@ -124,6 +125,12 @@ void ScreenManager::show_word_game_screen() {
 void ScreenManager::show_falcon_screen() {
     load_screen(std::make_unique<screen::FalconScreen>(view_model_, assets_, paths_));
     loaded_page_ = model::AppPage::Falcon;
+    has_loaded_page_ = true;
+}
+
+void ScreenManager::show_autobot_screen() {
+    load_screen(std::make_unique<screen::AutoBotScreen>(view_model_, assets_, settings_, paths_));
+    loaded_page_ = model::AppPage::AutoBot;
     has_loaded_page_ = true;
 }
 
@@ -246,6 +253,12 @@ void ScreenManager::flush_requested_page() {
     }
     if (requested_page_ == model::AppPage::Falcon) {
         show_falcon_screen();
+        pending_capture_ = false;
+        pending_gallery_ = false;
+        return;
+    }
+    if (requested_page_ == model::AppPage::AutoBot) {
+        show_autobot_screen();
         pending_capture_ = false;
         pending_gallery_ = false;
         return;
