@@ -9,6 +9,7 @@
 #include "camera_capture.h"
 #include "../app/adventure_image.h"
 #include "../app/autobot_engine.h"
+#include "../app/autobot_groq_quota.h"
 #include "../app/autobot_quota.h"
 #include "../app/autobot_trivia.h"
 #include "../app/chat_client.h"
@@ -3805,6 +3806,28 @@ bool ImageViewerServer::handle_client(int client_fd) {
         if (const auto it = fields.find("groq_api_key"); it != fields.end() && !it->second.empty()) {
             settings.groq_api_key = it->second;
         }
+        if (const auto it = fields.find("autobot_groq_model"); it != fields.end()) {
+            settings.autobot_groq_model =
+                app::Settings::normalize_autobot_groq_model(trim(it->second));
+        }
+        if (const auto it = fields.find("autobot_groq_soft_limit"); it != fields.end()) {
+            std::uint32_t parsed = 0;
+            if (!parse_uint32(it->second, parsed) ||
+                parsed < app::kAutoBotMinGroqSoftLimit ||
+                parsed > app::kAutoBotMaxGroqSoftLimit) {
+                const auto body = build_settings_page(
+                    settings,
+                    latest_image_any(),
+                    message_box("Save failed",
+                                "AutoBot switch-at must be between " +
+                                    std::to_string(app::kAutoBotMinGroqSoftLimit) + " and " +
+                                    std::to_string(app::kAutoBotMaxGroqSoftLimit) +
+                                    " requests per model.",
+                                false));
+                return send_text(client_fd, 400, "Bad Request", "text/html; charset=utf-8", body);
+            }
+            settings.autobot_groq_soft_limit = parsed;
+        }
         if (const auto it = fields.find("autobot_chat_provider"); it != fields.end() && !it->second.empty()) {
             const auto normalized = lowercase(trim(it->second));
             if (app::Settings::is_supported_autobot_chat_provider(normalized)) {
@@ -3814,6 +3837,14 @@ bool ImageViewerServer::handle_client(int client_fd) {
         if (const auto it = fields.find("autobot_chat_model"); it != fields.end()) {
             settings.autobot_chat_model = app::Settings::normalize_autobot_chat_model(
                 settings.autobot_chat_provider, it->second);
+        }
+        if (settings.autobot_chat_provider == "groq") {
+            if (fields.find("autobot_groq_model") != fields.end()) {
+                settings.autobot_chat_model = settings.autobot_groq_model;
+            }
+            else if (app::Settings::is_supported_autobot_groq_model(settings.autobot_chat_model)) {
+                settings.autobot_groq_model = settings.autobot_chat_model;
+            }
         }
         if (const auto it = fields.find("autobot_mode"); it != fields.end() && !it->second.empty()) {
             const auto normalized = lowercase(trim(it->second));
@@ -3841,7 +3872,7 @@ bool ImageViewerServer::handle_client(int client_fd) {
                     message_box("Save failed",
                                 "AutoBot requests per day must be between 1 and " +
                                     std::to_string(app::kAutoBotMaxRequestsPerDay) +
-                                    ". The free Groq tier caps at 100/day; set a higher value only if your Groq key has paid capacity.",
+                                    ". The free Groq tier provides about 100 requests/day per model across three models (~300/day total); set a higher value only if your Groq key has paid capacity.",
                                 false));
                 return send_text(client_fd, 400, "Bad Request", "text/html; charset=utf-8", body);
             }
@@ -3942,7 +3973,7 @@ bool ImageViewerServer::handle_client(int client_fd) {
         if (settings.autobot_requests_per_day > app::kAutoBotFreeRequestsPerDay) {
             autobot_warning =
                 " AutoBot request limit is " + std::to_string(settings.autobot_requests_per_day) +
-                " per day, above the Groq free tier of 100/day. Make sure your Groq key has paid capacity.";
+                " per day, above the Groq free tier of ~300/day across three models. Make sure your Groq key has paid capacity.";
         }
         const auto body = build_settings_page(
             settings,
@@ -5948,11 +5979,23 @@ std::string ImageViewerServer::build_settings_page(
          << (settings.groq_api_key.empty() ? " open" : "") << ">"
          << "<summary>AutoBot (Groq)</summary>"
          << "<div class=\"message warn\" style=\"margin-bottom:10px\"><strong>Groq free-tier request limit warning</strong>"
-         << "<div>A free Groq API key is limited to about <strong>100 requests per day</strong>. AutoBot lets you raise this limit for paid/upgraded Groq keys or for your own tracking, but requests above 100/day (or whatever limit your plan allows) will only work if your Groq key has paid capacity. The AutoBot Groq key is separate from the main image/chat API keys and is used only inside AutoBot.</div></div>"
+         << "<div>A free Groq API key provides about <strong>100 requests/day per model</strong> across the three AutoBot models (GPT-OSS 20B, GPT-OSS 120B, QWEN3.8 27B), for roughly <strong>300 requests/day total</strong>. AutoBot fails over across the three models when one reaches its switch cap or a 429. Raise the requests/day limit above 300 only if your Groq key has paid capacity. The AutoBot Groq key is separate from the main image/chat API keys and is used only inside AutoBot.</div></div>"
          << "<div class=\"row\"><div><label for=\"groq_api_key\">Groq API key (AutoBot only)</label>"
          << "<input id=\"groq_api_key\" name=\"groq_api_key\" type=\"password\" value=\"\" placeholder=\"Leave blank to keep the current key\" autocomplete=\"off\" spellcheck=\"false\">"
          << "<div class=\"small\">Status: <strong>" << (settings.groq_api_key.empty() ? "not configured" : "key configured") << "</strong></div></div>"
-         << "<div><label for=\"autobot_chat_provider\">AutoBot chat provider</label><select id=\"autobot_chat_provider\" name=\"autobot_chat_provider\">";
+         << "<div><label for=\"autobot_groq_model\">AutoBot Groq model (preferred)</label><select id=\"autobot_groq_model\" name=\"autobot_groq_model\">";
+    for (const auto& model : app::kAutoBotGroqModels) {
+        html << "<option value=\"" << escape_html(model.id) << "\""
+             << select_option(std::string(model.id), settings.autobot_groq_model) << ">"
+             << escape_html(model.label) << "</option>";
+    }
+    html << "</select></div></div>"
+         << "<div class=\"row\"><div><label for=\"autobot_groq_soft_limit\">Switch model at (per model)</label>"
+         << "<input id=\"autobot_groq_soft_limit\" name=\"autobot_groq_soft_limit\" type=\"number\" min=\""
+         << app::kAutoBotMinGroqSoftLimit << "\" max=\"" << app::kAutoBotMaxGroqSoftLimit
+         << "\" step=\"5\" value=\"" << settings.autobot_groq_soft_limit << "\"></div>"
+         << "<div class=\"small\">When a model reaches this count (or returns HTTP 429), AutoBot tries the next model. Default 90 leaves 10 requests of headroom per model.</div></div>"
+         << "<div class=\"row\"><div><label for=\"autobot_chat_provider\">AutoBot chat provider</label><select id=\"autobot_chat_provider\" name=\"autobot_chat_provider\">";
     for (const auto index : {std::size_t{0}, std::size_t{1}, std::size_t{2}, std::size_t{3}, std::size_t{4}}) {
         html << "<option value=\"" << app::kAutoBotChatProviderIds[index] << "\""
              << select_option(app::kAutoBotChatProviderIds[index], settings.autobot_chat_provider)
@@ -5988,7 +6031,9 @@ std::string ImageViewerServer::build_settings_page(
          << "<input id=\"autobot_nws_mix_per_day\" name=\"autobot_nws_mix_per_day\" type=\"number\" min=\"0\" max=\""
          << app::kAutoBotMaxNwsMixPerDay << "\" step=\"1\" value=\""
          << settings.autobot_nws_mix_per_day << "\"></div></div>"
-         << "<div class=\"small\">The free Groq tier maxes out at 100 requests/day. Higher limits are allowed for paid keys; AutoBot chat can instead use the selected DaliCam chat provider/model without consuming Groq requests.</div>"
+         << "<div class=\"small\">The free Groq tier provides about 100 requests/day per model across the three models (~300/day total). Higher limits are allowed for paid keys; AutoBot chat can instead use the selected DaliCam chat provider/model without consuming Groq requests.</div>"
+         << "<div class=\"small\">AutoBot prefers " << escape_html(settings.autobot_groq_model)
+         << " and fails over to the other two Groq models automatically.</div>"
          << "<div class=\"row\"><div><label for=\"autobot_latitude\">Latitude</label>"
          << "<input id=\"autobot_latitude\" name=\"autobot_latitude\" type=\"text\" value=\""
          << escape_html(settings.autobot_latitude) << "\" placeholder=\"e.g. 40.7128\" autocomplete=\"off\"></div>"
@@ -5997,7 +6042,9 @@ std::string ImageViewerServer::build_settings_page(
          << escape_html(settings.autobot_longitude) << "\" placeholder=\"e.g. -74.0060\" autocomplete=\"off\"></div></div>"
          << "<div class=\"small\">Coordinates enable free NWS forecast/alerts for the AutoBot Mode 6 window sky and NWS content source. Leave blank to disable weather context.</div>"
          << "<datalist id=\"autobot-model-options\">";
-    html << "<option value=\"" << app::kAutoBotGroqModel << "\"></option>";
+    for (const auto& model : app::kAutoBotGroqModels) {
+        html << "<option value=\"" << escape_html(model.id) << "\"></option>";
+    }
     auto append_model_datalist = [&](const auto& models) {
         for (const auto& model : models) {
             html << "<option value=\"" << escape_html(model.id) << "\"></option>";
@@ -6528,8 +6575,23 @@ std::string ImageViewerServer::build_autobot_page(std::optional<std::string> mes
     (void) platform::autobot::load_trivia(root, trivia, store_error);
     (void) platform::autobot::load_history(root, history, store_error);
 
-    const auto today = app::autobot_quota::utc_day_key(std::time(nullptr));
-    const auto used = memory.day_key == today ? memory.day_count : 0u;
+    app::autobot_groq_quota::State quota;
+    (void) app::autobot_groq_quota::load(root, quota, store_error);
+    const auto now_epoch = std::time(nullptr);
+    if (app::autobot_groq_quota::tick(quota, now_epoch)) {
+        std::string quota_save_error;
+        (void) app::autobot_groq_quota::save(root, quota, quota_save_error);
+    }
+    const auto used = app::autobot_groq_quota::total_used(quota);
+    std::string quota_models_text;
+    for (std::size_t index = 0; index < app::kAutoBotGroqModelCount; ++index) {
+        if (index > 0) {
+            quota_models_text += " • ";
+        }
+        quota_models_text += std::string(app::kAutoBotGroqModels[index].label) + " " +
+                             std::to_string(app::autobot_groq_quota::used(quota, index)) + "/" +
+                             std::to_string(app::autobot_groq_quota::limit(quota, index));
+    }
     const auto provider_id = settings.autobot_chat_provider.empty()
                                  ? std::string("groq")
                                  : settings.autobot_chat_provider;
@@ -6609,13 +6671,15 @@ code{background:#222;padding:2px 5px;border-radius:4px;}
     if (settings.autobot_requests_per_day > app::kAutoBotFreeRequestsPerDay) {
         html << "<div class=\"message warn\"><strong>Groq paid-tier limit warning</strong><div>AutoBot requests/day is set to "
              << settings.autobot_requests_per_day
-             << ", above the free Groq tier of 100/day. Make sure your Groq key has paid capacity.</div></div>\n";
+             << ", above the free Groq tier of ~300/day across three models. Make sure your Groq key has paid capacity.</div></div>\n";
     }
 
+    const std::string chat_model_display =
+        provider_id == "groq" ? settings.autobot_groq_model : settings.autobot_chat_model;
     html << R"HTML(<div class="layout">
 <div class="card">
 <div class="section-title"><strong>AutoBot Chat</strong><span class="small">)HTML"
-         << escape_html(provider_name) << " • " << escape_html(settings.autobot_chat_model)
+         << escape_html(provider_name) << " • " << escape_html(chat_model_display)
          << " • key " << escape_html(api_key_status) << R"HTML(</span></div>
 <div class="small">This chat uses AutoBot's own provider/model setting. Groq is available only inside AutoBot settings; choosing another configured DaliCam chat provider does not consume Groq requests.</div>
 <div id="autobotMessages" style="margin-top:12px;max-height:460px;overflow-y:auto;">
@@ -6668,10 +6732,17 @@ code{background:#222;padding:2px 5px;border-radius:4px;}
          << (settings.groq_api_key.empty() ? "not configured" : "configured")
          << R"HTML(</dd>
 <dt>AutoBot chat</dt><dd>)HTML"
-         << escape_html(provider_name) << " / " << escape_html(settings.autobot_chat_model)
+         << escape_html(provider_name) << " / " << escape_html(chat_model_display)
          << R"HTML(</dd>
-<dt>Requests today</dt><dd>)HTML"
+<dt>Groq model</dt><dd>)HTML"
+         << escape_html(settings.autobot_groq_model) << " (switch at "
+         << settings.autobot_groq_soft_limit << "/model)"
+         << R"HTML(</dd>
+<dt>Quota counter</dt><dd>)HTML"
          << used << " / " << settings.autobot_requests_per_day
+         << R"HTML(</dd>
+<dt>Per-model quota</dt><dd>)HTML"
+         << escape_html(quota_models_text)
          << R"HTML(</dd>
 <dt>NWS coordinates</dt><dd>)HTML"
          << (settings.autobot_latitude.empty() || settings.autobot_longitude.empty()

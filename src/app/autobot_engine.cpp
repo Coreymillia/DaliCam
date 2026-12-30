@@ -8,6 +8,7 @@
 
 #include "autobot_brain.h"
 #include "autobot_content.h"
+#include "autobot_groq_quota.h"
 #include "autobot_quota.h"
 #include "autobot_trivia.h"
 #include "chat_client.h"
@@ -17,6 +18,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <ctime>
+#include <filesystem>
 #include <fstream>
 #include <sstream>
 #include <string>
@@ -113,6 +115,173 @@ app::ChatProvider chat_provider_from_autobot_id(std::string_view id,
     return fallback;
 }
 
+struct GroqRequestOutcome {
+    GroqCompletionResult groq;
+    bool cancelled{false};
+    bool budget_exhausted{false};
+    bool all_models_exhausted{false};
+    std::string error;
+    std::uint32_t day_count{0};
+};
+
+void sync_quota_to_memory(platform::autobot::Memory& memory,
+                          const autobot_groq_quota::State& quota,
+                          std::time_t now) {
+    memory.day_count = autobot_groq_quota::total_used(quota);
+    if (now > 0) {
+        memory.day_key = autobot_quota::utc_day_key(now);
+        memory.quota_epoch = static_cast<std::uint32_t>(now);
+    }
+}
+
+void seed_quota_from_memory(const std::filesystem::path& autobot_root,
+                            const platform::autobot::Memory& memory,
+                            autobot_groq_quota::State& quota,
+                            std::time_t now,
+                            bool& changed) {
+    std::error_code fs_error;
+    if (std::filesystem::exists(autobot_groq_quota::quota_file(autobot_root), fs_error) ||
+        fs_error || now <= 0 || memory.day_count == 0) {
+        return;
+    }
+    if (memory.day_key != autobot_quota::utc_day_key(now)) {
+        return;
+    }
+    auto& model0 = quota.models[0];
+    model0.used = static_cast<std::uint16_t>(
+        std::min<std::uint32_t>(memory.day_count, model0.limit));
+    model0.day_key = autobot_quota::utc_day_key(now);
+    changed = true;
+}
+
+std::uint16_t clamped_soft_limit(const Settings& settings) {
+    return static_cast<std::uint16_t>(std::clamp<std::uint32_t>(
+        settings.autobot_groq_soft_limit,
+        kAutoBotMinGroqSoftLimit,
+        kAutoBotMaxGroqSoftLimit));
+}
+
+GroqRequestOutcome run_autobot_groq_request(
+    const Settings& settings,
+    const Paths& paths,
+    platform::autobot::Memory& memory,
+    const std::vector<GroqMessage>& messages,
+    int max_completion_tokens,
+    double temperature,
+    const std::atomic_bool* cancelled) {
+    GroqRequestOutcome outcome;
+    if (cancelled && cancelled->load()) {
+        outcome.cancelled = true;
+        outcome.error = "Cancelled";
+        return outcome;
+    }
+    const auto now = std::time(nullptr);
+    const auto now_epoch = now > 0 ? now : static_cast<std::time_t>(memory.quota_epoch);
+    const auto root = paths.autobot_dir();
+    autobot_groq_quota::State quota;
+    std::string quota_error;
+    (void) autobot_groq_quota::load(root, quota, quota_error);
+    bool changed = false;
+    seed_quota_from_memory(root, memory, quota, now_epoch, changed);
+    changed = autobot_groq_quota::tick(quota, now_epoch) || changed;
+    if (changed) {
+        (void) autobot_groq_quota::save(root, quota, quota_error);
+    }
+    sync_quota_to_memory(memory, quota, now_epoch);
+    outcome.day_count = memory.day_count;
+
+    if (settings.autobot_requests_per_day > 0 &&
+        memory.day_count >= settings.autobot_requests_per_day) {
+        outcome.budget_exhausted = true;
+        outcome.error = "Daily limit reached";
+        return outcome;
+    }
+    const auto soft_limit = clamped_soft_limit(settings);
+    if (!autobot_groq_quota::any_capacity(quota, soft_limit)) {
+        outcome.all_models_exhausted = true;
+        outcome.groq.http_code = 429;
+        outcome.error = "All Groq models at daily limit";
+        return outcome;
+    }
+
+    const auto preferred = static_cast<std::size_t>(
+        autoBotGroqModelIndex(settings.autobot_groq_model)) % kAutoBotGroqModelCount;
+    bool attempted = false;
+    bool any429 = false;
+    bool only_limit_failures = true;
+    int last_code = 0;
+    std::string last_error;
+    for (std::size_t offset = 0; offset < kAutoBotGroqModelCount; ++offset) {
+        const auto index = (preferred + offset) % kAutoBotGroqModelCount;
+        if (!autobot_groq_quota::has_capacity(quota, index, soft_limit)) {
+            continue;
+        }
+        attempted = true;
+        const auto& model = kAutoBotGroqModels[index];
+        auto groq = groq_chat_completion_messages(settings.groq_api_key,
+                                                  messages,
+                                                  max_completion_tokens,
+                                                  temperature,
+                                                  paths.temp_dir(),
+                                                  model.id);
+        changed = autobot_groq_quota::apply_response(quota,
+                                                     index,
+                                                     groq.http_code,
+                                                     groq.quota_limit,
+                                                     groq.quota_remaining,
+                                                     groq.quota_used,
+                                                     groq.quota_reset_seconds,
+                                                     groq.quota_retry_seconds,
+                                                     now_epoch);
+        if (groq.http_code == 400 || groq.http_code == 404) {
+            changed = autobot_groq_quota::mark_model_full(quota, index, now_epoch, 3600) ||
+                      changed;
+        }
+        if (changed) {
+            (void) autobot_groq_quota::save(root, quota, quota_error);
+        }
+        sync_quota_to_memory(memory, quota, now_epoch);
+        outcome.day_count = memory.day_count;
+        if (cancelled && cancelled->load()) {
+            outcome.cancelled = true;
+            outcome.error = "Cancelled";
+            return outcome;
+        }
+        if (groq.ok && !groq.content.empty()) {
+            outcome.groq = std::move(groq);
+            return outcome;
+        }
+        outcome.groq = groq;
+        last_code = groq.http_code;
+        last_error = groq.error.empty() ? std::string("Groq request failed") : groq.error;
+        if (groq.http_code == 429) {
+            any429 = true;
+            continue;
+        }
+        if (groq.http_code == 400 || groq.http_code == 404) {
+            continue;
+        }
+        if (groq.http_code == 200) {
+            only_limit_failures = false;
+            continue;
+        }
+        outcome.error = last_error;
+        outcome.groq.http_code = groq.http_code;
+        return outcome;
+    }
+
+    outcome.error = last_error.empty() ? std::string("All Groq models at daily limit")
+                                       : last_error;
+    outcome.groq.http_code = any429 ? 429 : last_code;
+    if (!attempted || any429 || only_limit_failures) {
+        outcome.all_models_exhausted = true;
+        if (outcome.error.empty()) {
+            outcome.error = "All Groq models at daily limit";
+        }
+    }
+    return outcome;
+}
+
 } // namespace
 
 AutoBotEngine::AutoBotEngine(const Paths& paths, const Settings& settings)
@@ -137,8 +306,19 @@ void AutoBotEngine::load_state() {
     }
     if (now > 0) {
         ++memory_.boot_count;
-        autobot_quota::roll_day(memory_, now);
     }
+    autobot_groq_quota::State quota;
+    std::string quota_error;
+    (void) autobot_groq_quota::load(root, quota, quota_error);
+    bool quota_changed = false;
+    seed_quota_from_memory(root, memory_, quota, now, quota_changed);
+    if (now > 0) {
+        quota_changed = autobot_groq_quota::tick(quota, now) || quota_changed;
+    }
+    if (quota_changed) {
+        (void) autobot_groq_quota::save(root, quota, quota_error);
+    }
+    sync_quota_to_memory(memory_, quota, now);
     first_of_boot_ = true;
     save_memory();
 }
@@ -181,6 +361,7 @@ AutoBotChatResult send_autobot_chat_request(const Settings& settings,
                                             std::string_view user_text,
                                             const std::atomic_bool* cancelled) {
     AutoBotChatResult result;
+    result.day_count = memory.day_count;
     if (cancelled && cancelled->load()) {
         result.status = AutoBotChatResult::Status::Cancelled;
         return result;
@@ -210,19 +391,6 @@ AutoBotChatResult send_autobot_chat_request(const Settings& settings,
             result.chat = chat;
             return result;
         }
-        const auto now = std::time(nullptr);
-        const auto now_epoch = now > 0 ? now : static_cast<std::time_t>(memory.quota_epoch);
-        (void) autobot_quota::roll_day(memory, now_epoch);
-        if (autobot_quota::remaining_requests(memory, settings.autobot_requests_per_day) == 0 ||
-            !autobot_quota::reserve(memory, settings.autobot_requests_per_day, now_epoch)) {
-            result.status = AutoBotChatResult::Status::SkippedQuota;
-            result.error = "Daily limit reached";
-            result.day_count = memory.day_count;
-            result.chat = chat;
-            return result;
-        }
-        result.day_count = memory.day_count;
-
         std::vector<GroqMessage> messages;
         messages.push_back(GroqMessage{"system", system_prompt});
         std::size_t start = chat.messages.size() > platform::autobot::kChatHistoryLimit
@@ -238,28 +406,34 @@ AutoBotChatResult send_autobot_chat_request(const Settings& settings,
             }
         }
         messages.push_back(GroqMessage{"user", message});
-        const auto groq = groq_chat_completion_messages(
-            settings.groq_api_key,
-            messages,
-            kAutoBotChatMaxCompletionTokens,
-            -1.0,
-            paths.temp_dir(),
-            settings.autobot_chat_model.empty() ? std::string(kAutoBotGroqModel)
-                                                : settings.autobot_chat_model);
-        result.http_code = groq.http_code;
-        result.day_count = memory.day_count;
-        if (cancelled && cancelled->load()) {
+        const auto outcome = run_autobot_groq_request(settings,
+                                                      paths,
+                                                      memory,
+                                                      messages,
+                                                      kAutoBotChatMaxCompletionTokens,
+                                                      -1.0,
+                                                      cancelled);
+        result.http_code = outcome.groq.http_code;
+        result.day_count = outcome.day_count;
+        if (outcome.cancelled || (cancelled && cancelled->load())) {
             result.status = AutoBotChatResult::Status::Cancelled;
             result.chat = chat;
             return result;
         }
-        if (!groq.ok) {
-            result.status = AutoBotChatResult::Status::Failed;
-            result.error = groq.error;
+        if (outcome.budget_exhausted || outcome.all_models_exhausted) {
+            result.status = AutoBotChatResult::Status::SkippedQuota;
+            result.error = outcome.error.empty() ? std::string("Daily limit reached")
+                                                 : outcome.error;
             result.chat = chat;
             return result;
         }
-        reply = groq.content;
+        if (!outcome.groq.ok) {
+            result.status = AutoBotChatResult::Status::Failed;
+            result.error = outcome.error.empty() ? outcome.groq.error : outcome.error;
+            result.chat = chat;
+            return result;
+        }
+        reply = outcome.groq.content;
     }
     else {
         const auto provider = chat_provider_from_autobot_id(provider_id, app::ChatProvider::Gemini);
@@ -370,6 +544,7 @@ AutoBotChatResult AutoBotEngine::generate_chat(std::string_view user_text,
 AutoBotTriviaResult AutoBotEngine::generate_trivia(std::uint8_t category,
                                                     const std::atomic_bool& cancelled) {
     AutoBotTriviaResult result;
+    result.day_count = memory_.day_count;
     if (cancelled.load()) {
         result.status = AutoBotTriviaResult::Status::Cancelled;
         return result;
@@ -392,51 +567,39 @@ AutoBotTriviaResult AutoBotEngine::generate_trivia(std::uint8_t category,
     std::string load_error;
     (void) platform::autobot::load_trivia(paths_.autobot_dir(), trivia_, load_error);
 
-    const auto now = std::time(nullptr);
-    const auto now_epoch = now > 0 ? now : session_start_;
-    const bool rolled = autobot_quota::roll_day(memory_, now_epoch);
-    if (rolled) {
-        save_memory();
-    }
-    if (autobot_quota::remaining_requests(memory_,
-                                          settings_.autobot_requests_per_day) == 0) {
-        result.status = AutoBotTriviaResult::Status::SkippedQuota;
-        result.error = "Daily limit reached";
-        result.day_count = memory_.day_count;
-        result.trivia = trivia_;
-        return result;
-    }
-    if (!autobot_quota::reserve(memory_, settings_.autobot_requests_per_day, now_epoch)) {
-        result.status = AutoBotTriviaResult::Status::SkippedQuota;
-        result.error = "Daily limit reached";
-        result.day_count = memory_.day_count;
-        result.trivia = trivia_;
-        return result;
-    }
-    save_memory();
-    result.day_count = memory_.day_count;
-
     const auto prompt = build_autobot_trivia_prompt(trivia_, category);
-    const auto groq = groq_chat_completion(settings_.groq_api_key,
-                                           prompt,
-                                           kAutoBotTriviaMaxCompletionTokens,
-                                           0.4,
-                                           paths_.temp_dir());
-    result.http_code = groq.http_code;
-    result.day_count = memory_.day_count;
-    if (cancelled.load()) {
+    std::vector<GroqMessage> messages;
+    messages.push_back(GroqMessage{"user", prompt});
+    const auto outcome = run_autobot_groq_request(settings_,
+                                                  paths_,
+                                                  memory_,
+                                                  messages,
+                                                  kAutoBotTriviaMaxCompletionTokens,
+                                                  0.4,
+                                                  &cancelled);
+    save_memory();
+    result.http_code = outcome.groq.http_code;
+    result.day_count = outcome.day_count;
+    if (outcome.cancelled || cancelled.load()) {
         result.status = AutoBotTriviaResult::Status::Cancelled;
         result.trivia = trivia_;
         return result;
     }
-    if (!groq.ok) {
+    if (outcome.budget_exhausted || outcome.all_models_exhausted) {
+        result.status = AutoBotTriviaResult::Status::SkippedQuota;
+        result.error = outcome.error.empty() ? std::string("Daily limit reached")
+                                             : outcome.error;
+        result.trivia = trivia_;
+        return result;
+    }
+    if (!outcome.groq.ok) {
         result.status = AutoBotTriviaResult::Status::Failed;
-        result.error = groq.error;
+        result.error = outcome.error.empty() ? outcome.groq.error : outcome.error;
         result.trivia = trivia_;
         return result;
     }
 
-    const auto parsed = parse_autobot_trivia_reply(groq.content, category);
+    const auto parsed = parse_autobot_trivia_reply(outcome.groq.content, category);
     if (!parsed.ok) {
         result.status = AutoBotTriviaResult::Status::Failed;
         result.error = parsed.error.empty() ? "Trivia format error" : parsed.error;
@@ -498,6 +661,7 @@ void AutoBotEngine::maybe_refresh_weather(std::time_t now) {
 
 AutoBotGenerationResult AutoBotEngine::generate_thought(const std::atomic_bool& cancelled) {
     AutoBotGenerationResult result;
+    result.day_count = memory_.day_count;
     if (cancelled.load()) {
         result.status = AutoBotGenerationResult::Status::Cancelled;
         return result;
@@ -518,21 +682,6 @@ AutoBotGenerationResult AutoBotEngine::generate_thought(const std::atomic_bool& 
         result.weather = weather_;
         return result;
     }
-    const bool rolled = autobot_quota::roll_day(memory_, now_epoch);
-    if (rolled) {
-        save_memory();
-    }
-    if (autobot_quota::remaining_requests(memory_,
-                                          settings_.autobot_requests_per_day) == 0) {
-        result.status = AutoBotGenerationResult::Status::SkippedQuota;
-        result.error = "Daily limit reached";
-        result.day_count = memory_.day_count;
-        result.weather = weather_;
-        maybe_refresh_weather(now_epoch);
-        result.weather = weather_;
-        return result;
-    }
-
     maybe_refresh_weather(now_epoch);
     result.weather = weather_;
 
@@ -597,36 +746,36 @@ AutoBotGenerationResult AutoBotEngine::generate_thought(const std::atomic_bool& 
 
     const auto prompt = build_autobot_thought_prompt(settings_, memory_, category, context);
 
-    if (!autobot_quota::reserve(memory_, settings_.autobot_requests_per_day, now_epoch)) {
-        result.status = AutoBotGenerationResult::Status::SkippedQuota;
-        result.error = "Daily limit reached";
-        result.day_count = memory_.day_count;
-        result.weather = weather_;
-        return result;
-    }
+    std::vector<GroqMessage> messages;
+    messages.push_back(GroqMessage{"user", prompt});
+    const auto outcome = run_autobot_groq_request(settings_,
+                                                  paths_,
+                                                  memory_,
+                                                  messages,
+                                                  kAutoBotThoughtMaxCompletionTokens,
+                                                  -1.0,
+                                                  &cancelled);
     save_memory();
-    result.day_count = memory_.day_count;
+    result.http_code = outcome.groq.http_code;
+    result.day_count = outcome.day_count;
     result.weather = weather_;
-
-    const auto groq = groq_chat_completion(settings_.groq_api_key,
-                                           prompt,
-                                           kAutoBotThoughtMaxCompletionTokens,
-                                           -1.0,
-                                           paths_.temp_dir());
-    result.http_code = groq.http_code;
-    if (cancelled.load()) {
+    if (outcome.cancelled || cancelled.load()) {
         result.status = AutoBotGenerationResult::Status::Cancelled;
         return result;
     }
-    if (!groq.ok) {
+    if (outcome.budget_exhausted || outcome.all_models_exhausted) {
+        result.status = AutoBotGenerationResult::Status::SkippedQuota;
+        result.error = outcome.error.empty() ? std::string("Daily limit reached")
+                                             : outcome.error;
+        return result;
+    }
+    if (!outcome.groq.ok) {
         result.status = AutoBotGenerationResult::Status::Failed;
-        result.error = groq.error;
-        result.day_count = memory_.day_count;
-        result.weather = weather_;
+        result.error = outcome.error.empty() ? outcome.groq.error : outcome.error;
         return result;
     }
 
-    const auto parsed = parse_autobot_thought_reply(groq.content, category);
+    const auto parsed = parse_autobot_thought_reply(outcome.groq.content, category);
     if (!parsed.ok) {
         result.status = AutoBotGenerationResult::Status::Failed;
         result.error = "Groq reply contained no usable thought";
@@ -684,6 +833,19 @@ std::uint32_t AutoBotEngine::next_delay_seconds(std::time_t now,
                                                         memory_.day_count);
         case AutoBotGenerationResult::Status::SkippedQuota: {
             const auto midnight = autobot_quota::next_utc_midnight(now);
+            if (memory_.day_count < settings_.autobot_requests_per_day) {
+                autobot_groq_quota::State quota;
+                std::string error;
+                (void) autobot_groq_quota::load(paths_.autobot_dir(), quota, error);
+                (void) autobot_groq_quota::tick(quota, now);
+                const auto reset = autobot_groq_quota::next_reset_epoch(
+                    quota, now, clamped_soft_limit(settings_));
+                if (reset > 0 && static_cast<std::time_t>(reset) > now) {
+                    return std::max<std::uint32_t>(
+                        60u,
+                        static_cast<std::uint32_t>(static_cast<std::time_t>(reset) - now) + 2u);
+                }
+            }
             const auto left = midnight > now ? static_cast<std::uint32_t>(midnight - now) : 0u;
             return std::max<std::uint32_t>(60u, left + 2u);
         }

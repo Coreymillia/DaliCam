@@ -289,7 +289,7 @@ std::uint32_t extract_uint_field(std::string_view json, std::string_view key) {
     return found ? value : 0;
 }
 
-int parse_header_int(std::string_view headers, std::string_view name) {
+std::string parse_header_value(std::string_view headers, std::string_view name) {
     const std::string needle = lowercase(std::string(name)) + ":";
     std::size_t cursor = 0;
     while (cursor < headers.size()) {
@@ -299,19 +299,91 @@ int parse_header_int(std::string_view headers, std::string_view name) {
             newline == std::string_view::npos ? std::string_view::npos : newline - cursor);
         const auto normalized = lowercase(trim(std::string(line)));
         if (normalized.rfind(needle, 0) == 0) {
-            try {
-                return std::stoi(trim(normalized.substr(needle.size())));
-            }
-            catch (...) {
-                return -1;
-            }
+            return trim(normalized.substr(needle.size()));
         }
         if (newline == std::string_view::npos) {
             break;
         }
         cursor = newline + 1;
     }
-    return -1;
+    return {};
+}
+
+int parse_header_int(std::string_view headers, std::string_view name) {
+    const auto value = parse_header_value(headers, name);
+    if (value.empty()) {
+        return -1;
+    }
+    try {
+        return std::stoi(value);
+    }
+    catch (...) {
+        return -1;
+    }
+}
+
+// Groq's reset headers use durations such as "1m26.4s", "2h3m", "15m", or plain seconds.
+long parse_header_duration_seconds(std::string_view value) {
+    const auto text = lowercase(trim(std::string(value)));
+    if (text.empty()) {
+        return 0;
+    }
+    double total = 0.0;
+    double number = 0.0;
+    bool have_number = false;
+    bool saw_unit = false;
+    for (std::size_t index = 0; index < text.size(); ++index) {
+        const char ch = text[index];
+        if ((ch >= '0' && ch <= '9') || ch == '.') {
+            if (ch == '.') {
+                continue;
+            }
+            number = number * 10.0 + static_cast<double>(ch - '0');
+            have_number = true;
+            if (index + 1 < text.size() && text[index + 1] == '.') {
+                ++index;
+                double fraction = 0.1;
+                while (index + 1 < text.size() && text[index + 1] >= '0' &&
+                       text[index + 1] <= '9') {
+                    number += static_cast<double>(text[++index] - '0') * fraction;
+                    fraction *= 0.1;
+                }
+            }
+        }
+        else if (ch == 'd' || ch == 'h' || ch == 'm' || ch == 's') {
+            if (!have_number) {
+                number = 0.0;
+            }
+            double multiplier = 1.0;
+            if (ch == 'd') {
+                multiplier = 86400.0;
+            }
+            else if (ch == 'h') {
+                multiplier = 3600.0;
+            }
+            else if (ch == 'm') {
+                multiplier = 60.0;
+            }
+            total += number * multiplier;
+            number = 0.0;
+            have_number = false;
+            saw_unit = true;
+        }
+        else if (ch == ' ' || ch == '\t' || ch == '\r') {
+            continue;
+        }
+        else if (!have_number && !saw_unit) {
+            return 0;
+        }
+    }
+    if (have_number) {
+        total += number;
+    }
+    long seconds = static_cast<long>(total + 0.5);
+    if (seconds < 1 && total > 0.0) {
+        seconds = 1;
+    }
+    return seconds > 0 ? seconds : 0;
 }
 
 } // namespace
@@ -386,8 +458,15 @@ GroqCompletionResult groq_chat_completion_messages(
         number << temperature;
         body.append(number.str());
     }
-    body.append(",\n  \"reasoning_effort\": \"low\"");
-    body.append(",\n  \"reasoning_format\": \"hidden\"");
+    const bool gpt_oss = model_name.find("gpt-oss") != std::string::npos;
+    if (gpt_oss) {
+        body.append(",\n  \"reasoning_effort\": \"low\"");
+        body.append(",\n  \"reasoning_format\": \"hidden\"");
+    }
+    else {
+        // Qwen3 on Groq supports "none" to skip hidden thinking.
+        body.append(",\n  \"reasoning_effort\": \"none\"");
+    }
     body.append("\n}\n");
 
     std::error_code fs_error;
@@ -441,6 +520,11 @@ GroqCompletionResult groq_chat_completion_messages(
     const auto headers = read_text_file(headers_path);
     result.quota_limit = parse_header_int(headers, "x-ratelimit-limit-requests");
     result.quota_remaining = parse_header_int(headers, "x-ratelimit-remaining-requests");
+    result.quota_used = parse_header_int(headers, "x-ratelimit-used-requests");
+    result.quota_reset_seconds = parse_header_duration_seconds(
+        parse_header_value(headers, "x-ratelimit-reset-requests"));
+    result.quota_retry_seconds = parse_header_duration_seconds(
+        parse_header_value(headers, "retry-after"));
 
     const auto response = read_text_file(response_path);
     if (exit_code != 0 || http_code <= 0) {

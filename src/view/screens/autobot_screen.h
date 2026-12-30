@@ -70,6 +70,7 @@ private:
     void refresh_typewriter_display();
     void refresh_scene_frame();
     void refresh_countdown();
+    void refresh_header_status();
     void refresh_mode_ui();
     void refresh_trivia_ui();
     void handle_trivia_key(uint32_t key);
@@ -112,6 +113,7 @@ private:
     std::uint32_t last_countdown_ms_{0};
 
     std::uint64_t last_generation_seen_{0};
+    std::uint32_t quota_used_{0};
     std::time_t next_due_{0};
     bool has_status_result_{false};
     app::AutoBotGenerationResult::Status last_status_{

@@ -21,8 +21,30 @@ inline constexpr std::string_view kAutoBotGroqEndpoint =
     "https://api.groq.com/openai/v1/chat/completions";
 inline constexpr std::string_view kAutoBotGroqModel = "openai/gpt-oss-20b";
 inline constexpr std::string_view kAutoBotGroqProvider = "groq";
-inline constexpr std::uint32_t kAutoBotDefaultRequestsPerDay = 100;
-inline constexpr std::uint32_t kAutoBotFreeRequestsPerDay = 100;
+
+struct AutoBotGroqModelInfo {
+    std::string_view id;
+    std::string_view name;
+    std::string_view label;
+    bool gpt_oss;
+};
+
+// Groq free tier provides separate request quotas per model (observed 100/day
+// per model). AutoBot prefers the selected model, then fails over through the
+// remaining models when a model reaches its switch cap or returns HTTP 429.
+inline constexpr std::array<AutoBotGroqModelInfo, 3> kAutoBotGroqModels = {{
+    {"openai/gpt-oss-20b", "gpt-oss-20b", "GPT-OSS 20B", true},
+    {"openai/gpt-oss-120b", "gpt-oss-120b", "GPT-OSS 120B", true},
+    {"qwen/qwen3.8-27b", "qwen3.8-27b", "QWEN3.8 27B", false},
+}};
+inline constexpr std::size_t kAutoBotGroqModelCount = kAutoBotGroqModels.size();
+inline constexpr std::uint16_t kAutoBotGroqDailyLimit = 100;
+inline constexpr std::uint16_t kAutoBotDefaultGroqSoftLimit = 90;
+inline constexpr std::uint16_t kAutoBotMinGroqSoftLimit = 10;
+inline constexpr std::uint16_t kAutoBotMaxGroqSoftLimit = 100;
+inline constexpr std::uint32_t kAutoBotDefaultRequestsPerDay = 300;
+inline constexpr std::uint32_t kAutoBotFreeRequestsPerDay = 300;
+inline constexpr std::uint32_t kAutoBotLegacyFreeRequestsPerDay = 100;
 inline constexpr std::uint32_t kAutoBotMaxRequestsPerDay = 100000;
 inline constexpr std::uint32_t kAutoBotDefaultNwsMixPerDay = 2;
 inline constexpr std::uint32_t kAutoBotMaxNwsMixPerDay = 1000;
@@ -77,6 +99,26 @@ inline std::string autoBotTrim(std::string value) {
     value.erase(value.begin(), std::find_if(value.begin(), value.end(), not_space));
     value.erase(std::find_if(value.rbegin(), value.rend(), not_space).base(), value.end());
     return value;
+}
+
+inline std::size_t autoBotGroqModelIndex(std::string_view id) {
+    const auto normalized = autoBotTrim(std::string(id));
+    for (std::size_t index = 0; index < kAutoBotGroqModels.size(); ++index) {
+        if (kAutoBotGroqModels[index].id == normalized) {
+            return index;
+        }
+    }
+    return 0;
+}
+
+inline std::string autoBotNormalizeGroqModel(std::string_view id) {
+    const auto normalized = autoBotTrim(std::string(id));
+    for (const auto& model : kAutoBotGroqModels) {
+        if (model.id == normalized) {
+            return std::string(model.id);
+        }
+    }
+    return std::string(kAutoBotGroqModel);
 }
 
 inline bool parseAutoBotCoordinate(std::string_view value,

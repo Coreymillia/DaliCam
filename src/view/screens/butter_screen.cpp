@@ -8,6 +8,7 @@
 
 #include "chat_store.h"
 #include "asset_manager.h"
+#include "autobot_groq_quota.h"
 #include "bindings.h"
 #include "falcon_client.h"
 #include "image_filters.h"
@@ -23,6 +24,7 @@
 #include <array>
 #include <cctype>
 #include <cstdint>
+#include <ctime>
 #include <string>
 #include <string_view>
 
@@ -221,6 +223,7 @@ ButterScreen::ButterScreen(viewmodel::BaseViewModel& view_model,
       selected_autobot_chat_provider_index_(autobot_chat_provider_index_for(settings.autobot_chat_provider)),
       selected_autobot_chat_model_index_(autobot_chat_model_index_for(settings.autobot_chat_provider,
                                                                      settings.autobot_chat_model)),
+      selected_autobot_groq_model_index_(app::autoBotGroqModelIndex(settings.autobot_groq_model)),
       selected_autobot_mode_index_(autobot_mode_index_for(settings.autobot_mode)),
       selected_autobot_source_index_(autobot_content_source_index_for(settings.autobot_content_source)),
       autobot_requests_per_day_(std::clamp(settings.autobot_requests_per_day,
@@ -232,6 +235,10 @@ ButterScreen::ButterScreen(viewmodel::BaseViewModel& view_model,
                                        std::clamp(settings.autobot_requests_per_day,
                                                   1u,
                                                   app::kAutoBotMaxRequestsPerDay))),
+      autobot_groq_soft_limit_(std::clamp<std::uint32_t>(
+          settings.autobot_groq_soft_limit,
+          app::kAutoBotMinGroqSoftLimit,
+          app::kAutoBotMaxGroqSoftLimit)),
       autobot_pause_groq_(settings.autobot_pause_groq),
       chat_provider_explicit_(!settings.chat_provider.empty()) {
     {
@@ -286,6 +293,10 @@ ButterScreen::ButterScreen(viewmodel::BaseViewModel& view_model,
     settings_.voice_mode_enabled = selected_voice_mode_index_ != 0;
     settings_.voice_name = std::string(selected_voice_name());
     settings_.groq_api_key = groq_api_key_buffer_;
+    settings_.autobot_groq_model = std::string(
+        app::kAutoBotGroqModels[std::min<std::size_t>(
+            selected_autobot_groq_model_index_, app::kAutoBotGroqModelCount - 1)].id);
+    settings_.autobot_groq_soft_limit = autobot_groq_soft_limit_;
     settings_.autobot_mode = std::string(selected_autobot_mode());
     settings_.autobot_content_source = std::string(selected_autobot_content_source());
     settings_.autobot_requests_per_day = autobot_requests_per_day_;
@@ -639,6 +650,37 @@ void ButterScreen::build_content(lv_obj_t* content) {
     lv_textarea_set_placeholder_text(autobot_groq_key_textarea_, "Paste Groq key (AutoBot only)");
     lv_textarea_set_cursor_pos(autobot_groq_key_textarea_, LV_TEXTAREA_CURSOR_LAST);
 
+    autobot_groq_model_row_ = make_row("Groq model");
+    autobot_groq_model_dropdown_ = lv_dropdown_create(autobot_groq_model_row_);
+    style_control(autobot_groq_model_dropdown_);
+    {
+        std::string options;
+        for (std::size_t index = 0; index < app::kAutoBotGroqModelCount; ++index) {
+            if (index > 0) {
+                options.push_back('\n');
+            }
+            options.append(app::kAutoBotGroqModels[index].label);
+        }
+        lv_dropdown_set_options(autobot_groq_model_dropdown_, options.c_str());
+    }
+    lv_obj_add_event_cb(autobot_groq_model_dropdown_,
+                        autobot_groq_model_dropdown_changed_cb,
+                        LV_EVENT_VALUE_CHANGED,
+                        this);
+
+    autobot_groq_switch_row_ = make_row("Switch at");
+    autobot_groq_switch_label_ = lv_label_create(autobot_groq_switch_row_);
+    lv_obj_set_width(autobot_groq_switch_label_, 210);
+    lv_label_set_long_mode(autobot_groq_switch_label_, LV_LABEL_LONG_CLIP);
+    lv_obj_set_style_text_align(autobot_groq_switch_label_, LV_TEXT_ALIGN_RIGHT, 0);
+    const lv_font_t* groq_switch_font = assets().load_standard_font(9, app::StandardFontWeight::Regular);
+    lv_obj_set_style_text_font(autobot_groq_switch_label_,
+                               groq_switch_font ? groq_switch_font : &lv_font_montserrat_10,
+                               0);
+    reactive::bind_theme(autobot_groq_switch_label_,
+                         view_model().dark_mode_subject(),
+                         reactive::ThemeRole::Text);
+
     autobot_chat_provider_row_ = make_row("Bot chat");
     autobot_chat_provider_dropdown_ = lv_dropdown_create(autobot_chat_provider_row_);
     style_control(autobot_chat_provider_dropdown_);
@@ -688,6 +730,8 @@ void ButterScreen::build_content(lv_obj_t* content) {
     make_autobot_value_label(autobot_requests_row_, autobot_requests_label_);
     autobot_nws_mix_row_ = make_row("NWS/day");
     make_autobot_value_label(autobot_nws_mix_row_, autobot_nws_mix_label_);
+    autobot_quota_row_ = make_row("Quota");
+    make_autobot_value_label(autobot_quota_row_, autobot_quota_label_);
 
     const auto make_coordinate_row = [&](lv_obj_t*& row, lv_obj_t*& textarea, const char* placeholder) {
         row = make_row("Latitude");
@@ -950,6 +994,12 @@ bool ButterScreen::handle_key(uint32_t key, bool long_pressed) {
             case FocusField::AutoBotLatitude:
             case FocusField::AutoBotLongitude:
                 return false;
+            case FocusField::AutoBotGroqModel:
+                select_previous_autobot_groq_model();
+                return true;
+            case FocusField::AutoBotGroqSwitch:
+                adjust_autobot_groq_soft_limit(-5);
+                return true;
             case FocusField::AutoBotChatProvider:
                 select_previous_autobot_chat_provider();
                 return true;
@@ -1076,6 +1126,12 @@ bool ButterScreen::handle_key(uint32_t key, bool long_pressed) {
             case FocusField::AutoBotLatitude:
             case FocusField::AutoBotLongitude:
                 return false;
+            case FocusField::AutoBotGroqModel:
+                select_next_autobot_groq_model();
+                return true;
+            case FocusField::AutoBotGroqSwitch:
+                adjust_autobot_groq_soft_limit(5);
+                return true;
             case FocusField::AutoBotChatProvider:
                 select_next_autobot_chat_provider();
                 return true;
@@ -1528,6 +1584,9 @@ void ButterScreen::refresh_autobot_display() {
     refresh_autobot_coords_display();
     refresh_autobot_chat_provider_display();
     refresh_autobot_chat_model_display();
+    refresh_autobot_groq_model_display();
+    refresh_autobot_groq_switch_display();
+    refresh_autobot_quota_display();
     refresh_autobot_mode_display();
     refresh_autobot_source_display();
     refresh_autobot_pause_display();
@@ -1583,6 +1642,42 @@ void ButterScreen::refresh_autobot_chat_model_display() {
                              static_cast<uint16_t>(selected_autobot_chat_model_index_));
 }
 
+void ButterScreen::refresh_autobot_groq_model_display() {
+    if (autobot_groq_model_dropdown_) {
+        lv_dropdown_set_selected(
+            autobot_groq_model_dropdown_,
+            static_cast<uint16_t>(std::min<std::size_t>(
+                selected_autobot_groq_model_index_, app::kAutoBotGroqModelCount - 1)));
+    }
+}
+
+void ButterScreen::refresh_autobot_groq_switch_display() {
+    if (autobot_groq_switch_label_) {
+        const std::string text = std::to_string(autobot_groq_soft_limit_);
+        lv_label_set_text(autobot_groq_switch_label_, text.c_str());
+    }
+}
+
+void ButterScreen::refresh_autobot_quota_display() {
+    if (!autobot_quota_label_) {
+        return;
+    }
+    app::autobot_groq_quota::State quota;
+    std::string error;
+    (void) app::autobot_groq_quota::load(paths_.autobot_dir(), quota, error);
+    const auto now = std::time(nullptr);
+    (void) app::autobot_groq_quota::tick(quota, now);
+    const auto total = app::autobot_groq_quota::total_used(quota);
+    const auto m0 = app::autobot_groq_quota::used(quota, 0);
+    const auto m1 = app::autobot_groq_quota::used(quota, 1);
+    const auto m2 = app::autobot_groq_quota::used(quota, 2);
+    const std::string text = std::to_string(total) + "/" +
+                             std::to_string(autobot_requests_per_day_) + " • " +
+                             std::to_string(m0) + "/" + std::to_string(m1) + "/" +
+                             std::to_string(m2);
+    lv_label_set_text(autobot_quota_label_, text.c_str());
+}
+
 void ButterScreen::refresh_autobot_mode_display() {
     if (autobot_mode_dropdown_) {
         lv_dropdown_set_selected(autobot_mode_dropdown_,
@@ -1616,6 +1711,8 @@ void ButterScreen::refresh_autobot_numeric_display() {
         lv_label_set_text(autobot_nws_mix_label_,
                           std::to_string(autobot_nws_mix_per_day_).c_str());
     }
+    refresh_autobot_groq_switch_display();
+    refresh_autobot_quota_display();
 }
 
 void ButterScreen::refresh_status_display() {
@@ -1686,6 +1783,9 @@ void ButterScreen::apply_group_visibility() {
     set_hidden(word_game_play_row_, !word_game_group_expanded_);
     const bool autobot_hidden = !autobot_group_expanded_;
     set_hidden(autobot_groq_key_row_, autobot_hidden);
+    set_hidden(autobot_groq_model_row_, autobot_hidden);
+    set_hidden(autobot_groq_switch_row_, autobot_hidden);
+    set_hidden(autobot_quota_row_, autobot_hidden);
     set_hidden(autobot_chat_provider_row_, autobot_hidden);
     set_hidden(autobot_chat_model_row_, autobot_hidden);
     set_hidden(autobot_mode_row_, autobot_hidden);
@@ -1747,6 +1847,8 @@ bool ButterScreen::field_visible(FocusField field) const {
         case FocusField::WordGamePlay:
             return word_game_group_expanded_;
         case FocusField::AutoBotGroqKey:
+        case FocusField::AutoBotGroqModel:
+        case FocusField::AutoBotGroqSwitch:
         case FocusField::AutoBotChatProvider:
         case FocusField::AutoBotChatModel:
         case FocusField::AutoBotMode:
@@ -1802,6 +1904,9 @@ void ButterScreen::refresh_focus_display() {
     set_row_style(falcon_row_, focus_ == FocusField::Falcon);
     set_row_style(autobot_group_row_, focus_ == FocusField::AutoBotGroup);
     set_row_style(autobot_groq_key_row_, focus_ == FocusField::AutoBotGroqKey);
+    set_row_style(autobot_groq_model_row_, focus_ == FocusField::AutoBotGroqModel);
+    set_row_style(autobot_groq_switch_row_, focus_ == FocusField::AutoBotGroqSwitch);
+    set_row_style(autobot_quota_row_, false);
     set_row_style(autobot_chat_provider_row_, focus_ == FocusField::AutoBotChatProvider);
     set_row_style(autobot_chat_model_row_, focus_ == FocusField::AutoBotChatModel);
     set_row_style(autobot_mode_row_, focus_ == FocusField::AutoBotMode);
@@ -1922,6 +2027,13 @@ void ButterScreen::refresh_focus_display() {
             focus_row = autobot_groq_key_row_;
             focus_widget = autobot_groq_key_textarea_;
             break;
+        case FocusField::AutoBotGroqModel:
+            focus_row = autobot_groq_model_row_;
+            focus_widget = autobot_groq_model_dropdown_;
+            break;
+        case FocusField::AutoBotGroqSwitch:
+            focus_row = autobot_groq_switch_row_;
+            break;
         case FocusField::AutoBotChatProvider:
             focus_row = autobot_chat_provider_row_;
             focus_widget = autobot_chat_provider_dropdown_;
@@ -1958,7 +2070,7 @@ void ButterScreen::refresh_focus_display() {
             break;
     }
 
-    const std::array<lv_obj_t*, 27> widgets = {
+    const std::array<lv_obj_t*, 28> widgets = {
         provider_dropdown_,
         api_key_textarea_,
         model_dropdown_,
@@ -1979,6 +2091,7 @@ void ButterScreen::refresh_focus_display() {
         screensaver_mode_dropdown_,
         screensaver_timeout_dropdown_,
         autobot_groq_key_textarea_,
+        autobot_groq_model_dropdown_,
         autobot_chat_provider_dropdown_,
         autobot_chat_model_dropdown_,
         autobot_mode_dropdown_,
@@ -2010,7 +2123,7 @@ void ButterScreen::set_focus(FocusField field) {
 }
 
 void ButterScreen::focus_previous() {
-    static constexpr std::array<FocusField, 38> kOrder = {
+    static constexpr std::array<FocusField, 40> kOrder = {
         FocusField::ApiGroup,
         FocusField::Provider,
         FocusField::ApiKey,
@@ -2040,6 +2153,8 @@ void ButterScreen::focus_previous() {
         FocusField::Falcon,
         FocusField::AutoBotGroup,
         FocusField::AutoBotGroqKey,
+        FocusField::AutoBotGroqModel,
+        FocusField::AutoBotGroqSwitch,
         FocusField::AutoBotChatProvider,
         FocusField::AutoBotChatModel,
         FocusField::AutoBotMode,
@@ -2064,7 +2179,7 @@ void ButterScreen::focus_previous() {
 }
 
 void ButterScreen::focus_next() {
-    static constexpr std::array<FocusField, 38> kOrder = {
+    static constexpr std::array<FocusField, 40> kOrder = {
         FocusField::ApiGroup,
         FocusField::Provider,
         FocusField::ApiKey,
@@ -2094,6 +2209,8 @@ void ButterScreen::focus_next() {
         FocusField::Falcon,
         FocusField::AutoBotGroup,
         FocusField::AutoBotGroqKey,
+        FocusField::AutoBotGroqModel,
+        FocusField::AutoBotGroqSwitch,
         FocusField::AutoBotChatProvider,
         FocusField::AutoBotChatModel,
         FocusField::AutoBotMode,
@@ -2722,7 +2839,7 @@ std::size_t ButterScreen::autobot_chat_provider_index_for(std::string_view provi
 
 std::size_t ButterScreen::autobot_chat_model_count(std::string_view provider) {
     if (provider == "groq") {
-        return 1;
+        return app::kAutoBotGroqModelCount;
     }
     if (provider == "gemini") {
         return app::kGeminiChatModelOptions.size();
@@ -2739,7 +2856,9 @@ std::size_t ButterScreen::autobot_chat_model_count(std::string_view provider) {
 std::string_view ButterScreen::autobot_chat_model_id_at(std::string_view provider,
                                                         std::size_t index) {
     if (provider == "groq") {
-        return app::kAutoBotGroqModel;
+        return index < app::kAutoBotGroqModels.size()
+                   ? app::kAutoBotGroqModels[index].id
+                   : std::string_view{};
     }
     if (provider == "gemini") {
         return index < app::kGeminiChatModelOptions.size()
@@ -2764,7 +2883,9 @@ std::string_view ButterScreen::autobot_chat_model_id_at(std::string_view provide
 std::string_view ButterScreen::autobot_chat_model_label_at(std::string_view provider,
                                                            std::size_t index) {
     if (provider == "groq") {
-        return "GPT-OSS 20B";
+        return index < app::kAutoBotGroqModels.size()
+                   ? app::kAutoBotGroqModels[index].label
+                   : std::string_view{};
     }
     if (provider == "gemini") {
         return index < app::kGeminiChatModelOptions.size()
@@ -2860,10 +2981,53 @@ void ButterScreen::select_autobot_chat_provider_by_index(std::size_t index) {
         return;
     }
     selected_autobot_chat_provider_index_ = index;
-    selected_autobot_chat_model_index_ = 0;
+    selected_autobot_chat_model_index_ =
+        selected_autobot_chat_provider() == "groq" ? selected_autobot_groq_model_index_ : 0;
     dirty_ = true;
     action_status_.clear();
     refresh_autobot_display();
+    refresh_status_display();
+}
+
+void ButterScreen::select_previous_autobot_groq_model() {
+    const auto total = app::kAutoBotGroqModelCount;
+    select_autobot_groq_model_by_index(
+        (selected_autobot_groq_model_index_ + total - 1U) % total);
+}
+
+void ButterScreen::select_next_autobot_groq_model() {
+    const auto total = app::kAutoBotGroqModelCount;
+    select_autobot_groq_model_by_index(
+        (selected_autobot_groq_model_index_ + 1U) % total);
+}
+
+void ButterScreen::select_autobot_groq_model_by_index(std::size_t index) {
+    if (index >= app::kAutoBotGroqModelCount) {
+        return;
+    }
+    selected_autobot_groq_model_index_ = index;
+    if (selected_autobot_chat_provider() == "groq") {
+        selected_autobot_chat_model_index_ = index;
+    }
+    dirty_ = true;
+    action_status_.clear();
+    refresh_autobot_display();
+    refresh_status_display();
+}
+
+void ButterScreen::adjust_autobot_groq_soft_limit(int delta) {
+    const long next = static_cast<long>(autobot_groq_soft_limit_) + delta;
+    const auto clamped = static_cast<std::uint32_t>(std::clamp<long>(
+        next,
+        static_cast<long>(app::kAutoBotMinGroqSoftLimit),
+        static_cast<long>(app::kAutoBotMaxGroqSoftLimit)));
+    if (clamped == autobot_groq_soft_limit_) {
+        return;
+    }
+    autobot_groq_soft_limit_ = clamped;
+    dirty_ = true;
+    action_status_.clear();
+    refresh_autobot_groq_switch_display();
     refresh_status_display();
 }
 
@@ -2887,6 +3051,9 @@ void ButterScreen::select_autobot_chat_model_by_index(std::size_t index) {
         return;
     }
     selected_autobot_chat_model_index_ = index;
+    if (provider == "groq") {
+        selected_autobot_groq_model_index_ = index;
+    }
     dirty_ = true;
     action_status_.clear();
     refresh_autobot_display();
@@ -3084,6 +3251,10 @@ bool ButterScreen::save_settings() {
     settings_.voice_mode_enabled = selected_voice_mode_index_ != 0;
     settings_.voice_name = std::string(selected_voice_name());
     settings_.groq_api_key = groq_api_key_buffer_;
+    settings_.autobot_groq_model = std::string(
+        app::kAutoBotGroqModels[std::min<std::size_t>(
+            selected_autobot_groq_model_index_, app::kAutoBotGroqModelCount - 1)].id);
+    settings_.autobot_groq_soft_limit = autobot_groq_soft_limit_;
     settings_.autobot_mode = std::string(selected_autobot_mode());
     settings_.autobot_content_source = std::string(selected_autobot_content_source());
     settings_.autobot_requests_per_day = autobot_requests_per_day_;
@@ -3093,6 +3264,9 @@ bool ButterScreen::save_settings() {
     settings_.autobot_pause_groq = autobot_pause_groq_;
     settings_.autobot_chat_provider = std::string(selected_autobot_chat_provider());
     settings_.autobot_chat_model = std::string(selected_autobot_chat_model());
+    if (settings_.autobot_chat_provider == "groq") {
+        settings_.autobot_chat_model = settings_.autobot_groq_model;
+    }
     view_model().set_chat_font_size(static_cast<int>(selected_chat_font_size_index_));
     view_model().set_chat_color_theme(static_cast<int>(selected_chat_theme_index_));
 
@@ -3576,6 +3750,16 @@ void ButterScreen::autobot_chat_model_dropdown_changed_cb(lv_event_t* event) {
     const auto selected = lv_dropdown_get_selected(screen->autobot_chat_model_dropdown_);
     screen->set_focus(FocusField::AutoBotChatModel);
     screen->select_autobot_chat_model_by_index(selected);
+}
+
+void ButterScreen::autobot_groq_model_dropdown_changed_cb(lv_event_t* event) {
+    auto* screen = static_cast<ButterScreen*>(lv_event_get_user_data(event));
+    if (!screen || !screen->autobot_groq_model_dropdown_) {
+        return;
+    }
+    const auto selected = lv_dropdown_get_selected(screen->autobot_groq_model_dropdown_);
+    screen->set_focus(FocusField::AutoBotGroqModel);
+    screen->select_autobot_groq_model_by_index(selected);
 }
 
 void ButterScreen::autobot_mode_dropdown_changed_cb(lv_event_t* event) {

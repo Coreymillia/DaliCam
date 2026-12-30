@@ -6,7 +6,7 @@
 
 cmake_minimum_required(VERSION 3.31)
 
-project(dalicam VERSION 0.3.2 LANGUAGES C CXX)
+project(dalicam VERSION 0.4.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -505,6 +505,7 @@ list(APPEND PLATFORM_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/src/app/groq_client.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/app/autobot_brain.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/app/autobot_quota.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/app/autobot_groq_quota.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/app/autobot_content.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/app/autobot_engine.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/app/autobot_trivia.cpp"
@@ -668,6 +669,7 @@ list(REMOVE_ITEM APP_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/src/app/groq_client.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/app/autobot_brain.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/app/autobot_quota.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/app/autobot_groq_quota.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/app/autobot_content.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/app/autobot_engine.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/app/autobot_trivia.cpp"

@@ -406,12 +406,26 @@ bool Settings::is_supported_autobot_chat_provider(std::string_view provider) {
                        [&](const auto id) { return id == provider; });
 }
 
+bool Settings::is_supported_autobot_groq_model(std::string_view model) {
+    return std::any_of(kAutoBotGroqModels.begin(),
+                       kAutoBotGroqModels.end(),
+                       [&](const auto& entry) { return entry.id == model; });
+}
+
+std::string Settings::normalize_autobot_groq_model(std::string_view model) {
+    const auto model_id = trim(std::string(model));
+    if (is_supported_autobot_groq_model(model_id)) {
+        return model_id;
+    }
+    return std::string(kAutoBotGroqModel);
+}
+
 std::string Settings::normalize_autobot_chat_model(std::string_view provider,
                                                    std::string_view model) {
     const auto provider_id = lowercase(trim(std::string(provider)));
     const auto model_id = trim(std::string(model));
     if (provider_id == "groq") {
-        return model_id.empty() ? std::string(kAutoBotGroqModel) : model_id;
+        return normalize_autobot_groq_model(model_id);
     }
     if (provider_id == "openai") {
         return is_supported_openai_chat_model(model_id)
@@ -483,6 +497,7 @@ bool Settings::load(const std::filesystem::path& path, std::string& error) {
     std::string section;
     std::string line;
     std::size_t line_number = 0;
+    bool autobot_groq_model_loaded = false;
     while (std::getline(input, line)) {
         ++line_number;
         line = trim(line);
@@ -708,6 +723,24 @@ bool Settings::load(const std::filesystem::path& path, std::string& error) {
             else if (key == "chat_model") {
                 autobot_chat_model = trim(value);
             }
+            else if (key == "groq_model") {
+                autobot_groq_model = trim(value);
+                autobot_groq_model_loaded = true;
+            }
+            else if (key == "groq_soft_limit") {
+                if (!parse_uint32_raw(value, autobot_groq_soft_limit)) {
+                    error = "invalid autobot groq_soft_limit value at line " +
+                            std::to_string(line_number);
+                    return false;
+                }
+            }
+            else if (key == "budget_rev") {
+                if (!parse_uint32_raw(value, autobot_budget_rev)) {
+                    error = "invalid autobot budget_rev value at line " +
+                            std::to_string(line_number);
+                    return false;
+                }
+            }
         }
         else if (section == "storage") {
             if (key == "save_source_images") {
@@ -831,8 +864,21 @@ bool Settings::load(const std::filesystem::path& path, std::string& error) {
     if (autobot_nws_mix_per_day > kAutoBotMaxNwsMixPerDay) {
         autobot_nws_mix_per_day = kAutoBotMaxNwsMixPerDay;
     }
+    if (autobot_budget_rev < 1) {
+        if (autobot_requests_per_day == kAutoBotLegacyFreeRequestsPerDay) {
+            autobot_requests_per_day = kAutoBotDefaultRequestsPerDay;
+        }
+        autobot_budget_rev = 1;
+    }
     if (autobot_nws_mix_per_day > autobot_requests_per_day) {
         autobot_nws_mix_per_day = autobot_requests_per_day;
+    }
+    autobot_groq_model = normalize_autobot_groq_model(autobot_groq_model);
+    if (autobot_groq_soft_limit < kAutoBotMinGroqSoftLimit) {
+        autobot_groq_soft_limit = kAutoBotMinGroqSoftLimit;
+    }
+    else if (autobot_groq_soft_limit > kAutoBotMaxGroqSoftLimit) {
+        autobot_groq_soft_limit = kAutoBotMaxGroqSoftLimit;
     }
     autobot_chat_provider = lowercase(trim(autobot_chat_provider));
     if (!is_supported_autobot_chat_provider(autobot_chat_provider)) {
@@ -840,6 +886,15 @@ bool Settings::load(const std::filesystem::path& path, std::string& error) {
     }
     autobot_chat_model = normalize_autobot_chat_model(autobot_chat_provider,
                                                       autobot_chat_model);
+    if (autobot_chat_provider == "groq") {
+        if (!autobot_groq_model_loaded &&
+            is_supported_autobot_groq_model(autobot_chat_model)) {
+            autobot_groq_model = autobot_chat_model;
+        }
+        else if (autobot_groq_model_loaded) {
+            autobot_chat_model = autobot_groq_model;
+        }
+    }
     std::string normalized_coordinate;
     if (!parseAutoBotCoordinate(autobot_latitude, -90.0f, 90.0f, normalized_coordinate)) {
         normalized_coordinate.clear();
@@ -960,6 +1015,10 @@ bool Settings::save(const std::filesystem::path& path, std::string& error) const
     output << "latitude=" << latitude_to_save << '\n';
     output << "longitude=" << longitude_to_save << '\n';
     output << "pause_groq=" << (autobot_pause_groq ? "yes" : "no") << '\n';
+    output << "groq_model=" << normalize_autobot_groq_model(autobot_groq_model) << '\n';
+    output << "groq_soft_limit=" << std::clamp<std::uint32_t>(
+        autobot_groq_soft_limit, kAutoBotMinGroqSoftLimit, kAutoBotMaxGroqSoftLimit) << '\n';
+    output << "budget_rev=1\n";
     output << "chat_provider=" << autobot_provider_to_save << '\n';
     output << "chat_model="
            << normalize_autobot_chat_model(autobot_provider_to_save, autobot_chat_model) << "\n\n";

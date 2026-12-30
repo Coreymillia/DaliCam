@@ -29,8 +29,8 @@ DaliCam currently provides:
 - universal **Chat font** size setting (Small / Medium / Large) for all Chatbot and Game Bot text output, adjustable with **Fn+3** (smaller) and **Fn+4** (larger) without changing the message input size
 - **Word Games & Stories** presets in a detached **Game Bot** mode on the device and WebUI Games page, including **Illustrated Adventure**, **Photo Adventure**, and **Portrait Story** (one AI-generated illustration per gameplay turn; Photo Adventure anchors the adventure to a starting scene photo, and Portrait Story casts a person from a starting portrait as the main character), with a collapsed **Word Games** settings group and **Fn+I** shortcut for the last selected game
 - device toolbar (**Galleries**, **Settings**, **Capture**, **Chat**, **AutoBot**, plus a **Falcon** button when the offline model is installed) for switching between image, chat, and AutoBot workflows; **Galleries** opens a small AI Gallery / Photo Gallery chooser
-- **AutoBot** presence mode with **Calm** (M1), **Window Scene** (M6), and **Trivia** modes, Mote character, WIKI/JOKES/QUOTES/NWS/CHATBOT/MIX content sources, Groq daily request pacing, and a detached AutoBot chat using either the Groq key or DaliCam's existing selectable chat provider/model
-- browser **AutoBot** page (`/autobot`) for Mote chat, mode selection, current status, latest thought, trivia score, and quota view
+- **AutoBot** presence mode with **Calm** (M1), **Window Scene** (M6), and **Trivia** modes, Mote character, WIKI/JOKES/QUOTES/NWS/CHATBOT/MIX content sources, **three-model Groq failover** (GPT-OSS 20B / GPT-OSS 120B / QWEN3.8 27B) with per-model quota tracking/counter, and a detached AutoBot chat using either the Groq key or DaliCam's existing selectable chat provider/model
+- browser **AutoBot** page (`/autobot`) for Mote chat, mode selection, current status, latest thought, trivia score, total quota counter, per-model quota, and preferred Groq model/switch-at controls
 - QR code overlay in device settings for WebUI access, the eBay store, YouTube channel, and GitHub repository
 - idle screensaver with selectable timeout (10 seconds through 3 minutes), AI Gallery slideshow, live Camera preview, Mixed (Camera + AI) mode, and procedural Scope, Rain, Matrix Green, Matrix Amber, Jitter Bot, Story Bot, Orbit, Pulse, CRT, Tetriminos, Plasma, and Fractal animations; **Scope**, **Matrix Green**, **Jitter Bot**, and **Story Bot** are audio-reactive using the device output monitor
 - playable **Tetris vs CPU** device game with an AI opponent, ghost piece, Hold, wall kicks, T-spin detection, selectable starting level/speed, and remappable controls in the WebUI **Games** page
@@ -200,10 +200,13 @@ The settings screen uses a compact scrollable row layout with collapsible sectio
 - **Falcon** — optional offline chat; press Enter/click to download the 56 MB Falcon-H1-Tiny-90M model from HuggingFace on demand. When installed, a **Falcon** toolbar button appears on the Home screen for basic offline chat with no API key. While the row shows **Installed**, press Enter/click twice to delete the downloaded model and free 56 MB. The model is stored in `~/.local/share/DaliCam/models/`. Falcon refuses to start if another local model server (for example Kesha) is running or if available RAM is below about 64 MB; close other apps and retry.
 - **AutoBot** — collapsed group for the Mote presence mode:
   - **Groq key** — optional AutoBot-only Groq API key (not shared with the main image/chat provider selectors)
+  - **Groq model** — preferred model for AutoBot thoughts/trivia/Groq chat: **GPT-OSS 20B**, **GPT-OSS 120B**, or **QWEN3.8 27B**
+  - **Switch at** — per-model request cap (10–100, default **90**); when a model reaches the cap or returns HTTP 429, the same request fails over to the next model in order
+  - **Quota** — read-only total quota counter plus per-model usage (`used/budget • 20B/120B/Qwen`)
   - **Bot chat** / **Bot model** — AutoBot chat provider/model; **Groq** is first/default, followed by the existing Gemini/OpenAI/Meta/DeepSeek providers and their chat models
   - **Mode** — Calm (M1), Scene (M6), or Trivia
   - **Source** — Chatbot, Wiki, Jokes, Quotes, Mix, or NWS
-  - **Req/day** — editable daily request limit (default 100; values above 100 display a paid-key warning because the free Groq tier caps near 100/day)
+  - **Req/day** — editable total daily request limit (default **300** = three free models × ~100/day; values above 300 display a paid-key warning)
   - **NWS/day** — number of NWS turns per day in Mix
   - **Latitude** / **Longitude** — NWS coordinates for free forecast/alerts and the Mode 6 sky
   - **Pause Groq** — pauses AutoBot Groq requests without closing AutoBot
@@ -225,7 +228,9 @@ Controls:
 - Trivia chooser: **Up/Down** or **1–5** selects a category, **Enter** starts. Trivia question: **A–D** or **1–4** answers; after answering **Enter/N** loads the next question and **G** returns to the new-game chooser.
 - **Esc** returns to Home.
 
-AutoBot chat uses the provider/model selected under **Settings → AutoBot** (Groq is available only there, not in the main Chat provider list). If Groq is selected it shares the AutoBot daily quota; choosing an existing DaliCam chat provider uses that provider's key/model without consuming Groq requests. AutoBot thoughts/trivia use Groq (`openai/gpt-oss-20b`), with free WIKI/JOKES/QUOTES/NWS fetches falling back to chatbot if a source fails. A successful chat reply briefly appears in the active Calm/Scene view before the normal thought playback resumes.
+AutoBot chat uses the provider/model selected under **Settings → AutoBot** (Groq is available only there, not in the main Chat provider list). If Groq is selected it shares AutoBot's three-model quota/failover system; choosing an existing DaliCam chat provider uses that provider's key/model without consuming Groq requests. AutoBot thoughts, trivia, and Groq chat use the preferred **Groq model** (default `openai/gpt-oss-20b`, with `openai/gpt-oss-120b` and `qwen/qwen3.8-27b` as failover models), with free WIKI/JOKES/QUOTES/NWS fetches falling back to chatbot if a source fails. A successful chat reply briefly appears in the active Calm/Scene view before the normal thought playback resumes.
+
+Groq's response headers (`x-ratelimit-limit-requests`, `x-ratelimit-remaining-requests`, `x-ratelimit-used-requests`, `x-ratelimit-reset-requests`, and `retry-after`) drive per-model used/limit/reset tracking. Models switch at the configured **Switch at** cap before hitting 429s; HTTP 400/404 or empty-content models are skipped to the next model. The AutoBot screen header shows the total quota counter (`used/budget`), and the WebUI AutoBot page shows the total and per-model counters.
 
 ### Games
 
@@ -357,7 +362,7 @@ Open **Games** from the top navigation on the Home page (or `/games`). This page
 
 ### WebUI AutoBot page
 
-Open **AutoBot** from the top navigation or `/autobot`. The page provides a detached Mote chat window using AutoBot's own provider/model settings, a device mode selector (Calm / Scene / Trivia), current daily request usage, latest private thought, trivia score/current question, and links to Settings → AutoBot (Groq). AutoBot groq free-tier limit warnings appear here and on the Settings page.
+Open **AutoBot** from the top navigation or `/autobot`. The page provides a detached Mote chat window using AutoBot's own provider/model settings, a device mode selector (Calm / Scene / Trivia), the total quota counter, per-model Groq usage (GPT-OSS 20B / GPT-OSS 120B / QWEN3.8 27B), preferred Groq model and switch-at cap, latest private thought, trivia score/current question, and links to Settings → AutoBot (Groq). AutoBot Groq free-tier limit warnings (about 300/day across three models) appear here and on the Settings page.
 
 ### WebUI prompt box
 
@@ -726,7 +731,8 @@ Typical paths:
 - `~/.local/share/DaliCam/temp/` — temporary render/voice/API files and derived thumbnail cache (`temp/thumbnails/`); cleanable from WebUI Storage settings
 - `~/.local/share/DaliCam/logs/` — runtime logs (including `falcon-server.log`)
 - `~/.local/share/DaliCam/models/` — optional downloaded offline Falcon GGUF model
-- `~/.local/share/DaliCam/autobot/memory.ini` — AutoBot memory, mood, wonders, and UTC-day Groq quota state
+- `~/.local/share/DaliCam/autobot/memory.ini` — AutoBot memory, mood, wonders, and mirrored total Groq quota state
+- `~/.local/share/DaliCam/autobot/quota.ini` — per-model Groq quota counters (used/limit/reset timers) for GPT-OSS 20B, GPT-OSS 120B, and QWEN3.8 27B
 - `~/.local/share/DaliCam/autobot/history.ini` — AutoBot 12-thought history
 - `~/.local/share/DaliCam/autobot/chat.ini` — AutoBot detached chat history and thread state
 - `~/.local/share/DaliCam/autobot/trivia.ini` — AutoBot trivia score/streak/current question

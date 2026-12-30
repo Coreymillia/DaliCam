@@ -39,6 +39,9 @@ public:
     std::string deepseek_chat_model = std::string(kDefaultDeepSeekChatModel);
     std::string deepseek_thinking = std::string(kDefaultDeepSeekThinking);
     std::string groq_api_key;
+    std::string autobot_groq_model = std::string(kAutoBotGroqModel);
+    std::uint32_t autobot_groq_soft_limit = kAutoBotDefaultGroqSoftLimit;
+    std::uint32_t autobot_budget_rev = 0;
     std::string autobot_mode = "calm";
     std::string autobot_content_source = "chatbot";
     std::uint32_t autobot_requests_per_day = kAutoBotDefaultRequestsPerDay;
@@ -105,6 +108,8 @@ public:
     static bool is_supported_autobot_mode(std::string_view mode);
     static bool is_supported_autobot_content_source(std::string_view source);
     static bool is_supported_autobot_chat_provider(std::string_view provider);
+    static bool is_supported_autobot_groq_model(std::string_view model);
+    static std::string normalize_autobot_groq_model(std::string_view model);
     static std::string normalize_autobot_chat_model(std::string_view provider, std::string_view model);
     static bool is_supported_voice(std::string_view voice);
     static GenerationProvider provider_from_setting(std::string_view provider);

@@ -64,6 +64,8 @@ private:
         Falcon,
         AutoBotGroup,
         AutoBotGroqKey,
+        AutoBotGroqModel,
+        AutoBotGroqSwitch,
         AutoBotChatProvider,
         AutoBotChatModel,
         AutoBotMode,
@@ -105,6 +107,9 @@ private:
     void refresh_autobot_coords_display();
     void refresh_autobot_chat_provider_display();
     void refresh_autobot_chat_model_display();
+    void refresh_autobot_groq_model_display();
+    void refresh_autobot_groq_switch_display();
+    void refresh_autobot_quota_display();
     void refresh_autobot_mode_display();
     void refresh_autobot_source_display();
     void refresh_autobot_pause_display();
@@ -175,6 +180,10 @@ private:
     void select_previous_autobot_chat_provider();
     void select_next_autobot_chat_provider();
     void select_autobot_chat_provider_by_index(std::size_t index);
+    void select_previous_autobot_groq_model();
+    void select_next_autobot_groq_model();
+    void select_autobot_groq_model_by_index(std::size_t index);
+    void adjust_autobot_groq_soft_limit(int delta);
     void select_previous_autobot_chat_model();
     void select_next_autobot_chat_model();
     void select_autobot_chat_model_by_index(std::size_t index);
@@ -253,6 +262,7 @@ private:
     static void falcon_timer_cb(lv_timer_t* timer);
     static void autobot_chat_provider_dropdown_changed_cb(lv_event_t* event);
     static void autobot_chat_model_dropdown_changed_cb(lv_event_t* event);
+    static void autobot_groq_model_dropdown_changed_cb(lv_event_t* event);
     static void autobot_mode_dropdown_changed_cb(lv_event_t* event);
     static void autobot_source_dropdown_changed_cb(lv_event_t* event);
     static void autobot_pause_dropdown_changed_cb(lv_event_t* event);
@@ -294,10 +304,12 @@ private:
     std::size_t selected_screensaver_timeout_index_{1};
     std::size_t selected_autobot_chat_provider_index_{0};
     std::size_t selected_autobot_chat_model_index_{0};
+    std::size_t selected_autobot_groq_model_index_{0};
     std::size_t selected_autobot_mode_index_{0};
     std::size_t selected_autobot_source_index_{0};
     std::uint32_t autobot_requests_per_day_{app::kAutoBotDefaultRequestsPerDay};
     std::uint32_t autobot_nws_mix_per_day_{app::kAutoBotDefaultNwsMixPerDay};
+    std::uint32_t autobot_groq_soft_limit_{app::kAutoBotDefaultGroqSoftLimit};
     bool autobot_pause_groq_{false};
     FocusField focus_{FocusField::ApiGroup};
     lv_obj_t* root_panel_{nullptr};
@@ -347,6 +359,11 @@ private:
     lv_obj_t* autobot_group_label_{nullptr};
     lv_obj_t* autobot_group_hint_{nullptr};
     lv_obj_t* autobot_groq_key_row_{nullptr};
+    lv_obj_t* autobot_groq_model_row_{nullptr};
+    lv_obj_t* autobot_groq_switch_row_{nullptr};
+    lv_obj_t* autobot_groq_switch_label_{nullptr};
+    lv_obj_t* autobot_quota_row_{nullptr};
+    lv_obj_t* autobot_quota_label_{nullptr};
     lv_obj_t* autobot_chat_provider_row_{nullptr};
     lv_obj_t* autobot_chat_model_row_{nullptr};
     lv_obj_t* autobot_mode_row_{nullptr};
@@ -382,6 +399,7 @@ private:
     lv_obj_t* screensaver_mode_dropdown_{nullptr};
     lv_obj_t* screensaver_timeout_dropdown_{nullptr};
     lv_obj_t* autobot_groq_key_textarea_{nullptr};
+    lv_obj_t* autobot_groq_model_dropdown_{nullptr};
     lv_obj_t* autobot_chat_provider_dropdown_{nullptr};
     lv_obj_t* autobot_chat_model_dropdown_{nullptr};
     lv_obj_t* autobot_mode_dropdown_{nullptr};

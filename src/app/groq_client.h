@@ -22,6 +22,9 @@ struct GroqCompletionResult {
     std::string error;
     int quota_limit{-1};
     int quota_remaining{-1};
+    int quota_used{-1};
+    long quota_reset_seconds{0};
+    long quota_retry_seconds{0};
     std::uint32_t total_tokens{0};
 };
 

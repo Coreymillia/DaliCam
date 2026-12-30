@@ -58,6 +58,7 @@ AutoBotScreen::AutoBotScreen(viewmodel::BaseViewModel& view_model_ref,
     weather_ = snapshot.weather;
     trivia_ = snapshot.trivia;
     autobot_chat_ = snapshot.chat;
+    quota_used_ = snapshot.memory.day_count;
     trivia_chooser_active_ = !trivia_.have_question;
     trivia_selected_category_ = std::min<std::size_t>(trivia_.session_category, 4);
     worker_state_->suspend_thoughts.store(is_trivia_mode(mode_index_));
@@ -72,7 +73,7 @@ AutoBotScreen::AutoBotScreen(viewmodel::BaseViewModel& view_model_ref,
 
     init();
     next_due_ = std::time(nullptr) + 3;
-    view_model().set_header_status(mode_status_label(mode_index_));
+    refresh_header_status();
     start_typing(current_thought_, current_mood_);
     refresh_mode_ui();
     refresh_trivia_ui();
@@ -501,6 +502,11 @@ void AutoBotScreen::stop_worker() {
 void AutoBotScreen::apply_generation_result(const app::AutoBotGenerationResult& result) {
     last_status_ = result.status;
     has_status_result_ = true;
+    if (result.status == app::AutoBotGenerationResult::Status::Ok ||
+        result.status == app::AutoBotGenerationResult::Status::SkippedQuota ||
+        result.status == app::AutoBotGenerationResult::Status::Failed) {
+        quota_used_ = result.day_count;
+    }
     if (result.weather.valid) {
         weather_ = result.weather;
     }
@@ -532,6 +538,7 @@ void AutoBotScreen::apply_generation_result(const app::AutoBotGenerationResult& 
             break;
     }
     refresh_countdown();
+    refresh_header_status();
 }
 
 std::vector<std::string> AutoBotScreen::split_chunks(const std::string& text,
@@ -816,6 +823,13 @@ void AutoBotScreen::refresh_countdown() {
     lv_label_set_text(next_label_, text.c_str());
 }
 
+void AutoBotScreen::refresh_header_status() {
+    std::string text = chat_open_ ? std::string("CHAT") : std::string(mode_status_label(mode_index_));
+    text += " " + std::to_string(quota_used_) + "/" +
+            std::to_string(settings_.autobot_requests_per_day);
+    view_model().set_header_status(text.c_str());
+}
+
 void AutoBotScreen::update_worker_suspend() {
     if (!worker_state_) {
         return;
@@ -831,7 +845,7 @@ void AutoBotScreen::refresh_mode_ui() {
     if (chat_open_ && chat_view_) {
         lv_obj_remove_flag(chat_view_, LV_OBJ_FLAG_HIDDEN);
         lv_obj_move_foreground(chat_view_);
-        view_model().set_header_status("BOT CHAT");
+        refresh_header_status();
         refresh_chat_ui();
         return;
     }
@@ -868,7 +882,7 @@ void AutoBotScreen::refresh_mode_ui() {
         lv_obj_remove_flag(calm_view_, LV_OBJ_FLAG_HIDDEN);
         refresh_typewriter_display();
     }
-    view_model().set_header_status(mode_status_label(mode_index_));
+    refresh_header_status();
     refresh_countdown();
 }
 
@@ -909,7 +923,7 @@ const char* AutoBotScreen::mode_status_label(std::size_t index) {
     if (is_trivia_mode(index)) {
         return "TRIVIA";
     }
-    return is_scene_mode(index) ? "AUTO M6" : "AUTO M1";
+    return is_scene_mode(index) ? "SCENE" : "CALM";
 }
 
 bool AutoBotScreen::is_scene_mode(std::size_t index) {
@@ -1288,7 +1302,9 @@ void AutoBotScreen::refresh_chat_ui() {
                                                          : app::ChatProvider::Gemini));
             provider_name = std::string(app::chat_provider_label(enum_provider));
         }
-        std::string model = settings_.autobot_chat_model;
+        std::string model = provider == "groq"
+                                ? settings_.autobot_groq_model
+                                : settings_.autobot_chat_model;
         if (model.size() > 24) {
             model.resize(21);
             model += "...";
@@ -1519,6 +1535,12 @@ void AutoBotScreen::timer_cb(lv_timer_t* timer) {
                             break;
                     }
                 }
+                if (trivia_result.status == app::AutoBotTriviaResult::Status::Ok ||
+                    trivia_result.status == app::AutoBotTriviaResult::Status::SkippedQuota ||
+                    trivia_result.status == app::AutoBotTriviaResult::Status::Failed) {
+                    screen->quota_used_ = trivia_result.day_count;
+                }
+                screen->refresh_header_status();
                 screen->refresh_trivia_ui();
             }
         }
@@ -1535,6 +1557,12 @@ void AutoBotScreen::timer_cb(lv_timer_t* timer) {
             }
             if (completed) {
                 screen->chat_request_in_flight_ = false;
+                if (chat_result.status == app::AutoBotChatResult::Status::Ok ||
+                    chat_result.status == app::AutoBotChatResult::Status::SkippedQuota ||
+                    chat_result.status == app::AutoBotChatResult::Status::Failed) {
+                    screen->quota_used_ = chat_result.day_count;
+                }
+                screen->refresh_header_status();
                 if (chat_result.status == app::AutoBotChatResult::Status::Ok) {
                     screen->autobot_chat_ = chat_result.chat;
                     screen->pending_chat_text_.clear();
