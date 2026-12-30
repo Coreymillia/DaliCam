@@ -26,6 +26,10 @@ inline constexpr std::uint32_t kAutoBotFreeRequestsPerDay = 100;
 inline constexpr std::uint32_t kAutoBotMaxRequestsPerDay = 100000;
 inline constexpr std::uint32_t kAutoBotDefaultNwsMixPerDay = 2;
 inline constexpr std::uint32_t kAutoBotMaxNwsMixPerDay = 1000;
+inline constexpr int kAutoBotRequestTokenCap = 2000;
+inline constexpr int kAutoBotThoughtMaxCompletionTokens = 512;
+inline constexpr int kAutoBotChatMaxCompletionTokens = 320;
+inline constexpr int kAutoBotTriviaMaxCompletionTokens = 360;
 
 inline constexpr std::array<std::string_view, 3> kAutoBotModeIds = {{
     "calm",

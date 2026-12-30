@@ -1,0 +1,36 @@
+/*
+ * SPDX-FileCopyrightText: 2026 M5Stack Technology CO LTD
+ *
+ * SPDX-License-Identifier: MIT
+ */
+
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <filesystem>
+#include <string>
+#include <string_view>
+
+namespace app {
+
+struct GroqCompletionResult {
+    bool ok{false};
+    int http_code{0};
+    std::string content;
+    std::string error;
+    int quota_limit{-1};
+    int quota_remaining{-1};
+    std::uint32_t total_tokens{0};
+};
+
+int groq_completion_budget(std::size_t prompt_chars, int configured_max_tokens);
+
+GroqCompletionResult groq_chat_completion(std::string_view api_key,
+                                          std::string_view prompt,
+                                          int max_completion_tokens,
+                                          double temperature,
+                                          const std::filesystem::path& temp_dir,
+                                          std::string_view model = {});
+
+} // namespace app
