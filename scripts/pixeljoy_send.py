@@ -90,6 +90,39 @@ def fit_panel_text(text: str, limit: int) -> str:
     return cut.rstrip()[:limit - 3].rstrip() + "..."
 
 
+def split_text_chunks(text: str, limit: int) -> list[str]:
+    """Split a full message into panel-sized marquee chunks without dropping words."""
+    normalized = " ".join(text.split())
+    if not normalized:
+        return []
+    if limit <= 0 or len(normalized) <= limit:
+        return [normalized]
+    chunks: list[str] = []
+    remaining = normalized
+    while len(remaining) > limit:
+        window = remaining[:limit]
+        cut = -1
+        for punct in (". ", "! ", "? ", "; ", ", "):
+            pos = window.rfind(punct)
+            if pos >= limit // 2:
+                cut = max(cut, pos + 1)  # include punctuation
+        if cut < 0:
+            space = window.rfind(" ")
+            if space >= limit // 2:
+                cut = space
+        if cut <= 0:
+            cut = limit
+        chunk = remaining[:cut].strip()
+        if not chunk:
+            chunk = window.strip()
+            cut = len(chunk)
+        chunks.append(chunk)
+        remaining = remaining[cut:].lstrip()
+    if remaining:
+        chunks.append(remaining)
+    return chunks
+
+
 COLOR_PRESETS = {
     "red": "ff0000",
     "green": "00ff44",
@@ -302,7 +335,8 @@ def model_by_pid(model_pid: str | None) -> P.Model | None:
 
 
 def prepare_text_payload(pj: PatchedPixelJoy, text: str, color: str,
-                         speed: int, font_height: int, flip: bool):
+                         speed: int, font_height: int, flip: bool,
+                         trim: bool = True):
     props = pj.properties
     # Vendor app caps text at 600 with support600Txt, otherwise 100.
     # Exceeding the panel's glyph buffer on older firmware (P0AD 1.6.5)
@@ -313,10 +347,15 @@ def prepare_text_payload(pj: PatchedPixelJoy, text: str, color: str,
     # of repeating the last character (e.g. "oooo..." / "TTTT...").
     trailing_spaces = 1
     content_limit = max(1, max_chars - trailing_spaces)
-    content = fit_panel_text(text, content_limit)
-    if len(content) < len(text):
-        log.info("trimmed text from %d to %d chars for panel limit",
-                 len(text), len(content))
+    if trim:
+        content = fit_panel_text(text, content_limit)
+        if len(content) < len(text):
+            log.info("trimmed text from %d to %d chars for panel limit",
+                     len(text), len(content))
+    else:
+        content = " ".join(text.split())
+        if len(content) > content_limit:
+            content = content[:content_limit].rstrip()
     effective_text = content + (" " * trailing_spaces)
     requested_height = max(6, min(int(font_height), pj.model.height))
     glyphs = render_glyphs_fitted(effective_text, requested_height, pj.model.height)
@@ -447,7 +486,9 @@ async def run_live(live_file: str, parent_pid: int, timeout: float) -> int:
     log.info("live stream starting: file=%s parent=%s", live_file, parent_pid)
     pj: PatchedPixelJoy | None = None
     connected_key: tuple[str, str] | None = None
-    last_sig: tuple | None = None
+    active_sig: tuple | None = None
+    chunks: list[str] = []
+    chunk_index = 0
     next_send = 0.0
     last_logged_state: tuple | None = None
     live_file_index = 0
@@ -478,7 +519,7 @@ async def run_live(live_file: str, parent_pid: int, timeout: float) -> int:
         if pj is not None and connected_key != conn_key:
             await close_panel(pj)
             pj = None
-            last_sig = None
+            active_sig = None
         if pj is None or not getattr(pj._client, "is_connected", False):
             if pj is not None:
                 await close_panel(pj)
@@ -487,37 +528,48 @@ async def run_live(live_file: str, parent_pid: int, timeout: float) -> int:
                 pj = await open_panel(address, model_pid, None, timeout)
                 connected_key = conn_key
                 log.info("live connected, write=%s", pj._max_write)
-                last_sig = None
+                active_sig = None
             except Exception as exc:  # noqa: BLE001
                 log.warning("live connect failed: %r", exc)
                 await asyncio.sleep(1.5)
                 continue
         sig = (text, color, font_height, speed, flip)
-        now = time.monotonic()
-        if sig != last_sig or now >= next_send:
+        if sig != active_sig:
+            max_chars = 600 if (pj.properties and pj.properties.support_600_txt) else 100
+            # Reserve one glyph for the trailing blank seam spacer.
+            chunks = split_text_chunks(text, max(1, max_chars - 1))
+            chunk_index = 0
+            active_sig = sig
+            next_send = 0.0
             if sig != last_logged_state:
-                log.info("live text: %d chars, color=%s, font=%d, speed=%d, flip=%s",
-                         len(text), color, font_height, speed, "yes" if flip else "no")
+                log.info("live text: %d chars in %d chunk(s), color=%s, font=%d, speed=%d, flip=%s",
+                         len(text), len(chunks), color, font_height, speed,
+                         "yes" if flip else "no")
                 last_logged_state = sig
+        now = time.monotonic()
+        if chunks and now >= next_send:
+            chunk = chunks[chunk_index]
             try:
                 effective_text, glyphs, style, requested_height, font_mode, duration = (
-                    prepare_text_payload(pj, text, color, speed, font_height, flip))
-                log.info("sending %d chars, height=%d, speed=%d, flip=%s, mode=%d, color=%s",
-                         len(effective_text), requested_height, speed,
-                         "yes" if flip else "no", font_mode, color)
+                    prepare_text_payload(pj, chunk, color, speed, font_height, flip,
+                                         trim=False))
+                log.info("sending chunk %d/%d (%d chars), height=%d, speed=%d, flip=%s, mode=%d, color=%s",
+                         chunk_index + 1, len(chunks), len(effective_text),
+                         requested_height, speed, "yes" if flip else "no",
+                         font_mode, color)
                 live_name = f"txtlive{live_file_index}"
                 live_file_index = 1 - live_file_index
                 await pj.show_text(glyphs, style, name=live_name)
                 await asyncio.sleep(0.3)
-                log.info("live text sent (%d chars, %d glyphs, next in %.1fs)",
+                log.info("live chunk sent (%d chars, %d glyphs, next in %.1fs)",
                          len(effective_text), len(glyphs), duration)
-                last_sig = sig
+                chunk_index = (chunk_index + 1) % len(chunks)
                 next_send = time.monotonic() + duration
             except Exception as exc:  # noqa: BLE001
                 log.warning("live send failed: %r; reconnecting", exc)
                 await close_panel(pj)
                 pj = None
-                last_sig = None
+                active_sig = None
                 await asyncio.sleep(1.5)
                 continue
         await asyncio.sleep(0.15)
