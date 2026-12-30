@@ -9,6 +9,7 @@
 #include "chat_store.h"
 #include "asset_manager.h"
 #include "autobot_groq_quota.h"
+#include "autobot_store.h"
 #include "bindings.h"
 #include "falcon_client.h"
 #include "image_filters.h"
@@ -4127,6 +4128,20 @@ void ButterScreen::apply_pixeljoy_scan_selection() {
     refresh_autobot_pixeljoy_address_display();
     if (save_settings()) {
         close_pixeljoy_scan_overlay();
+        platform::autobot::ChatState chat;
+        std::string store_error;
+        (void) platform::autobot::load_chat(paths_.autobot_dir(), chat, store_error);
+        std::string preview;
+        for (auto it = chat.messages.rbegin(); it != chat.messages.rend(); ++it) {
+            if (it->role == "assistant" && !it->content.empty()) {
+                preview = it->content;
+                break;
+            }
+        }
+        if (preview.empty()) {
+            preview = "PIXELJOY READY";
+        }
+        app::send_pixeljoy_text_async(settings_, paths_, preview);
     }
     else {
         refresh_status_display();

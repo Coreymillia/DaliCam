@@ -64,9 +64,11 @@ AutoBotScreen::AutoBotScreen(viewmodel::BaseViewModel& view_model_ref,
     trivia_chooser_active_ = !trivia_.have_question;
     trivia_selected_category_ = std::min<std::size_t>(trivia_.session_category, 4);
     worker_state_->suspend_thoughts.store(is_trivia_mode(mode_index_));
-    if (!snapshot.history.empty()) {
-        current_thought_ = snapshot.history.front().text;
-        current_mood_ = snapshot.history.front().mood;
+    playback_entries_ = snapshot.history;
+    playback_index_ = 0;
+    if (!playback_entries_.empty()) {
+        current_thought_ = playback_entries_.front().text;
+        current_mood_ = playback_entries_.front().mood;
     }
     else {
         current_thought_ = "I am here. The room is quiet outside the window.";
@@ -524,7 +526,17 @@ void AutoBotScreen::apply_generation_result(const app::AutoBotGenerationResult& 
         weather_ = result.weather;
     }
     switch (result.status) {
-        case app::AutoBotGenerationResult::Status::Ok:
+        case app::AutoBotGenerationResult::Status::Ok: {
+            const auto now = std::time(nullptr);
+            platform::autobot::HistoryEntry entry{
+                now > 0 ? static_cast<std::uint32_t>(now) : 0,
+                result.mood,
+                result.thought};
+            playback_entries_.insert(playback_entries_.begin(), std::move(entry));
+            if (playback_entries_.size() > platform::autobot::kHistoryLimit) {
+                playback_entries_.resize(platform::autobot::kHistoryLimit);
+            }
+            playback_index_ = 0;
             current_thought_ = result.thought;
             current_mood_ = result.mood;
             LOG_INFO("autobot: thought ({}) via {}: {}",
@@ -533,6 +545,7 @@ void AutoBotScreen::apply_generation_result(const app::AutoBotGenerationResult& 
                      result.thought);
             start_typing(current_thought_, current_mood_);
             break;
+        }
         case app::AutoBotGenerationResult::Status::SkippedPaused:
             LOG_INFO("autobot: Groq paused");
             break;
@@ -654,6 +667,7 @@ std::vector<std::string> AutoBotScreen::split_chunks(const std::string& text,
 }
 
 void AutoBotScreen::start_typing(const std::string& text, const std::string& mood) {
+    current_thought_ = text;
     current_mood_ = mood;
     if (is_trivia_mode(mode_index_)) {
         return;
@@ -668,12 +682,9 @@ void AutoBotScreen::start_typing(const std::string& text, const std::string& moo
     next_char_ms_ = lv_tick_get() + 120;
     hold_until_ms_ = 0;
 
-    if (is_scene_mode(mode_index_)) {
-        replay_enabled_ = true;
-    }
-    else {
-        replay_enabled_ = text.size() > 320;
-    }
+    replay_enabled_ = is_scene_mode(mode_index_) ||
+                      playback_entries_.size() > 1 ||
+                      text.size() > 320;
     if (calm_label_) {
         lv_obj_set_style_text_color(calm_label_,
                                     lv_color_hex(view::autobot_mood_color(current_mood_)),
@@ -736,6 +747,15 @@ void AutoBotScreen::tick_typewriter() {
         refresh_typewriter_display();
     }
     else if (replay_enabled_) {
+        if (!transient_active_ && playback_entries_.size() > 1) {
+            playback_index_ = (playback_index_ + 1) % playback_entries_.size();
+            const auto& entry = playback_entries_[playback_index_];
+            current_thought_ = entry.text;
+            current_mood_ = entry.mood.empty() ? current_mood_ : entry.mood;
+            start_typing(current_thought_, current_mood_);
+            next_char_ms_ = now + 450;
+            return;
+        }
         chunk_index_ = 0;
         visible_chars_ = 0;
         typing_ = true;

@@ -1,7 +1,7 @@
 {
   "app_name": "DaliCam",
   "package_name": "dalicam",
-  "version": "0.5.2",
+  "version": "0.5.3",
   "description": "CardputerZero AI camera, image, video, chatbot, and AutoBot presence app with Gemini, OpenAI, Meta, DeepSeek, Groq AutoBot, PixelJoy LED replies, and optional offline Falcon chat",
   "store": {
     "summary": "Device-first AI camera, gallery, FX, screensavers, Game Bot, AutoBot, Online Listings, and offline Falcon chat app for CardputerZero",

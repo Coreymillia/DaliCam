@@ -102,6 +102,8 @@ private:
     std::string current_mood_;
     platform::autobot::WeatherCache weather_;
 
+    std::vector<platform::autobot::HistoryEntry> playback_entries_;
+    std::size_t playback_index_{0};
     std::vector<std::string> chunks_;
     std::size_t chunk_index_{0};
     std::size_t visible_chars_{0};
