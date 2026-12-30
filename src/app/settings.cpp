@@ -334,6 +334,51 @@ bool Settings::is_supported_deepseek_thinking(std::string_view mode) {
     return mode == "off" || mode == "low" || mode == "high" || mode == "max";
 }
 
+bool Settings::is_supported_autobot_mode(std::string_view mode) {
+    return std::any_of(kAutoBotModeIds.begin(), kAutoBotModeIds.end(), [&](const auto id) {
+        return id == mode;
+    });
+}
+
+bool Settings::is_supported_autobot_content_source(std::string_view source) {
+    return std::any_of(kAutoBotContentSourceIds.begin(),
+                       kAutoBotContentSourceIds.end(),
+                       [&](const auto id) { return id == source; });
+}
+
+bool Settings::is_supported_autobot_chat_provider(std::string_view provider) {
+    return std::any_of(kAutoBotChatProviderIds.begin(),
+                       kAutoBotChatProviderIds.end(),
+                       [&](const auto id) { return id == provider; });
+}
+
+std::string Settings::normalize_autobot_chat_model(std::string_view provider,
+                                                   std::string_view model) {
+    const auto provider_id = lowercase(trim(std::string(provider)));
+    const auto model_id = trim(std::string(model));
+    if (provider_id == "groq") {
+        return model_id.empty() ? std::string(kAutoBotGroqModel) : model_id;
+    }
+    if (provider_id == "openai") {
+        return is_supported_openai_chat_model(model_id)
+                   ? model_id
+                   : std::string(kDefaultOpenAIChatModel);
+    }
+    if (provider_id == "meta") {
+        return is_supported_meta_chat_model(model_id)
+                   ? model_id
+                   : std::string(kDefaultMetaChatModel);
+    }
+    if (provider_id == "deepseek") {
+        return is_supported_deepseek_chat_model(model_id)
+                   ? model_id
+                   : std::string(kDefaultDeepSeekChatModel);
+    }
+    return is_supported_gemini_chat_model(model_id)
+               ? model_id
+               : std::string(kDefaultGeminiChatModel);
+}
+
 bool Settings::is_supported_voice(std::string_view voice) {
     return app::is_supported_voice(voice);
 }
@@ -553,6 +598,50 @@ bool Settings::load(const std::filesystem::path& path, std::string& error) {
                 word_game_preset = trim(value);
             }
         }
+        else if (section == "autobot") {
+            if (key == "api_key") {
+                groq_api_key = value;
+            }
+            else if (key == "mode") {
+                autobot_mode = lowercase(trim(value));
+            }
+            else if (key == "content_source") {
+                autobot_content_source = lowercase(trim(value));
+            }
+            else if (key == "requests_per_day") {
+                if (!parse_uint32_raw(value, autobot_requests_per_day)) {
+                    error = "invalid autobot requests_per_day value at line " +
+                            std::to_string(line_number);
+                    return false;
+                }
+            }
+            else if (key == "nws_mix_per_day") {
+                if (!parse_uint32_raw(value, autobot_nws_mix_per_day)) {
+                    error = "invalid autobot nws_mix_per_day value at line " +
+                            std::to_string(line_number);
+                    return false;
+                }
+            }
+            else if (key == "latitude") {
+                autobot_latitude = trim(value);
+            }
+            else if (key == "longitude") {
+                autobot_longitude = trim(value);
+            }
+            else if (key == "pause_groq") {
+                if (!parse_bool(value, autobot_pause_groq)) {
+                    error = "invalid autobot pause_groq value at line " +
+                            std::to_string(line_number);
+                    return false;
+                }
+            }
+            else if (key == "chat_provider") {
+                autobot_chat_provider = lowercase(trim(value));
+            }
+            else if (key == "chat_model") {
+                autobot_chat_model = trim(value);
+            }
+        }
         else if (section == "storage") {
             if (key == "save_source_images") {
                 if (!parse_bool(value, save_source_images)) {
@@ -655,6 +744,41 @@ bool Settings::load(const std::filesystem::path& path, std::string& error) {
     normalize_key_value(tetris_key_rotate_ccw, "q");
     normalize_key_value(tetris_key_hold, "c");
     word_game_preset = normalize_word_game_preset_id(word_game_preset);
+    autobot_mode = lowercase(trim(autobot_mode));
+    if (!is_supported_autobot_mode(autobot_mode)) {
+        autobot_mode = "calm";
+    }
+    autobot_content_source = lowercase(trim(autobot_content_source));
+    if (!is_supported_autobot_content_source(autobot_content_source)) {
+        autobot_content_source = "chatbot";
+    }
+    if (autobot_requests_per_day < 1) {
+        autobot_requests_per_day = kAutoBotDefaultRequestsPerDay;
+    }
+    else if (autobot_requests_per_day > kAutoBotMaxRequestsPerDay) {
+        autobot_requests_per_day = kAutoBotMaxRequestsPerDay;
+    }
+    if (autobot_nws_mix_per_day > kAutoBotMaxNwsMixPerDay) {
+        autobot_nws_mix_per_day = kAutoBotMaxNwsMixPerDay;
+    }
+    if (autobot_nws_mix_per_day > autobot_requests_per_day) {
+        autobot_nws_mix_per_day = autobot_requests_per_day;
+    }
+    autobot_chat_provider = lowercase(trim(autobot_chat_provider));
+    if (!is_supported_autobot_chat_provider(autobot_chat_provider)) {
+        autobot_chat_provider = std::string(kAutoBotGroqProvider);
+    }
+    autobot_chat_model = normalize_autobot_chat_model(autobot_chat_provider,
+                                                      autobot_chat_model);
+    std::string normalized_coordinate;
+    if (!parseAutoBotCoordinate(autobot_latitude, -90.0f, 90.0f, normalized_coordinate)) {
+        normalized_coordinate.clear();
+    }
+    autobot_latitude = normalized_coordinate;
+    if (!parseAutoBotCoordinate(autobot_longitude, -180.0f, 180.0f, normalized_coordinate)) {
+        normalized_coordinate.clear();
+    }
+    autobot_longitude = normalized_coordinate;
 
     return true;
 }
@@ -722,6 +846,53 @@ bool Settings::save(const std::filesystem::path& path, std::string& error) const
     output << "api_key=" << deepseek_api_key << '\n';
     output << "chat_model=" << deepseek_chat_model_to_save << '\n';
     output << "thinking_mode=" << deepseek_thinking_to_save << "\n\n";
+
+    const auto autobot_mode_to_save = is_supported_autobot_mode(lowercase(trim(autobot_mode)))
+                                          ? lowercase(trim(autobot_mode))
+                                          : std::string("calm");
+    const auto autobot_source_to_save =
+        is_supported_autobot_content_source(lowercase(trim(autobot_content_source)))
+            ? lowercase(trim(autobot_content_source))
+            : std::string("chatbot");
+    const auto autobot_provider_to_save =
+        is_supported_autobot_chat_provider(lowercase(trim(autobot_chat_provider)))
+            ? lowercase(trim(autobot_chat_provider))
+            : std::string(kAutoBotGroqProvider);
+    std::uint32_t autobot_requests_to_save = autobot_requests_per_day;
+    if (autobot_requests_to_save < 1) {
+        autobot_requests_to_save = kAutoBotDefaultRequestsPerDay;
+    }
+    else if (autobot_requests_to_save > kAutoBotMaxRequestsPerDay) {
+        autobot_requests_to_save = kAutoBotMaxRequestsPerDay;
+    }
+    std::uint32_t autobot_nws_to_save = autobot_nws_mix_per_day;
+    if (autobot_nws_to_save > kAutoBotMaxNwsMixPerDay) {
+        autobot_nws_to_save = kAutoBotMaxNwsMixPerDay;
+    }
+    if (autobot_nws_to_save > autobot_requests_to_save) {
+        autobot_nws_to_save = autobot_requests_to_save;
+    }
+    std::string latitude_to_save;
+    std::string longitude_to_save;
+    if (!parseAutoBotCoordinate(autobot_latitude, -90.0f, 90.0f, latitude_to_save)) {
+        latitude_to_save.clear();
+    }
+    if (!parseAutoBotCoordinate(autobot_longitude, -180.0f, 180.0f, longitude_to_save)) {
+        longitude_to_save.clear();
+    }
+
+    output << "[autobot]\n";
+    output << "api_key=" << groq_api_key << '\n';
+    output << "mode=" << autobot_mode_to_save << '\n';
+    output << "content_source=" << autobot_source_to_save << '\n';
+    output << "requests_per_day=" << autobot_requests_to_save << '\n';
+    output << "nws_mix_per_day=" << autobot_nws_to_save << '\n';
+    output << "latitude=" << latitude_to_save << '\n';
+    output << "longitude=" << longitude_to_save << '\n';
+    output << "pause_groq=" << (autobot_pause_groq ? "yes" : "no") << '\n';
+    output << "chat_provider=" << autobot_provider_to_save << '\n';
+    output << "chat_model="
+           << normalize_autobot_chat_model(autobot_provider_to_save, autobot_chat_model) << "\n\n";
 
     output << "[chat]\n";
     output << "provider=" << chat_provider << '\n';

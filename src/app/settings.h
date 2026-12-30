@@ -7,6 +7,7 @@
 #pragma once
 
 #include "model_catalog.h"
+#include "autobot_config.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -34,6 +35,16 @@ public:
     std::string deepseek_api_key;
     std::string deepseek_chat_model = std::string(kDefaultDeepSeekChatModel);
     std::string deepseek_thinking = std::string(kDefaultDeepSeekThinking);
+    std::string groq_api_key;
+    std::string autobot_mode = "calm";
+    std::string autobot_content_source = "chatbot";
+    std::uint32_t autobot_requests_per_day = kAutoBotDefaultRequestsPerDay;
+    std::uint32_t autobot_nws_mix_per_day = kAutoBotDefaultNwsMixPerDay;
+    std::string autobot_latitude;
+    std::string autobot_longitude;
+    bool autobot_pause_groq = false;
+    std::string autobot_chat_provider = "groq";
+    std::string autobot_chat_model = std::string(kAutoBotGroqModel);
     std::string default_personality = "dali-dream";
     std::string custom_personality_prompt;
     std::uint32_t preview_refresh_interval_ms = 2000;
@@ -82,6 +93,10 @@ public:
     static bool is_supported_meta_chat_model(std::string_view model);
     static bool is_supported_deepseek_chat_model(std::string_view model);
     static bool is_supported_deepseek_thinking(std::string_view mode);
+    static bool is_supported_autobot_mode(std::string_view mode);
+    static bool is_supported_autobot_content_source(std::string_view source);
+    static bool is_supported_autobot_chat_provider(std::string_view provider);
+    static std::string normalize_autobot_chat_model(std::string_view provider, std::string_view model);
     static bool is_supported_voice(std::string_view voice);
     static GenerationProvider provider_from_setting(std::string_view provider);
     static std::string_view provider_to_setting(GenerationProvider provider);

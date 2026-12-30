@@ -21,6 +21,7 @@ public:
     static constexpr std::string_view kGeneratedDirectory = "generated";
     static constexpr std::string_view kAdventuresDirectory = "adventures";
     static constexpr std::string_view kModelsDirectory = "models";
+    static constexpr std::string_view kAutoBotDirectory = "autobot";
     static constexpr std::string_view kTempDirectory = "temp";
     static constexpr std::string_view kLogsDirectory = "logs";
     static constexpr std::string_view kSettingsFilename = "settings.ini";
@@ -40,6 +41,7 @@ public:
     std::filesystem::path generated_dir() const;
     std::filesystem::path adventures_dir() const;
     std::filesystem::path models_dir() const;
+    std::filesystem::path autobot_dir() const;
     std::filesystem::path temp_dir() const;
     std::filesystem::path logs_dir() const;
 

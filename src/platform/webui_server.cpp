@@ -3700,6 +3700,94 @@ bool ImageViewerServer::handle_client(int client_fd) {
             }
             settings.generated_storage_warning_mb = parsed;
         }
+        if (const auto it = fields.find("groq_api_key"); it != fields.end() && !it->second.empty()) {
+            settings.groq_api_key = it->second;
+        }
+        if (const auto it = fields.find("autobot_chat_provider"); it != fields.end() && !it->second.empty()) {
+            const auto normalized = lowercase(trim(it->second));
+            if (app::Settings::is_supported_autobot_chat_provider(normalized)) {
+                settings.autobot_chat_provider = normalized;
+            }
+        }
+        if (const auto it = fields.find("autobot_chat_model"); it != fields.end()) {
+            settings.autobot_chat_model = app::Settings::normalize_autobot_chat_model(
+                settings.autobot_chat_provider, it->second);
+        }
+        if (const auto it = fields.find("autobot_mode"); it != fields.end() && !it->second.empty()) {
+            const auto normalized = lowercase(trim(it->second));
+            if (app::Settings::is_supported_autobot_mode(normalized)) {
+                settings.autobot_mode = normalized;
+            }
+        }
+        if (const auto it = fields.find("autobot_content_source"); it != fields.end() && !it->second.empty()) {
+            const auto normalized = lowercase(trim(it->second));
+            if (app::Settings::is_supported_autobot_content_source(normalized)) {
+                settings.autobot_content_source = normalized;
+            }
+        }
+        if (const auto it = fields.find("autobot_pause_groq"); it != fields.end()) {
+            const auto normalized = lowercase(trim(it->second));
+            settings.autobot_pause_groq = normalized == "yes" || normalized == "on" || normalized == "1";
+        }
+        if (const auto it = fields.find("autobot_requests_per_day"); it != fields.end()) {
+            std::uint32_t parsed = 0;
+            if (!parse_uint32(it->second, parsed) || parsed < 1 ||
+                parsed > app::kAutoBotMaxRequestsPerDay) {
+                const auto body = build_settings_page(
+                    settings,
+                    latest_image_any(),
+                    message_box("Save failed",
+                                "AutoBot requests per day must be between 1 and " +
+                                    std::to_string(app::kAutoBotMaxRequestsPerDay) +
+                                    ". The free Groq tier caps at 100/day; set a higher value only if your Groq key has paid capacity.",
+                                false));
+                return send_text(client_fd, 400, "Bad Request", "text/html; charset=utf-8", body);
+            }
+            settings.autobot_requests_per_day = parsed;
+        }
+        if (const auto it = fields.find("autobot_nws_mix_per_day"); it != fields.end()) {
+            std::uint32_t parsed = 0;
+            if (!parse_uint32(it->second, parsed) || parsed > app::kAutoBotMaxNwsMixPerDay ||
+                parsed > settings.autobot_requests_per_day) {
+                const auto body = build_settings_page(
+                    settings,
+                    latest_image_any(),
+                    message_box("Save failed",
+                                "AutoBot NWS items per day must be between 0 and " +
+                                    std::to_string(std::min(app::kAutoBotMaxNwsMixPerDay,
+                                                            settings.autobot_requests_per_day)) +
+                                    ".",
+                                false));
+                return send_text(client_fd, 400, "Bad Request", "text/html; charset=utf-8", body);
+            }
+            settings.autobot_nws_mix_per_day = parsed;
+        }
+        if (const auto it = fields.find("autobot_latitude"); it != fields.end()) {
+            std::string normalized;
+            if (!app::parseAutoBotCoordinate(it->second, -90.0f, 90.0f, normalized)) {
+                const auto body = build_settings_page(
+                    settings,
+                    latest_image_any(),
+                    message_box("Save failed",
+                                "AutoBot latitude must be blank or between -90 and 90.",
+                                false));
+                return send_text(client_fd, 400, "Bad Request", "text/html; charset=utf-8", body);
+            }
+            settings.autobot_latitude = normalized;
+        }
+        if (const auto it = fields.find("autobot_longitude"); it != fields.end()) {
+            std::string normalized;
+            if (!app::parseAutoBotCoordinate(it->second, -180.0f, 180.0f, normalized)) {
+                const auto body = build_settings_page(
+                    settings,
+                    latest_image_any(),
+                    message_box("Save failed",
+                                "AutoBot longitude must be blank or between -180 and 180.",
+                                false));
+                return send_text(client_fd, 400, "Bad Request", "text/html; charset=utf-8", body);
+            }
+            settings.autobot_longitude = normalized;
+        }
 
         if (action == "delete") {
             settings.custom_personality_prompt.clear();
@@ -3748,11 +3836,17 @@ bool ImageViewerServer::handle_client(int client_fd) {
                 cleanup_warning = " Chat cleanup warning: " + prune_error;
             }
         }
+        std::string autobot_warning;
+        if (settings.autobot_requests_per_day > app::kAutoBotFreeRequestsPerDay) {
+            autobot_warning =
+                " AutoBot request limit is " + std::to_string(settings.autobot_requests_per_day) +
+                " per day, above the Groq free tier of 100/day. Make sure your Groq key has paid capacity.";
+        }
         const auto body = build_settings_page(
             settings,
             latest_image_any(),
             message_box("Settings saved",
-                        "Your settings were written to disk." + cleanup_warning,
+                        "Your settings were written to disk." + cleanup_warning + autobot_warning,
                         true));
         return send_text(client_fd, 200, "OK", "text/html; charset=utf-8", body);
     }
@@ -4559,6 +4653,7 @@ std::string ImageViewerServer::build_chat_state_json() const {
         << ",\"model\":\"" << json_escape(model) << "\""
         << ",\"apiKeyConfigured\":" << (api_key.empty() ? "false" : "true")
         << ",\"deepseekKeyConfigured\":" << (settings.deepseek_api_key.empty() ? "false" : "true")
+        << ",\"groqKeyConfigured\":" << (settings.groq_api_key.empty() ? "false" : "true")
         << ",\"deepseekThinking\":\"" << json_escape(settings.deepseek_thinking) << "\""
         << ",\"chatProviders\":[";
     for (std::size_t index = 0; index < app::kChatProviderOptions.size(); ++index) {
@@ -5326,6 +5421,7 @@ std::string ImageViewerServer::build_listings_state_json() const {
         << ",\"deepseekEnabled\":" << (state.deepseek_enabled ? "true" : "false")
         << ",\"deepseekThinking\":\"" << json_escape(state.deepseek_thinking) << "\""
         << ",\"deepseekKeyConfigured\":" << (settings.deepseek_api_key.empty() ? "false" : "true")
+        << ",\"groqKeyConfigured\":" << (settings.groq_api_key.empty() ? "false" : "true")
         << ",\"deepseekModel\":\"" << json_escape(settings.deepseek_chat_model) << "\""
         << ",\"uploadsToday\":" << uploads_today
         << ",\"uploadDate\":\"" << json_escape(today) << "\""
@@ -5724,6 +5820,70 @@ std::string ImageViewerServer::build_settings_page(
          << "<span>Thumbnails: " << format_bytes(thumbnails_bytes) << "</span>"
          << "<span>Temp files: " << format_bytes(temporary_bytes) << "</span>"
          << "</div></details>"
+         << "<details class=\"settings-group\" id=\"autobot-settings\""
+         << (settings.groq_api_key.empty() ? " open" : "") << ">"
+         << "<summary>AutoBot (Groq)</summary>"
+         << "<div class=\"message warn\" style=\"margin-bottom:10px\"><strong>Groq free-tier request limit warning</strong>"
+         << "<div>A free Groq API key is limited to about <strong>100 requests per day</strong>. AutoBot lets you raise this limit for paid/upgraded Groq keys or for your own tracking, but requests above 100/day (or whatever limit your plan allows) will only work if your Groq key has paid capacity. The AutoBot Groq key is separate from the main image/chat API keys and is used only inside AutoBot.</div></div>"
+         << "<div class=\"row\"><div><label for=\"groq_api_key\">Groq API key (AutoBot only)</label>"
+         << "<input id=\"groq_api_key\" name=\"groq_api_key\" type=\"password\" value=\"\" placeholder=\"Leave blank to keep the current key\" autocomplete=\"off\" spellcheck=\"false\">"
+         << "<div class=\"small\">Status: <strong>" << (settings.groq_api_key.empty() ? "not configured" : "key configured") << "</strong></div></div>"
+         << "<div><label for=\"autobot_chat_provider\">AutoBot chat provider</label><select id=\"autobot_chat_provider\" name=\"autobot_chat_provider\">";
+    for (const auto index : {std::size_t{0}, std::size_t{1}, std::size_t{2}, std::size_t{3}, std::size_t{4}}) {
+        html << "<option value=\"" << app::kAutoBotChatProviderIds[index] << "\""
+             << select_option(app::kAutoBotChatProviderIds[index], settings.autobot_chat_provider)
+             << ">" << app::kAutoBotChatProviderLabels[index] << "</option>";
+    }
+    html << "</select></div></div>"
+         << "<div class=\"row\"><div><label for=\"autobot_chat_model\">AutoBot chat model</label>"
+         << "<input id=\"autobot_chat_model\" name=\"autobot_chat_model\" type=\"text\" list=\"autobot-model-options\" value=\""
+         << escape_html(settings.autobot_chat_model) << "\" placeholder=\"openai/gpt-oss-20b\"></div>"
+         << "<div><label for=\"autobot_mode\">AutoBot mode</label><select id=\"autobot_mode\" name=\"autobot_mode\">";
+    for (std::size_t index = 0; index < app::kAutoBotModeIds.size(); ++index) {
+        html << "<option value=\"" << app::kAutoBotModeIds[index] << "\""
+             << select_option(app::kAutoBotModeIds[index], settings.autobot_mode) << ">"
+             << app::kAutoBotModeLabels[index] << "</option>";
+    }
+    html << "</select></div></div>"
+         << "<div class=\"row\"><div><label for=\"autobot_content_source\">AutoBot content source</label><select id=\"autobot_content_source\" name=\"autobot_content_source\">";
+    for (std::size_t index = 0; index < app::kAutoBotContentSourceIds.size(); ++index) {
+        html << "<option value=\"" << app::kAutoBotContentSourceIds[index] << "\""
+             << select_option(app::kAutoBotContentSourceIds[index], settings.autobot_content_source) << ">"
+             << app::kAutoBotContentSourceLabels[index] << "</option>";
+    }
+    html << "</select></div>"
+         << "<div><label for=\"autobot_pause_groq\">Pause Groq</label><select id=\"autobot_pause_groq\" name=\"autobot_pause_groq\">"
+         << "<option value=\"no\"" << select_option("no", bool_option(settings.autobot_pause_groq)) << ">Off</option>"
+         << "<option value=\"yes\"" << select_option("yes", bool_option(settings.autobot_pause_groq)) << ">On</option>"
+         << "</select></div></div>"
+         << "<div class=\"row\"><div><label for=\"autobot_requests_per_day\">AutoBot requests per day</label>"
+         << "<input id=\"autobot_requests_per_day\" name=\"autobot_requests_per_day\" type=\"number\" min=\"1\" max=\""
+         << app::kAutoBotMaxRequestsPerDay << "\" step=\"1\" value=\""
+         << settings.autobot_requests_per_day << "\"></div>"
+         << "<div><label for=\"autobot_nws_mix_per_day\">NWS items/day in Mix</label>"
+         << "<input id=\"autobot_nws_mix_per_day\" name=\"autobot_nws_mix_per_day\" type=\"number\" min=\"0\" max=\""
+         << app::kAutoBotMaxNwsMixPerDay << "\" step=\"1\" value=\""
+         << settings.autobot_nws_mix_per_day << "\"></div></div>"
+         << "<div class=\"small\">The free Groq tier maxes out at 100 requests/day. Higher limits are allowed for paid keys; AutoBot chat can instead use the selected DaliCam chat provider/model without consuming Groq requests.</div>"
+         << "<div class=\"row\"><div><label for=\"autobot_latitude\">Latitude</label>"
+         << "<input id=\"autobot_latitude\" name=\"autobot_latitude\" type=\"text\" value=\""
+         << escape_html(settings.autobot_latitude) << "\" placeholder=\"e.g. 40.7128\" autocomplete=\"off\"></div>"
+         << "<div><label for=\"autobot_longitude\">Longitude</label>"
+         << "<input id=\"autobot_longitude\" name=\"autobot_longitude\" type=\"text\" value=\""
+         << escape_html(settings.autobot_longitude) << "\" placeholder=\"e.g. -74.0060\" autocomplete=\"off\"></div></div>"
+         << "<div class=\"small\">Coordinates enable free NWS forecast/alerts for the AutoBot Mode 6 window sky and NWS content source. Leave blank to disable weather context.</div>"
+         << "<datalist id=\"autobot-model-options\">";
+    html << "<option value=\"" << app::kAutoBotGroqModel << "\"></option>";
+    auto append_model_datalist = [&](const auto& models) {
+        for (const auto& model : models) {
+            html << "<option value=\"" << escape_html(model.id) << "\"></option>";
+        }
+    };
+    append_model_datalist(app::kGeminiChatModelOptions);
+    append_model_datalist(app::kOpenAIChatModelOptions);
+    append_model_datalist(app::kMetaChatModelOptions);
+    append_model_datalist(app::kDeepSeekChatModelOptions);
+    html << "</datalist></details>"
          << "<div class=\"row\"><div><label for=\"allow_text_only_generation\">Allow text-only generation</label><select id=\"allow_text_only_generation\" name=\"allow_text_only_generation\">"
          << "<option value=\"yes\"" << select_option("yes", bool_option(settings.allow_text_only_generation)) << ">Yes</option>"
          << "<option value=\"no\"" << select_option("no", bool_option(settings.allow_text_only_generation)) << ">No</option>"

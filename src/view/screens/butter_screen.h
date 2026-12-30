@@ -7,6 +7,7 @@
 #pragma once
 
 #include "base_screen.h"
+#include "../../app/autobot_config.h"
 #include "../../app/model_catalog.h"
 
 #include <cstddef>
@@ -58,6 +59,17 @@ private:
         QrCodes,
         Games,
         Falcon,
+        AutoBotGroup,
+        AutoBotGroqKey,
+        AutoBotChatProvider,
+        AutoBotChatModel,
+        AutoBotMode,
+        AutoBotContentSource,
+        AutoBotRequests,
+        AutoBotNwsMix,
+        AutoBotLatitude,
+        AutoBotLongitude,
+        AutoBotPauseGroq,
     };
 
     void build_content(lv_obj_t* content) override;
@@ -81,6 +93,17 @@ private:
     void refresh_screensaver_timeout_display();
     void refresh_falcon_display();
     void activate_falcon_row();
+    void refresh_autobot_group_display();
+    void refresh_autobot_display();
+    void refresh_autobot_key_display();
+    void refresh_autobot_coords_display();
+    void refresh_autobot_chat_provider_display();
+    void refresh_autobot_chat_model_display();
+    void refresh_autobot_mode_display();
+    void refresh_autobot_source_display();
+    void refresh_autobot_pause_display();
+    void refresh_autobot_numeric_display();
+    void toggle_autobot_group();
     void refresh_status_display();
     void refresh_focus_display();
     void refresh_group_display();
@@ -134,6 +157,34 @@ private:
     void select_previous_screensaver_timeout();
     void select_next_screensaver_timeout();
     void select_screensaver_timeout_by_index(std::size_t index);
+    void select_previous_autobot_chat_provider();
+    void select_next_autobot_chat_provider();
+    void select_autobot_chat_provider_by_index(std::size_t index);
+    void select_previous_autobot_chat_model();
+    void select_next_autobot_chat_model();
+    void select_autobot_chat_model_by_index(std::size_t index);
+    void select_previous_autobot_mode();
+    void select_next_autobot_mode();
+    void select_autobot_mode_by_index(std::size_t index);
+    void select_previous_autobot_source();
+    void select_next_autobot_source();
+    void select_autobot_source_by_index(std::size_t index);
+    void adjust_autobot_requests(int delta);
+    void adjust_autobot_nws_mix(int delta);
+    std::string_view selected_autobot_chat_provider() const;
+    std::string_view selected_autobot_chat_model() const;
+    std::string_view selected_autobot_mode() const;
+    std::string_view selected_autobot_content_source() const;
+    static std::size_t autobot_chat_provider_index_for(std::string_view provider);
+    static std::size_t autobot_chat_model_index_for(std::string_view provider,
+                                                    std::string_view model);
+    static std::size_t autobot_chat_model_count(std::string_view provider);
+    static std::string_view autobot_chat_model_id_at(std::string_view provider,
+                                                     std::size_t index);
+    static std::string_view autobot_chat_model_label_at(std::string_view provider,
+                                                        std::size_t index);
+    static std::size_t autobot_mode_index_for(std::string_view mode);
+    static std::size_t autobot_content_source_index_for(std::string_view source);
     std::string_view selected_screensaver_mode_id() const;
     std::uint32_t selected_screensaver_idle_seconds() const;
     static std::size_t screensaver_mode_index_for(std::string_view mode);
@@ -182,6 +233,11 @@ private:
     static void games_row_clicked_cb(lv_event_t* event);
     static void falcon_row_clicked_cb(lv_event_t* event);
     static void falcon_timer_cb(lv_timer_t* timer);
+    static void autobot_chat_provider_dropdown_changed_cb(lv_event_t* event);
+    static void autobot_chat_model_dropdown_changed_cb(lv_event_t* event);
+    static void autobot_mode_dropdown_changed_cb(lv_event_t* event);
+    static void autobot_source_dropdown_changed_cb(lv_event_t* event);
+    static void autobot_pause_dropdown_changed_cb(lv_event_t* event);
     static void qr_overlay_clicked_cb(lv_event_t* event);
 
     app::Settings& settings_;
@@ -190,6 +246,9 @@ private:
     std::string openai_api_key_buffer_;
     std::string meta_api_key_buffer_;
     std::string deepseek_api_key_buffer_;
+    std::string groq_api_key_buffer_;
+    std::string autobot_latitude_buffer_;
+    std::string autobot_longitude_buffer_;
     std::size_t selected_provider_index_{0};
     std::size_t selected_gemini_model_index_{0};
     std::size_t selected_openai_model_index_{0};
@@ -212,6 +271,13 @@ private:
     std::size_t selected_camera_filter_index_{0};
     std::size_t selected_screensaver_mode_index_{0};
     std::size_t selected_screensaver_timeout_index_{1};
+    std::size_t selected_autobot_chat_provider_index_{0};
+    std::size_t selected_autobot_chat_model_index_{0};
+    std::size_t selected_autobot_mode_index_{0};
+    std::size_t selected_autobot_source_index_{0};
+    std::uint32_t autobot_requests_per_day_{app::kAutoBotDefaultRequestsPerDay};
+    std::uint32_t autobot_nws_mix_per_day_{app::kAutoBotDefaultNwsMixPerDay};
+    bool autobot_pause_groq_{false};
     FocusField focus_{FocusField::ApiGroup};
     lv_obj_t* root_panel_{nullptr};
     lv_obj_t* header_row_{nullptr};
@@ -253,6 +319,21 @@ private:
     lv_obj_t* games_hint_label_{nullptr};
     lv_obj_t* falcon_row_{nullptr};
     lv_obj_t* falcon_hint_label_{nullptr};
+    lv_obj_t* autobot_group_row_{nullptr};
+    lv_obj_t* autobot_group_label_{nullptr};
+    lv_obj_t* autobot_group_hint_{nullptr};
+    lv_obj_t* autobot_groq_key_row_{nullptr};
+    lv_obj_t* autobot_chat_provider_row_{nullptr};
+    lv_obj_t* autobot_chat_model_row_{nullptr};
+    lv_obj_t* autobot_mode_row_{nullptr};
+    lv_obj_t* autobot_source_row_{nullptr};
+    lv_obj_t* autobot_requests_row_{nullptr};
+    lv_obj_t* autobot_nws_mix_row_{nullptr};
+    lv_obj_t* autobot_latitude_row_{nullptr};
+    lv_obj_t* autobot_longitude_row_{nullptr};
+    lv_obj_t* autobot_pause_row_{nullptr};
+    lv_obj_t* autobot_requests_label_{nullptr};
+    lv_obj_t* autobot_nws_mix_label_{nullptr};
     lv_timer_t* falcon_timer_{nullptr};
     lv_obj_t* qr_overlay_{nullptr};
     lv_obj_t* qr_webui_qr_{nullptr};
@@ -273,12 +354,21 @@ private:
     lv_obj_t* camera_filter_dropdown_{nullptr};
     lv_obj_t* screensaver_mode_dropdown_{nullptr};
     lv_obj_t* screensaver_timeout_dropdown_{nullptr};
+    lv_obj_t* autobot_groq_key_textarea_{nullptr};
+    lv_obj_t* autobot_chat_provider_dropdown_{nullptr};
+    lv_obj_t* autobot_chat_model_dropdown_{nullptr};
+    lv_obj_t* autobot_mode_dropdown_{nullptr};
+    lv_obj_t* autobot_source_dropdown_{nullptr};
+    lv_obj_t* autobot_latitude_textarea_{nullptr};
+    lv_obj_t* autobot_longitude_textarea_{nullptr};
+    lv_obj_t* autobot_pause_dropdown_{nullptr};
     std::string action_status_;
     bool dirty_{false};
     bool chat_provider_explicit_{false};
     bool api_group_expanded_{false};
     bool chat_group_expanded_{false};
     bool word_game_group_expanded_{false};
+    bool autobot_group_expanded_{false};
     bool falcon_delete_armed_{false};
     int last_falcon_state_{-1};
 };

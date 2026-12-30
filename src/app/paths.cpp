@@ -126,6 +126,10 @@ std::filesystem::path Paths::models_dir() const {
     return root_ / kModelsDirectory;
 }
 
+std::filesystem::path Paths::autobot_dir() const {
+    return root_ / kAutoBotDirectory;
+}
+
 std::filesystem::path Paths::temp_dir() const {
     return root_ / kTempDirectory;
 }
@@ -160,6 +164,7 @@ bool Paths::ensure_directories(std::string& error) const {
         generated_dir(),
         adventures_dir(),
         models_dir(),
+        autobot_dir(),
         temp_dir(),
         logs_dir(),
     };
