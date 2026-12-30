@@ -440,7 +440,7 @@ void AutoBotScreen::start_worker(std::unique_ptr<app::AutoBotEngine> engine) {
                                            return state->cancelled.load() ||
                                                   state->trivia_request_pending ||
                                                   state->chat_request_pending ||
-                                                  !state->suspend_thoughts.load();
+                                                  state->suspend_thoughts.load();
                                        });
                 }
             }
