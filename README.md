@@ -361,7 +361,7 @@ The WebUI home page contains:
 - Generate button
 - Remote capture button
 - upload area
-- latest image preview
+- latest image preview with **Clear image** to deselect the current image (files remain in the galleries); generating after clearing creates a fresh image without using the previous image as a source
 - **Chatbot** button for the text chat workspace and device voice settings
 - collapsible **API keys & models**, **Custom image style**, **Storage & limits**, and **WebUI access** sections
 - **Storage cleanup** controls for thumbnail cache and temporary files
@@ -427,22 +427,24 @@ Each gallery shows the latest/selected image with its date at the top, then a co
 - clicking a day opens the day view with only that date’s image thumbnails
 - day view includes **All dates**, **Newer**, and **Older** navigation
 - thumbnails are cached resized PNGs served from `/thumb/` instead of full-resolution files
-- **lightbox viewer**: click a thumbnail to open it full-size with previous/next buttons, arrow-key navigation, Esc to close, metadata, open raw, download, and delete
+- **lightbox viewer**: click a thumbnail to open it full-size with previous/next buttons, arrow-key navigation, Esc to close, metadata, image/video editor actions, download, and delete
 - **multi-select bulk actions** in day view: select all/clear, download selected images individually, or bulk delete selected images
 - open months, scroll position, and selected files are preserved across auto-refresh/navigation
 - the device gallery footer shows date/time and position (for example `AI • Dec 17 15:00 • 12/47`) and `Z/C` jumps between days
 - generated images save lightweight metadata (raw prompt, provider, model, Image Style, source image, timestamp) in `.meta/`
 - the preview card, thumbnail cards, and lightbox show generation metadata when available
-- **Remix**: opens the prompt/source in the WebUI with the original prompt loaded; adjust prompt/Image Style/model and Generate. On the device gallery, press `R` to load the image’s prompt and use the image as the next source.
+- **Remix prompt**: opens the Home Generate form with the selected image as the source and its saved prompt preloaded; adjust the prompt/Image Style/model and Generate. On the device gallery, press `R` to load the image’s prompt and use the image as the next source.
+- **Use for image editor**: selects the image as the current image for the Home Generate form.
+- **Use for video editor**: opens the Video Editor with the image preselected as the reference image.
 
 Each image card includes:
 
 - a cached thumbnail that opens the lightbox/raw image
 - the file name
 - the date and time it was saved
-- **Select for editing**
-- **Remix**
-- **Open raw**
+- **Use for image editor**
+- **Use for video editor**
+- **Remix prompt**
 - **Download**
 - **Delete**
 
@@ -495,7 +497,7 @@ Open it from the **Video Editor** button on the DaliCam home page, or go directl
 The editor supports:
 
 - text prompts
-- an optional reference image selected from the Camera, Generated, or Uploads galleries
+- an optional reference image chosen by opening the Camera, Generated, or Uploads gallery and clicking **Use for video editor** on an image (or cleared with **Clear reference**)
 - provider-aware durations:
   - Meta Muse Video 2: 4 to 30 seconds
   - Gemini Omni 1.2 Flash: 3 to 15 seconds

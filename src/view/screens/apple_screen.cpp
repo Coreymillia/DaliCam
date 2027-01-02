@@ -2447,6 +2447,20 @@ void AppleScreen::refresh_latest_preview_from_storage(bool force) {
     app::SyncState state;
     std::string state_error;
     if (app::load_sync_state(paths_.state_file(), state, state_error)) {
+        if (state.selection_cleared) {
+            if (!preview_path_.empty() || !selected_source_path_.empty()) {
+                preview_path_.clear();
+                selected_source_path_.clear();
+                if (preview_image_) {
+                    lv_obj_add_flag(preview_image_, LV_OBJ_FLAG_HIDDEN);
+                }
+                if (preview_hint_label_) {
+                    lv_label_set_text(preview_hint_label_, "Latest photo will appear here.");
+                    lv_obj_remove_flag(preview_hint_label_, LV_OBJ_FLAG_HIDDEN);
+                }
+            }
+            return;
+        }
         if (const auto selected = resolve(state.selected_source, state.selected_filename)) {
             if (force || preview_path_ != selected->string()) {
                 set_preview_image(*selected);
@@ -2539,6 +2553,9 @@ void AppleScreen::publish_sync_state() {
         state.latest_filename = current_path.filename().string();
         state.selected_source = source;
         state.selected_filename = current_path.filename().string();
+    }
+    else {
+        state.selection_cleared = true;
     }
 
     state.updated_at_ms = app::current_unix_time_ms();

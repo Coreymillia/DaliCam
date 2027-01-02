@@ -1946,6 +1946,7 @@ bool ImageViewerServer::handle_client(int client_fd) {
     if (request.method == "GET" && (path == "/" || path == "/settings")) {
         const auto settings = load_settings_snapshot();
         std::optional<LatestImage> current = current_image_from_state();
+        bool selected_from_query = false;
         if (const auto source_it = query_fields.find("source"); source_it != query_fields.end()) {
             if (const auto filename_it = query_fields.find("file"); filename_it != query_fields.end() && !filename_it->second.empty()) {
                 std::optional<Source> source;
@@ -1962,9 +1963,13 @@ bool ImageViewerServer::handle_client(int client_fd) {
                 if (source) {
                     if (const auto image = image_by_name(*source, filename_it->second)) {
                         current = LatestImage{*source, *image};
+                        selected_from_query = true;
                     }
                 }
             }
+        }
+        if (selected_from_query && current) {
+            write_sync_state(current, "settings");
         }
         std::optional<platform::image_metadata::ImageMetadata> remix_metadata;
         std::string remix_filename;
@@ -1986,6 +1991,25 @@ bool ImageViewerServer::handle_client(int client_fd) {
         (void) app::load_sync_state(state_path_, state, state_error);
         const auto body = build_state_json(state, current_image_from_state());
         return send_text(client_fd, 200, "OK", "application/json", body);
+    }
+
+    if (request.method == "POST" && path == "/api/state/clear-image") {
+        app::SyncState state;
+        std::string state_error;
+        (void) app::load_sync_state(state_path_, state, state_error);
+        state.latest_source.clear();
+        state.latest_filename.clear();
+        state.selected_source.clear();
+        state.selected_filename.clear();
+        state.selection_cleared = true;
+        state.updated_at_ms = app::current_unix_time_ms();
+        std::string save_error;
+        if (!app::save_sync_state(state_path_, state, save_error)) {
+            return send_text(client_fd, 500, "Internal Server Error", "application/json",
+                             json_error_body(save_error));
+        }
+        return send_text(client_fd, 200, "OK", "application/json",
+                         build_state_json(state, std::nullopt));
     }
 
     if (request.method == "GET" && path == "/autobot") {
@@ -4663,6 +4687,9 @@ std::optional<ImageViewerServer::LatestImage> ImageViewerServer::current_image_f
         return latest_image_any();
     }
 
+    if (state.selection_cleared) {
+        return std::nullopt;
+    }
     const auto resolve = [this](std::string_view source_name, std::string_view filename) -> std::optional<LatestImage> {
         if (source_name.empty() || filename.empty()) {
             return std::nullopt;
@@ -5883,11 +5910,11 @@ std::string ImageViewerServer::build_settings_page(
         html << "</div>"
              << "<div class=\"actions\">"
              << "<a class=\"button\" href=\"" << view_path << "\">Open viewer</a>"
-             << "<a class=\"button\" href=\"" << raw_path << "\">Open raw file</a>"
+             << "<button id=\"clear-latest-image\" type=\"button\" class=\"secondary\">Clear image</button>"
              << "</div>";
     } else {
         html << "<img id=\"latest-image\" style=\"display:none\" alt=\"Latest image\">"
-             << "<div id=\"latest-file\" class=\"small\">No image is available yet. Capture one, generate one, or upload a PNG/JPEG below.</div>"
+             << "<div id=\"latest-file\" class=\"small\">No image is selected. Capture one, generate one, or upload a PNG/JPEG below.</div>"
              << "<div id=\"latest-size\" class=\"small\"></div>"
              << "<div id=\"latest-dimensions\" class=\"small\"></div>";
     }
@@ -5904,7 +5931,7 @@ std::string ImageViewerServer::build_settings_page(
          << "<span id=\"upload-status\" class=\"upload-status\"></span>"
          << "</div></form>"
          << "<script>"
-         << "(function(){const form=document.getElementById('upload-form');const input=document.getElementById('upload-file');const status=document.getElementById('upload-status');if(!form||!input||!status){return;}form.addEventListener('submit',async function(event){event.preventDefault();const file=input.files&&input.files[0];if(!file){status.textContent='Choose an image first.';return;}status.textContent='Uploading…';try{const response=await fetch('/upload',{method:'POST',headers:{'Content-Type':file.type||'application/octet-stream','X-Filename':file.name||'upload'},body:file});if(!response.ok){status.textContent='Upload failed ('+response.status+').';return;}window.location.reload();}catch(error){status.textContent='Upload failed.';}});})();"
+         << "(function(){const form=document.getElementById('upload-form');const input=document.getElementById('upload-file');const status=document.getElementById('upload-status');if(!form||!input||!status){return;}form.addEventListener('submit',async function(event){event.preventDefault();const file=input.files&&input.files[0];if(!file){status.textContent='Choose an image first.';return;}status.textContent='Uploading…';try{const response=await fetch('/upload',{method:'POST',headers:{'Content-Type':file.type||'application/octet-stream','X-Filename':file.name||'upload'},body:file});if(!response.ok){const text=await response.text();status.textContent='Upload failed ('+response.status+').';return;}try{sessionStorage.removeItem('dalicam-remix-draft');}catch(_){}window.location.href='/';}catch(error){status.textContent='Upload failed.';}});})();"
          << "</script>"
          << "<div class=\"small\" style=\"margin-top:10px\">Uploaded files are stored separately so we can compare them with captured and generated images.</div>"
          << "</div>"
@@ -5943,7 +5970,7 @@ std::string ImageViewerServer::build_settings_page(
          << "(function(){const form=document.getElementById('capture-form');const button=document.getElementById('capture-button');const status=document.getElementById('capture-status');if(!form||!button||!status){return;}form.addEventListener('submit',async function(event){event.preventDefault();if(!window.confirm('Capture a new photo now?')){return;}button.disabled=true;status.textContent='Capturing…';try{const response=await fetch(form.action,{method:'POST'});const html=await response.text();document.open();document.write(html);document.close();}catch(error){button.disabled=false;status.textContent='Capture failed.';}});})();"
          << "</script>"
          << "<script>"
-         << "(function(){const latestImage=document.getElementById('latest-image');const latestSource=document.getElementById('latest-source');const latestFile=document.getElementById('latest-file');const latestSize=document.getElementById('latest-size');const latestDimensions=document.getElementById('latest-dimensions');const generateForm=document.getElementById('generate-form');const generateSource=document.getElementById('generate-source');const generateSourceFilename=document.getElementById('generate-source-filename');async function refreshState(){try{const response=await fetch('/api/state',{cache:'no-store'});if(!response.ok){return;}const state=await response.json();if(generateForm){generateForm.dataset.hasImage=state.has_image?'yes':'no';}if(latestImage){if(state.current_url){latestImage.src=state.current_url;latestImage.style.display='';}else{latestImage.style.display='none';}}if(latestSource){latestSource.textContent=state.current_source?('Source: '+state.current_source):'Source: none';}if(latestFile){latestFile.textContent=state.current_filename?('File: '+state.current_filename):'No image';}if(latestSize){latestSize.textContent=state.current_size_bytes>0?('Size: '+state.current_size_bytes+' bytes'):'';}if(latestDimensions){latestDimensions.textContent=(state.current_width>0&&state.current_height>0)?('Dimensions: '+state.current_width+' × '+state.current_height):'';}if(generateForm&&generateForm.dataset.remix!=='yes'){if(generateSource){generateSource.value=state.current_source||'';}if(generateSourceFilename){generateSourceFilename.value=state.current_filename||'';}}}catch(error){}}refreshState();setInterval(refreshState,2000);})();"
+         << "(function(){const latestImage=document.getElementById('latest-image');const latestSource=document.getElementById('latest-source');const latestFile=document.getElementById('latest-file');const latestSize=document.getElementById('latest-size');const latestDimensions=document.getElementById('latest-dimensions');const generateForm=document.getElementById('generate-form');const generateSource=document.getElementById('generate-source');const generateSourceFilename=document.getElementById('generate-source-filename');async function refreshState(){try{const response=await fetch('/api/state',{cache:'no-store'});if(!response.ok){return;}const state=await response.json();if(generateForm){generateForm.dataset.hasImage=state.has_image?'yes':'no';}if(latestImage){if(state.current_url){latestImage.src=state.current_url;latestImage.style.display='';}else{latestImage.style.display='none';}}if(latestSource){latestSource.textContent=state.current_source?('Source: '+state.current_source):'Source: none';}if(latestFile){latestFile.textContent=state.current_filename?('File: '+state.current_filename):'No image';}if(latestSize){latestSize.textContent=state.current_size_bytes>0?('Size: '+state.current_size_bytes+' bytes'):'';}if(latestDimensions){latestDimensions.textContent=(state.current_width>0&&state.current_height>0)?('Dimensions: '+state.current_width+' × '+state.current_height):'';}if(generateForm&&generateForm.dataset.remix!=='yes'){if(generateSource){generateSource.value=state.current_source||'';}if(generateSourceFilename){generateSourceFilename.value=state.current_filename||'';}}}catch(error){}}const clearBtn=document.getElementById('clear-latest-image');if(clearBtn){clearBtn.addEventListener('click',async function(){if(!window.confirm('Clear the current image? Files stay in the gallery, and Generate will create fresh images.')){return;}clearBtn.disabled=true;try{const response=await fetch('/api/state/clear-image',{method:'POST'});if(!response.ok){throw new Error('Clear failed');}try{sessionStorage.removeItem('dalicam-remix-draft');}catch(_){}window.location.href='/';}catch(error){clearBtn.disabled=false;alert('Could not clear the current image.');}});}refreshState();setInterval(refreshState,2000);})();"
          << "</script>"
          << "</div>"
          << "</div>";
@@ -7726,7 +7753,19 @@ label{display:block;font-weight:600;margin-bottom:5px;font-size:.92rem;}
   <label for="videoPrompt">Prompt</label>
   <textarea id="videoPrompt" rows="4" placeholder="Describe the shot: who, where, what happens, and the camera."></textarea>
   <div class="row">
-    <div><label for="referenceSelect">Reference image (optional)</label><select id="referenceSelect"><option value="">None (text only)</option></select></div>
+    <div>
+      <label>Reference image (optional)</label>
+      <div id="referenceValue" class="small">None (text only)</div>
+      <input id="referenceSource" type="hidden" value="">
+      <input id="referenceFilename" type="hidden" value="">
+      <div class="actions" style="margin-top:6px">
+        <a class="button" href="/generated">Generated gallery</a>
+        <a class="button" href="/camera">Camera gallery</a>
+        <a class="button" href="/uploads">Uploads gallery</a>
+        <button id="clearReferenceBtn" type="button" class="secondary">Clear reference</button>
+      </div>
+      <div class="small" style="margin-top:6px">Open a gallery and choose <strong>Use for video editor</strong> on any image.</div>
+    </div>
     <div><label for="durationSelect">Duration</label><select id="durationSelect"></select></div>
   </div>
   <div class="row">
@@ -7751,6 +7790,25 @@ label{display:block;font-weight:600;margin-bottom:5px;font-size:.92rem;}
 const $ = id => document.getElementById(id);
 let state = { provider: '', model: '', providerSupported: true, apiKeyConfigured: false, pricePerSecond: 0.07, prices: {}, durationMin: 4, durationMax: 30, ratios: ['16:9'], resolutions: [], retentionNote: '', referenceImages: [], jobs: [], videos: [] };
 let busy = false;
+let selectedVideoReference = { source: '', filename: '' };
+try {
+  const params = new URLSearchParams(window.location.search || '');
+  const querySource = params.get('reference_source') || '';
+  const queryFilename = params.get('reference_filename') || '';
+  if (querySource && queryFilename) {
+    selectedVideoReference = { source: querySource, filename: queryFilename };
+    try { sessionStorage.setItem('dalicam-video-reference', JSON.stringify(selectedVideoReference)); } catch (_) {}
+    try { history.replaceState(null, '', window.location.pathname); } catch (_) {}
+  } else {
+    const raw = sessionStorage.getItem('dalicam-video-reference');
+    if (raw) {
+      const saved = JSON.parse(raw);
+      if (saved && typeof saved.source === 'string' && typeof saved.filename === 'string') {
+        selectedVideoReference = { source: saved.source, filename: saved.filename };
+      }
+    }
+  }
+} catch (_) {}
 function esc(value) { return String(value == null ? '' : value).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
 function setStatus(message, isError) { const el = $('generateStatus'); if (!el) return; el.textContent = message || ''; el.classList.toggle('error', !!isError); }
 function formatPrice(value) { return Number(value || 0).toFixed(3).replace(/0+$/, '').replace(/\.$/, ''); }
@@ -7772,10 +7830,34 @@ function updateCost() {
   $('costEstimate').textContent = '$' + cost.toFixed(2) + ' (' + duration + 's × $' + formatPrice(price) + '/s)';
 }
 function selectedReference() {
-  const raw = $('referenceSelect').value || '';
-  if (!raw) return { source: '', filename: '' };
-  const index = raw.indexOf('|');
-  return index < 0 ? { source: '', filename: '' } : { source: raw.slice(0, index), filename: raw.slice(index + 1) };
+  return selectedVideoReference;
+}
+function saveSelectedReference() {
+  try { sessionStorage.setItem('dalicam-video-reference', JSON.stringify(selectedVideoReference)); } catch (_) {}
+}
+function renderReference() {
+  const valueEl = $('referenceValue');
+  const sourceEl = $('referenceSource');
+  const filenameEl = $('referenceFilename');
+  const clearBtn = $('clearReferenceBtn');
+  const items = Array.isArray(state.referenceImages) ? state.referenceImages : [];
+  if (selectedVideoReference.source && selectedVideoReference.filename) {
+    const item = items.find(entry => entry.source === selectedVideoReference.source && entry.filename === selectedVideoReference.filename);
+    if (!item) {
+      selectedVideoReference = { source: '', filename: '' };
+      saveSelectedReference();
+    } else {
+      if (valueEl) valueEl.textContent = item.label || (item.source + ' • ' + item.filename);
+      if (sourceEl) sourceEl.value = item.source;
+      if (filenameEl) filenameEl.value = item.filename;
+      if (clearBtn) clearBtn.disabled = false;
+      return;
+    }
+  }
+  if (valueEl) valueEl.textContent = 'None (text only)';
+  if (sourceEl) sourceEl.value = '';
+  if (filenameEl) filenameEl.value = '';
+  if (clearBtn) clearBtn.disabled = true;
 }
 function populateDurations() {
   const select = $('durationSelect');
@@ -7826,18 +7908,6 @@ function populateResolutions() {
   if ([...select.options].some(option => option.value === previous)) select.value = previous;
   else select.value = resolutions.includes('720p') ? '720p' : resolutions[0];
 }
-function populateReferences() {
-  const select = $('referenceSelect');
-  const current = select.value;
-  select.innerHTML = '<option value="">None (text only)</option>';
-  for (const item of (state.referenceImages || [])) {
-    const option = document.createElement('option');
-    option.value = item.source + '|' + item.filename;
-    option.textContent = item.label || (item.source + ' • ' + item.filename);
-    select.appendChild(option);
-  }
-  if ([...select.options].some(option => option.value === current)) select.value = current;
-}
 function renderJobs() {
   const jobs = state.jobs || [];
   const container = $('jobs');
@@ -7869,7 +7939,7 @@ function applyState(next) {
   populateDurations();
   populateRatios();
   populateResolutions();
-  populateReferences();
+  renderReference();
   renderJobs();
   renderGallery();
   updateCost();
@@ -7924,6 +7994,12 @@ async function submitVideo() {
 $('generateBtn').addEventListener('click', submitVideo);
 $('durationSelect').addEventListener('change', updateCost);
 $('resolutionSelect').addEventListener('change', updateCost);
+$('clearReferenceBtn')?.addEventListener('click', () => {
+  selectedVideoReference = { source: '', filename: '' };
+  saveSelectedReference();
+  try { history.replaceState(null, '', window.location.pathname); } catch (_) {}
+  renderReference();
+});
 loadState();
 setInterval(loadState, 5000);
 </script>
@@ -8157,19 +8233,18 @@ std::string ImageViewerServer::build_page(Source source,
         }
         html << "</div>"
              << "<div class=\"actions\">"
-             << "<a href=\"" << raw_base << "/" << selected_image->filename << "\" target=\"_blank\" rel=\"noopener\">Open raw</a>"
              << "<a href=\"" << gallery_base << "\">All dates</a>";
         const auto selected_source_key = std::string(source_key(source));
         if (selected_metadata.present) {
             html << "<a href=\"/settings?source=" << url_encode(selected_source_key)
                  << "&file=" << url_encode(selected_image->filename)
-                 << "&remix=1\">Remix</a>";
+                 << "&remix=1\">Remix prompt</a>";
         }
-        if (selected_filename) {
-            html << "<a href=\"/settings?source=" << url_encode(selected_source_key)
-                 << "&file=" << url_encode(selected_image->filename) << "\">Select for editing</a>";
-        }
-        html << "</div></section>";
+        html << "<a href=\"/settings?source=" << url_encode(selected_source_key)
+             << "&file=" << url_encode(selected_image->filename) << "\">Use for image editor</a>"
+             << "<a href=\"/videos?reference_source=" << url_encode(selected_source_key)
+             << "&reference_filename=" << url_encode(selected_image->filename) << "\">Use for video editor</a>"
+             << "</div></section>";
     }
     else if (images.empty()) {
         html << "<section class=\"card notice\">No images were found in <code>"
@@ -8220,6 +8295,8 @@ std::string ImageViewerServer::build_page(Source source,
                 const std::string thumb_link = thumb_base + "/" + entry->filename;
                 const std::string remix_link = std::string("/settings?source=") + url_encode(source_key_value) +
                                                "&file=" + url_encode(entry->filename) + "&remix=1";
+                const std::string video_link = std::string("/videos?reference_source=") + url_encode(source_key_value) +
+                                               "&reference_filename=" + url_encode(entry->filename);
                 const auto metadata = platform::image_metadata::load(entry->path);
                 const std::string source_label_text = metadata.source_filename.empty()
                                                           ? std::string()
@@ -8242,7 +8319,9 @@ std::string ImageViewerServer::build_page(Source source,
                      << "\" data-model=\"" << escape_html(metadata.model)
                      << "\" data-preset=\"" << escape_html(metadata.preset_label)
                      << "\" data-source=\"" << escape_html(source_label_text)
-                     << "\" data-remix=\"" << (metadata.present ? escape_html(remix_link) : std::string()) << "\">"
+                     << "\" data-remix=\"" << (metadata.present ? escape_html(remix_link) : std::string())
+                     << "\" data-image=\"" << escape_html(select_link)
+                     << "\" data-video=\"" << escape_html(video_link) << "\">"
                      << "<input type=\"checkbox\" class=\"thumb-select\" value=\""
                      << escape_html(entry->filename) << "\" aria-label=\"Select " << escape_html(entry->filename) << "\">"
                      << "<a class=\"thumb-image\" href=\"" << raw_link << "\">"
@@ -8256,12 +8335,12 @@ std::string ImageViewerServer::build_page(Source source,
                          << (metadata.model.empty() ? "" : " • " + escape_html(metadata.model)) << "</span>";
                 }
                 html << "<div class=\"thumb-actions\">"
-                     << "<a href=\"" << select_link << "\">Select for editing</a>";
+                     << "<a href=\"" << select_link << "\">Use for image editor</a>"
+                     << "<a href=\"" << escape_html(video_link) << "\">Use for video editor</a>";
                 if (metadata.present) {
-                    html << "<a href=\"" << escape_html(remix_link) << "\">Remix</a>";
+                    html << "<a href=\"" << escape_html(remix_link) << "\">Remix prompt</a>";
                 }
-                html << "<a href=\"" << raw_link << "\" target=\"_blank\" rel=\"noopener\">Open raw</a>"
-                     << "<a href=\"" << download_link << "\" download>Download</a>"
+                html << "<a href=\"" << download_link << "\" download>Download</a>"
                      << "<form method=\"post\" action=\"" << delete_link << "\" onsubmit=\"return confirm('Delete this image?');\">"
                      << "<button type=\"submit\">Delete</button>"
                      << "</form>"
@@ -8324,8 +8403,9 @@ std::string ImageViewerServer::build_page(Source source,
              << "<div id=\"lb-meta\" class=\"meta\"></div>"
              << "<div id=\"lb-prompt\" class=\"prompt-meta\"></div></div>"
              << "<div class=\"actions\">"
-             << "<a id=\"lb-remix\" class=\"gallery-btn primary\" style=\"display:none\">Remix</a>"
-             << "<a id=\"lb-raw\" class=\"gallery-btn\" target=\"_blank\" rel=\"noopener\">Open raw</a>"
+             << "<a id=\"lb-remix\" class=\"gallery-btn primary\" style=\"display:none\">Remix prompt</a>"
+             << "<a id=\"lb-image-use\" class=\"gallery-btn\">Use for image editor</a>"
+             << "<a id=\"lb-video-use\" class=\"gallery-btn\">Use for video editor</a>"
              << "<a id=\"lb-download\" class=\"gallery-btn\" download>Download</a>"
              << "<form id=\"lb-delete-form\" method=\"post\" onsubmit=\"return confirm('Delete this image?');\">"
              << "<button type=\"submit\" class=\"gallery-btn danger\">Delete</button></form>"
@@ -8465,7 +8545,8 @@ std::string ImageViewerServer::build_page(Source source,
     const image = document.getElementById('lb-image');
     const title = document.getElementById('lb-title');
     const meta = document.getElementById('lb-meta');
-    const raw = document.getElementById('lb-raw');
+    const imageUse = document.getElementById('lb-image-use');
+    const videoUse = document.getElementById('lb-video-use');
     const download = document.getElementById('lb-download');
     const deleteForm = document.getElementById('lb-delete-form');
     if (image) { image.src = card.dataset.raw; image.alt = card.dataset.filename || 'Image'; }
@@ -8492,7 +8573,8 @@ std::string ImageViewerServer::build_page(Source source,
       if (card.dataset.remix) { remixEl.href = card.dataset.remix; remixEl.style.display = ''; }
       else { remixEl.style.display = 'none'; remixEl.removeAttribute('href'); }
     }
-    if (raw) raw.href = card.dataset.raw;
+    if (imageUse) imageUse.href = card.dataset.image || '';
+    if (videoUse) videoUse.href = card.dataset.video || '';
     if (download) { download.href = card.dataset.download; download.download = card.dataset.filename || ''; }
     if (deleteForm) deleteForm.action = card.dataset.delete;
     lightbox.classList.add('open');

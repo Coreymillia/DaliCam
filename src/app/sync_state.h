@@ -28,6 +28,7 @@ struct SyncState {
     std::string latest_filename;
     std::string selected_source;
     std::string selected_filename;
+    bool selection_cleared{false};
     std::int64_t updated_at_ms{0};
 };
 
@@ -147,6 +148,9 @@ inline bool load_sync_state(const std::filesystem::path& path, SyncState& state,
         else if (key == "selected_filename") {
             state.selected_filename = value;
         }
+        else if (key == "selection_cleared") {
+            state.selection_cleared = value == "yes" || value == "true" || value == "1";
+        }
         else if (key == "updated_at_ms") {
             try {
                 state.updated_at_ms = std::stoll(value);
@@ -184,6 +188,7 @@ inline bool save_sync_state(const std::filesystem::path& path, const SyncState& 
            << "latest_filename=" << state.latest_filename << '\n'
            << "selected_source=" << state.selected_source << '\n'
            << "selected_filename=" << state.selected_filename << '\n'
+           << "selection_cleared=" << (state.selection_cleared ? "yes" : "no") << '\n'
            << "updated_at_ms=" << state.updated_at_ms << '\n';
 
     if (!output) {
