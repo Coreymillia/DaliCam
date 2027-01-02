@@ -243,7 +243,9 @@ def render_glyphs_fitted(text: str, font_size: int, panel_height: int) -> list[P
         img = Image.new("L", (w, panel_height), 0)
         ImageDraw.Draw(img).text((-min(left, 0), draw_y), ch, fill=255, font=font)
         px = img.load()
-        rows = [[1 if px[x, y] >= 128 else 0 for x in range(w)]
+        # Aileron's antialiased small-size glyphs lose the i/j dots and the
+        # lowercase f crossbar at a 128 threshold; 96 keeps those details.
+        rows = [[1 if px[x, y] >= 96 else 0 for x in range(w)]
                 for y in range(panel_height)]
         glyphs.append(P.Glyph(rows))
     return glyphs

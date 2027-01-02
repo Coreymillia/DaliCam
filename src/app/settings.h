@@ -54,6 +54,11 @@ public:
     std::string autobot_content_source = "chatbot";
     std::uint32_t autobot_requests_per_day = kAutoBotDefaultRequestsPerDay;
     std::uint32_t autobot_nws_mix_per_day = kAutoBotDefaultNwsMixPerDay;
+    bool autobot_mix_chatbot = true;
+    bool autobot_mix_wiki = true;
+    bool autobot_mix_jokes = false;
+    bool autobot_mix_quotes = true;
+    bool autobot_mix_nws = true;
     std::string autobot_latitude;
     std::string autobot_longitude;
     bool autobot_pause_groq = false;

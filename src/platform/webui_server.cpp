@@ -3944,6 +3944,13 @@ bool ImageViewerServer::handle_client(int client_fd) {
             }
             settings.autobot_nws_mix_per_day = parsed;
         }
+        if (fields.find("autobot_content_source") != fields.end()) {
+            settings.autobot_mix_chatbot = fields.find("autobot_mix_chatbot") != fields.end();
+            settings.autobot_mix_wiki = fields.find("autobot_mix_wiki") != fields.end();
+            settings.autobot_mix_jokes = fields.find("autobot_mix_jokes") != fields.end();
+            settings.autobot_mix_quotes = fields.find("autobot_mix_quotes") != fields.end();
+            settings.autobot_mix_nws = fields.find("autobot_mix_nws") != fields.end();
+        }
         if (const auto it = fields.find("autobot_latitude"); it != fields.end()) {
             std::string normalized;
             if (!app::parseAutoBotCoordinate(it->second, -90.0f, 90.0f, normalized)) {
@@ -5702,6 +5709,16 @@ std::string ImageViewerServer::build_settings_page(
     std::optional<std::string> message,
     const std::optional<platform::image_metadata::ImageMetadata>& remix,
     std::string_view remix_filename) const {
+    const auto image_generation_provider =
+        app::Settings::provider_from_setting(settings.generation_provider);
+    const std::string image_generation_provider_label =
+        std::string(app::provider_label(image_generation_provider));
+    const std::string image_generation_model =
+        image_generation_provider == app::GenerationProvider::OpenAI
+            ? settings.openai_model
+            : (image_generation_provider == app::GenerationProvider::Meta
+                   ? settings.meta_model
+                   : settings.gemini_model);
     std::ostringstream html;
     html << "<!doctype html><html><head><meta charset=\"utf-8\">"
          << "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
@@ -5750,6 +5767,14 @@ std::string ImageViewerServer::build_settings_page(
          << ".modal-prompt{color:#bbb;background:#0f0f0f;border:1px solid #2a2a2a;border-radius:6px;padding:8px;margin-bottom:10px;overflow-wrap:anywhere;}"
          << ".modal-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px;}"
          << ".modal-actions button{flex:1 1 150px;}"
+         << ".generating-overlay{position:fixed;inset:0;background:rgba(4,8,16,.84);display:flex;align-items:center;justify-content:center;padding:16px;z-index:200;}"
+         << ".generating-overlay[hidden]{display:none;}"
+         << ".generating-card{background:#141a24;border:1px solid #3a4a60;border-radius:12px;padding:20px 24px;max-width:460px;width:100%;text-align:center;box-shadow:0 12px 40px rgba(0,0,0,.55);}"
+         << ".generating-spinner{width:34px;height:34px;margin:0 auto 12px;border:4px solid #2b3a4e;border-top-color:#ffd479;border-radius:50%;animation:generating-spin .9s linear infinite;}"
+         << "@keyframes generating-spin{to{transform:rotate(360deg);}}"
+         << ".generating-title{font-size:1.35rem;font-weight:800;letter-spacing:.08em;color:#ffd479;margin-bottom:8px;}"
+         << ".generating-model{font-size:.98rem;color:#cfe4ff;margin-bottom:8px;overflow-wrap:anywhere;}"
+         << ".generating-note{font-size:.9rem;color:#bbb;}"
          << "</style></head><body>"
          << "<header><div><h1>DaliCam Home</h1><div class=\"small\">Latest photo, uploads, and settings for the main app.</div></div>"
          << "<div class=\"actions\" style=\"margin-top:0\"><a class=\"button\" href=\"/chatbot\">Chatbot</a><a class=\"button\" href=\"/videos\">Video Editor</a><a class=\"button\" href=\"/video-gallery\">Video Gallery</a><a class=\"button\" href=\"/listings\">Online Listings</a><a class=\"button\" href=\"/games\">Games</a></div></header>"
@@ -5886,6 +5911,8 @@ std::string ImageViewerServer::build_settings_page(
          << "<div class=\"card\">"
          << "<div class=\"section-title\"><strong>Generate image</strong><span class=\"small\">Press Enter or click Generate</span></div>"
          << "<form id=\"generate-form\" method=\"post\" action=\"/generate\" data-has-image=\"" << (latest ? "yes" : "no") << "\""
+         << " data-provider=\"" << escape_html(image_generation_provider_label) << "\""
+         << " data-model=\"" << escape_html(image_generation_model) << "\""
          << (remix && remix->present ? " data-remix=\"yes\"" : "") << ">"
          << "<input id=\"generate-source\" type=\"hidden\" name=\"source\" value=\"" << (latest ? source_key(latest->source) : std::string()) << "\">"
          << "<input id=\"generate-source-filename\" type=\"hidden\" name=\"source_filename\" value=\"" << (latest ? escape_html(latest->image.filename) : std::string()) << "\">"
@@ -5910,7 +5937,7 @@ std::string ImageViewerServer::build_settings_page(
          << "(function(){const form=document.getElementById('generate-form');const prompt=document.getElementById('generate-prompt');const source=document.getElementById('generate-source');const filename=document.getElementById('generate-source-filename');if(!form||!prompt){return;}const key='dalicam-remix-draft';try{if(form.dataset.remix==='yes'){sessionStorage.setItem(key,JSON.stringify({prompt:prompt.value||'',source:source?source.value:'',file:filename?filename.value:''}));}else{const raw=sessionStorage.getItem(key);if(raw){const draft=JSON.parse(raw);if(draft&&typeof draft.prompt==='string'){prompt.value=draft.prompt;if(source&&draft.source){source.value=draft.source;}if(filename&&draft.file){filename.value=draft.file;}form.dataset.remix='yes';}}}}catch(_){}prompt.addEventListener('input',function(){if(form.dataset.remix!=='yes'){return;}try{sessionStorage.setItem(key,JSON.stringify({prompt:prompt.value||'',source:source?source.value:'',file:filename?filename.value:''}));}catch(_){}});})();"
          << "</script>"
          << "<script>"
-         << "(function(){const form=document.getElementById('generate-form');const prompt=document.getElementById('generate-prompt');const button=document.getElementById('generate-button');const status=document.getElementById('generate-status');const modal=document.getElementById('generate-choice');const promptSummary=document.getElementById('generate-choice-prompt');const editBtn=document.getElementById('generate-edit-btn');const newBtn=document.getElementById('generate-new-btn');const cancelBtn=document.getElementById('generate-cancel-btn');if(!form||!prompt||!button||!status||!modal||!promptSummary||!editBtn||!newBtn||!cancelBtn){return;}function openChoice(){const hasImage=form.dataset.hasImage==='yes';const text=(prompt.value||'').trim();editBtn.hidden=!hasImage;editBtn.disabled=!hasImage;promptSummary.textContent=text?('Prompt: '+text):'No prompt — Image Style only';modal.hidden=false;(hasImage?editBtn:newBtn).focus();}function closeChoice(){modal.hidden=true;prompt.focus();}function submitChoice(mode){const modeInput=document.getElementById('generate-mode');if(!modeInput){return;}modeInput.value=mode;modal.hidden=true;button.disabled=true;button.textContent='Generating…';status.textContent='Generating image… this can take a moment. Please keep this page open.';prompt.disabled=true;fetch(form.action,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams(new FormData(form))}).then(function(response){return response.text();}).then(function(html){try{sessionStorage.removeItem('dalicam-remix-draft');}catch(_){}document.open();document.write(html);document.close();}).catch(function(){button.disabled=false;button.textContent='Generate image';prompt.disabled=false;status.textContent='Generation failed.';modeInput.value='';});}form.addEventListener('submit',function(event){event.preventDefault();openChoice();});editBtn.addEventListener('click',function(){submitChoice('edit');});newBtn.addEventListener('click',function(){submitChoice('new');});cancelBtn.addEventListener('click',closeChoice);modal.addEventListener('click',function(event){if(event.target===modal){closeChoice();}});document.addEventListener('keydown',function(event){if(modal.hidden){return;}const key=(event.key||'').toLowerCase();if(key==='y'&&!editBtn.hidden&&!editBtn.disabled){event.preventDefault();submitChoice('edit');}else if(key==='g'){event.preventDefault();submitChoice('new');}else if(key==='n'||event.key==='Escape'){event.preventDefault();closeChoice();}});})();"
+         << "(function(){const form=document.getElementById('generate-form');const prompt=document.getElementById('generate-prompt');const button=document.getElementById('generate-button');const status=document.getElementById('generate-status');const modal=document.getElementById('generate-choice');const promptSummary=document.getElementById('generate-choice-prompt');const editBtn=document.getElementById('generate-edit-btn');const newBtn=document.getElementById('generate-new-btn');const cancelBtn=document.getElementById('generate-cancel-btn');const overlay=document.getElementById('generating-overlay');const generatingModel=document.getElementById('generating-model');if(!form||!prompt||!button||!status||!modal||!promptSummary||!editBtn||!newBtn||!cancelBtn){return;}function openChoice(){const hasImage=form.dataset.hasImage==='yes';const text=(prompt.value||'').trim();editBtn.hidden=!hasImage;editBtn.disabled=!hasImage;promptSummary.textContent=text?('Prompt: '+text):'No prompt — Image Style only';modal.hidden=false;(hasImage?editBtn:newBtn).focus();}function closeChoice(){modal.hidden=true;prompt.focus();}function submitChoice(mode){const modeInput=document.getElementById('generate-mode');if(!modeInput){return;}modeInput.value=mode;modal.hidden=true;const modelText=[form.dataset.provider||'',form.dataset.model||''].filter(Boolean).join(' • ');if(generatingModel){generatingModel.textContent=modelText?('Model: '+modelText):'Model: selected provider';}if(overlay){overlay.hidden=false;}button.disabled=true;button.textContent='Generating…';status.textContent='Generating image'+(modelText?(' with '+modelText):'')+'… this can take a moment. Please keep this page open.';prompt.disabled=true;const started=Date.now();fetch(form.action,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams(new FormData(form))}).then(function(response){return response.text();}).then(function(html){try{sessionStorage.removeItem('dalicam-remix-draft');}catch(_){}const wait=Math.max(0,900-(Date.now()-started));setTimeout(function(){document.open();document.write(html);document.close();},wait);}).catch(function(){if(overlay){overlay.hidden=true;}button.disabled=false;button.textContent='Generate image';prompt.disabled=false;status.textContent='Generation failed.';modeInput.value='';});}form.addEventListener('submit',function(event){event.preventDefault();openChoice();});editBtn.addEventListener('click',function(){submitChoice('edit');});newBtn.addEventListener('click',function(){submitChoice('new');});cancelBtn.addEventListener('click',closeChoice);modal.addEventListener('click',function(event){if(event.target===modal){closeChoice();}});document.addEventListener('keydown',function(event){if(modal.hidden){return;}const key=(event.key||'').toLowerCase();if(key==='y'&&!editBtn.hidden&&!editBtn.disabled){event.preventDefault();submitChoice('edit');}else if(key==='g'){event.preventDefault();submitChoice('new');}else if(key==='n'||event.key==='Escape'){event.preventDefault();closeChoice();}});})();"
          << "</script>"
          << "<script>"
          << "(function(){const form=document.getElementById('capture-form');const button=document.getElementById('capture-button');const status=document.getElementById('capture-status');if(!form||!button||!status){return;}form.addEventListener('submit',async function(event){event.preventDefault();if(!window.confirm('Capture a new photo now?')){return;}button.disabled=true;status.textContent='Capturing…';try{const response=await fetch(form.action,{method:'POST'});const html=await response.text();document.open();document.write(html);document.close();}catch(error){button.disabled=false;status.textContent='Capture failed.';}});})();"
@@ -6086,6 +6113,14 @@ std::string ImageViewerServer::build_settings_page(
          << "<input id=\"autobot_nws_mix_per_day\" name=\"autobot_nws_mix_per_day\" type=\"number\" min=\"0\" max=\""
          << app::kAutoBotMaxNwsMixPerDay << "\" step=\"1\" value=\""
          << settings.autobot_nws_mix_per_day << "\"></div></div>"
+         << "<div class=\"small\" style=\"margin-top:8px\"><strong>Mix categories</strong> — choose which sources can appear when AutoBot content source is Mix.</div>"
+         << "<div style=\"display:flex;flex-wrap:wrap;gap:12px;margin-top:6px\">"
+         << "<label style=\"display:flex;align-items:center;gap:6px;font-weight:600\"><input type=\"checkbox\" id=\"autobot_mix_chatbot\" name=\"autobot_mix_chatbot\" value=\"yes\" style=\"width:auto\"" << (settings.autobot_mix_chatbot ? " checked" : "") << "> Chatbot</label>"
+         << "<label style=\"display:flex;align-items:center;gap:6px;font-weight:600\"><input type=\"checkbox\" id=\"autobot_mix_wiki\" name=\"autobot_mix_wiki\" value=\"yes\" style=\"width:auto\"" << (settings.autobot_mix_wiki ? " checked" : "") << "> Wiki</label>"
+         << "<label style=\"display:flex;align-items:center;gap:6px;font-weight:600\"><input type=\"checkbox\" id=\"autobot_mix_jokes\" name=\"autobot_mix_jokes\" value=\"yes\" style=\"width:auto\"" << (settings.autobot_mix_jokes ? " checked" : "") << "> Jokes</label>"
+         << "<label style=\"display:flex;align-items:center;gap:6px;font-weight:600\"><input type=\"checkbox\" id=\"autobot_mix_quotes\" name=\"autobot_mix_quotes\" value=\"yes\" style=\"width:auto\"" << (settings.autobot_mix_quotes ? " checked" : "") << "> Quotes</label>"
+         << "<label style=\"display:flex;align-items:center;gap:6px;font-weight:600\"><input type=\"checkbox\" id=\"autobot_mix_nws\" name=\"autobot_mix_nws\" value=\"yes\" style=\"width:auto\"" << (settings.autobot_mix_nws ? " checked" : "") << "> NWS</label>"
+         << "</div>"
          << "<div class=\"small\">AutoBot chat can instead use the selected DaliCam chat provider/model without consuming Groq requests.</div>"
          << "<div class=\"small\">For Groq, choose the preferred model in <strong>AutoBot chat model</strong> above (GPT-OSS 20B / GPT-OSS 120B / QWEN3.8 27B); AutoBot fails over to the other two Groq models automatically. AutoBot thoughts/trivia use "
          << escape_html(settings.autobot_groq_model) << ".</div>"
@@ -6211,6 +6246,13 @@ std::string ImageViewerServer::build_settings_page(
          << "<button type=\"button\" id=\"generate-new-btn\">G · Generate new image</button>"
          << "<button type=\"button\" id=\"generate-cancel-btn\" class=\"secondary\">N · Cancel</button>"
          << "</div></div></div>"
+         << "<div id=\"generating-overlay\" class=\"generating-overlay\" hidden aria-live=\"polite\">"
+         << "<div class=\"generating-card\" role=\"status\">"
+         << "<div class=\"generating-spinner\" aria-hidden=\"true\"></div>"
+         << "<div class=\"generating-title\">GENERATING IMAGE</div>"
+         << "<div id=\"generating-model\" class=\"generating-model\"></div>"
+         << "<div class=\"generating-note\">Please keep this page open while the image is created.</div>"
+         << "</div></div>"
          << "</body></html>";
 
     return html.str();

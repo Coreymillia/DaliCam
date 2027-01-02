@@ -720,6 +720,41 @@ bool Settings::load(const std::filesystem::path& path, std::string& error) {
                     return false;
                 }
             }
+            else if (key == "mix_chatbot") {
+                if (!parse_bool(value, autobot_mix_chatbot)) {
+                    error = "invalid autobot mix_chatbot value at line " +
+                            std::to_string(line_number);
+                    return false;
+                }
+            }
+            else if (key == "mix_wiki") {
+                if (!parse_bool(value, autobot_mix_wiki)) {
+                    error = "invalid autobot mix_wiki value at line " +
+                            std::to_string(line_number);
+                    return false;
+                }
+            }
+            else if (key == "mix_jokes") {
+                if (!parse_bool(value, autobot_mix_jokes)) {
+                    error = "invalid autobot mix_jokes value at line " +
+                            std::to_string(line_number);
+                    return false;
+                }
+            }
+            else if (key == "mix_quotes") {
+                if (!parse_bool(value, autobot_mix_quotes)) {
+                    error = "invalid autobot mix_quotes value at line " +
+                            std::to_string(line_number);
+                    return false;
+                }
+            }
+            else if (key == "mix_nws") {
+                if (!parse_bool(value, autobot_mix_nws)) {
+                    error = "invalid autobot mix_nws value at line " +
+                            std::to_string(line_number);
+                    return false;
+                }
+            }
             else if (key == "latitude") {
                 autobot_latitude = trim(value);
             }
@@ -1066,6 +1101,11 @@ bool Settings::save(const std::filesystem::path& path, std::string& error) const
     output << "content_source=" << autobot_source_to_save << '\n';
     output << "requests_per_day=" << autobot_requests_to_save << '\n';
     output << "nws_mix_per_day=" << autobot_nws_to_save << '\n';
+    output << "mix_chatbot=" << (autobot_mix_chatbot ? "yes" : "no") << '\n';
+    output << "mix_wiki=" << (autobot_mix_wiki ? "yes" : "no") << '\n';
+    output << "mix_jokes=" << (autobot_mix_jokes ? "yes" : "no") << '\n';
+    output << "mix_quotes=" << (autobot_mix_quotes ? "yes" : "no") << '\n';
+    output << "mix_nws=" << (autobot_mix_nws ? "yes" : "no") << '\n';
     output << "latitude=" << latitude_to_save << '\n';
     output << "longitude=" << longitude_to_save << '\n';
     output << "pause_groq=" << (autobot_pause_groq ? "yes" : "no") << '\n';

@@ -206,6 +206,7 @@ The settings screen uses a compact scrollable row layout with collapsible sectio
   - **Mode** — Calm (M1), Scene (M6), or Trivia
   - **Source** — Chatbot, Wiki, Jokes, Quotes, Mix, or NWS
   - **NWS/day** — number of NWS turns per day in Mix
+  - **Mix categories (WebUI)** — per-category toggles for Chatbot, Wiki, Jokes, Quotes, and NWS when Source is Mix; Jokes defaults off and can be re-enabled anytime
   - **Latitude** / **Longitude** — NWS coordinates for free forecast/alerts and the Mode 6 sky
   - **Pause Groq** — pauses AutoBot Groq requests without closing AutoBot
   - **PJ replies** — Off/On; enables PixelJoy BLE LED mirroring

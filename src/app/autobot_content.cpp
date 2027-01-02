@@ -399,7 +399,8 @@ std::string format_coordinate(float value) {
 
 std::string resolve_autobot_content_source(std::string_view configured,
                                            std::uint32_t requests_per_day,
-                                           std::uint32_t nws_mix_per_day) {
+                                           std::uint32_t nws_mix_per_day,
+                                           AutoBotMixOptions options) {
     const auto normalized = lowercase(trim_copy(std::string(configured)));
     if (normalized != "mix") {
         if (std::find(kAutoBotContentSourceIds.begin(),
@@ -410,16 +411,39 @@ std::string resolve_autobot_content_source(std::string_view configured,
         return "chatbot";
     }
 
+    const bool deck_enabled[4] = {
+        options.chatbot,
+        options.wiki,
+        options.jokes,
+        options.quotes,
+    };
+    std::uint8_t mask = 0;
+    for (std::size_t index = 0; index < 4; ++index) {
+        if (deck_enabled[index]) {
+            mask = static_cast<std::uint8_t>(mask | (1U << index));
+        }
+    }
+    if (mask == 0 && !options.nws) {
+        return "chatbot";
+    }
+
+    const std::uint32_t budget = std::max<std::uint32_t>(1, requests_per_day);
     static std::uint32_t nws_accum = 0;
     static std::uint32_t last_budget = 0;
     static std::uint32_t last_nws = 255;
-    const std::uint32_t budget = std::max<std::uint32_t>(1, requests_per_day);
-    if (budget != last_budget || nws_mix_per_day != last_nws) {
-        last_budget = budget;
+    static bool last_nws_enabled = false;
+    if (!options.nws || nws_mix_per_day == 0) {
         last_nws = nws_mix_per_day;
-        nws_accum = nws_mix_per_day ? (budget / 2) : 0;
+        last_nws_enabled = false;
+        nws_accum = 0;
     }
-    if (nws_mix_per_day > 0) {
+    else {
+        if (budget != last_budget || nws_mix_per_day != last_nws || !last_nws_enabled) {
+            last_budget = budget;
+            last_nws = nws_mix_per_day;
+            last_nws_enabled = true;
+            nws_accum = budget / 2;
+        }
         nws_accum += nws_mix_per_day;
         if (nws_accum >= budget) {
             nws_accum -= budget;
@@ -427,15 +451,30 @@ std::string resolve_autobot_content_source(std::string_view configured,
         }
     }
 
-    static std::array<std::uint8_t, 4> deck = {{0, 1, 2, 3}};
-    static std::size_t pos = 4;
+    if (mask == 0) {
+        return (options.nws && nws_mix_per_day > 0) ? "nws" : "chatbot";
+    }
+
+    static std::array<std::uint8_t, 4> deck = {{0, 0, 0, 0}};
+    static std::size_t deck_size = 0;
+    static std::size_t pos = 0;
     static int last_pick = -1;
-    if (pos >= deck.size()) {
-        for (std::size_t index = 0; index < deck.size(); ++index) {
-            deck[index] = static_cast<std::uint8_t>(index);
+    static std::uint8_t last_mask = 0xFF;
+    if (mask != last_mask) {
+        last_mask = mask;
+        deck_size = 0;
+        pos = 0;
+        last_pick = -1;
+    }
+    if (pos >= deck_size) {
+        deck_size = 0;
+        for (std::size_t index = 0; index < 4; ++index) {
+            if ((mask & static_cast<std::uint8_t>(1U << index)) != 0) {
+                deck[deck_size++] = static_cast<std::uint8_t>(index);
+            }
         }
-        std::shuffle(deck.begin(), deck.end(), rng());
-        if (static_cast<int>(deck[0]) == last_pick) {
+        std::shuffle(deck.begin(), deck.begin() + static_cast<std::ptrdiff_t>(deck_size), rng());
+        if (deck_size > 1 && static_cast<int>(deck[0]) == last_pick) {
             std::swap(deck[0], deck[1]);
         }
         pos = 0;

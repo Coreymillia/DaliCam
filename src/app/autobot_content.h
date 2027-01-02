@@ -25,11 +25,20 @@ struct AutoBotContentItem {
     std::string url;
 };
 
+struct AutoBotMixOptions {
+    bool chatbot{true};
+    bool wiki{true};
+    bool jokes{true};
+    bool quotes{true};
+    bool nws{true};
+};
+
 // Resolves MIX into one of the fetchable/chatbot/NWS sources using the same
 // daily budget/NWS-per-day pacing model as CYD-Existence.
 std::string resolve_autobot_content_source(std::string_view configured,
                                            std::uint32_t requests_per_day,
-                                           std::uint32_t nws_mix_per_day);
+                                           std::uint32_t nws_mix_per_day,
+                                           AutoBotMixOptions options = {});
 
 // Fetches a free external content item for wiki/jokes/quotes.
 bool fetch_autobot_content(std::string_view source,

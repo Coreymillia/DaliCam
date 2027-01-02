@@ -695,9 +695,16 @@ AutoBotGenerationResult AutoBotEngine::generate_thought(const std::atomic_bool& 
     (void) autobot_groq_quota::tick(capacity_quota, now_epoch);
     const auto server_capacity = std::max<std::uint32_t>(
         1U, autobot_groq_quota::total_capacity(capacity_quota, clamped_soft_limit(settings_)));
+    AutoBotMixOptions mix_options;
+    mix_options.chatbot = settings_.autobot_mix_chatbot;
+    mix_options.wiki = settings_.autobot_mix_wiki;
+    mix_options.jokes = settings_.autobot_mix_jokes;
+    mix_options.quotes = settings_.autobot_mix_quotes;
+    mix_options.nws = settings_.autobot_mix_nws;
     result.content_source = resolve_autobot_content_source(settings_.autobot_content_source,
                                                            server_capacity,
-                                                           settings_.autobot_nws_mix_per_day);
+                                                           settings_.autobot_nws_mix_per_day,
+                                                           mix_options);
     if (result.content_source == "nws") {
         if (weather_.valid && !weather_.period_name.empty()) {
             content_prompt = autobot_weather_prompt_block(weather_);
